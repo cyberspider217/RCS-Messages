@@ -12,7 +12,7 @@ First, set ANDROID_HOME and ANDROID_NDK. Then, run:
 ./build.sh
 ```
 
-The script clones droidbard, builds libdroidbard.so per ABI, builds the MLS engine in `mls/` (Rust, mls-rs 0.58.0) for arm64-v8a, and packs a signed APK into `out/`.
+The script clones droidbard, builds libdroidbard.so per ABI, builds the MLS engine in `mls/` (Rust, mls-rs 0.58.0) per ABI, and packs a signed APK per ABI (arm64-v8a, armeabi-v7a, x86_64, x86) into `out/`.
 
 ## License
 
