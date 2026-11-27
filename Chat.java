@@ -1,0 +1,2876 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.Manifest;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.ImageDecoder;
+import android.graphics.Paint;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.StateListDrawable;
+import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
+import android.net.Uri;
+import android.os.FileUtils;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PersistableBundle;
+import android.os.SystemClock;
+import android.provider.ContactsContract;
+import android.provider.MediaStore;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.text.format.DateFormat;
+import android.util.LruCache;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.MimeTypeMap;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * The thread screen of one conversation. It shows the bar, the message list and the
+ * composer. It also runs the hold menu, drag to reply, the attach, emoji and sticker
+ * panels, voice messages and scheduled sends. The layout follows Google Messages, drawn in
+ * pixel art.
+ */
+final class Chat {
+    /** What the thread screen needs from the app. Blocking calls run on a worker thread. */
+    interface Host {
+        /**
+         * Reads the messages of one thread, oldest first.
+         * @param tid the thread id
+         * @return columns 0 _id, 1 dr, 2 bd, 3 ts, 4 xp, 5 st, 6 ur, 7 rc, 8 wi, 9 sender, 10 rk, 11 rp, 12 rx, 13 rd
+         */
+        Cursor messages(long tid);
+
+        /**
+         * Sends one message. Blocking, worker thread.
+         * @param tid  the thread id
+         * @param text the text, or empty
+         * @param uri  the attachment uri, or null
+         * @return the raw send result
+         */
+        String send(long tid, String text, String uri);
+
+        /**
+         * Sends a failed RCS message again under its saved wire id, in the same row. Blocking, worker thread.
+         * @param tid the thread id
+         * @param key the row key
+         * @return the raw send result
+         */
+        String resend(long tid, String key);
+
+        /**
+         * Sends a sent RCS message as SMS / MMS. Blocking, worker thread.
+         * @param tid the thread id
+         * @param key the row key
+         * @return the raw send result
+         */
+        String text(long tid, String key);
+
+        /**
+         * Tells if the not delivered tracker waits on a message.
+         * @param key the row key
+         * @return true while the tracker waits for its delivered receipt
+         */
+        boolean late(String key);
+
+        /**
+         * Adds or removes a reaction. Blocking, worker thread.
+         * @param tid    the thread id
+         * @param key    the row key, col 10
+         * @param wire   the wire id, col 8
+         * @param emoji  the emoji
+         * @param body   the text of the target message
+         * @param remove true to remove
+         * @return the raw result
+         */
+        String react(long tid, String key, String wire, String emoji, String body, boolean remove);
+
+        /**
+         * Names the line the thread uses.
+         * @param tid the thread id
+         * @return a hint such as "MLS encrypted RCS"
+         */
+        String hint(long tid);
+
+        /**
+         * Tells if the thread sends as SMS or MMS.
+         * @param tid the thread id
+         * @return true for SMS or MMS
+         */
+        boolean texting(long tid);
+
+        /**
+         * Tells if the thread has more than one other member.
+         * @param tid the thread id
+         * @return true for a group
+         */
+        boolean group(long tid);
+
+        /**
+         * Gives the thread title.
+         * @param tid the thread id
+         * @return the title
+         */
+        String title(long tid);
+
+        /**
+         * Gives the display name of one number.
+         * @param number the address
+         * @return the name, or the number
+         */
+        String name(String number);
+
+        /**
+         * Gives the contact photo of one number.
+         * @param number the address
+         * @return the photo uri, or null
+         */
+        android.net.Uri photo(String number);
+
+        /**
+         * Gets the avatar color of a number.
+         * @param number the number
+         * @param name   the display name
+         * @return the fill color
+         */
+        int color(String number, String name);
+
+        /**
+         * Opens the profile of a person.
+         * @param number the person's number
+         */
+        void person(String number);
+
+        /**
+         * Gives the addresses of the thread members.
+         * @param tid the thread id
+         * @return the addresses
+         */
+        String[] members(long tid);
+
+        /**
+         * Gives the line that sends in this thread.
+         * @param tid the thread id
+         * @return the line, or -1 when no line can send
+         */
+        int line(long tid);
+
+        /**
+         * Reads the saved draft.
+         * @param tid the thread id
+         * @return {text, uri or null}
+         */
+        String[] draft(long tid);
+
+        /**
+         * Saves the draft.
+         * @param tid  the thread id
+         * @param text the text
+         * @param uri  the attachment uri, or null
+         */
+        void draft(long tid, String text, String uri);
+
+        /**
+         * Reads the saved reply target.
+         * @param tid the thread id
+         * @return the row key, or "" for none
+         */
+        String replyDraft(long tid);
+
+        /**
+         * Saves the reply target.
+         * @param tid the thread id
+         * @param key the row key, or "" for none
+         */
+        void replyDraft(long tid, String key);
+
+        /**
+         * Counts the reactions on one message.
+         * @param key the row key
+         * @return emoji to count, oldest first
+         */
+        java.util.Map<String, Integer> reactions(String key);
+
+        /**
+         * Gives my reaction on one message.
+         * @param key the row key
+         * @return the emoji, or "" for none
+         */
+        String myReaction(String key);
+
+        /**
+         * Gives the members that type now.
+         * @param tid the thread id
+         * @return the addresses
+         */
+        String[] typing(long tid);
+
+        /**
+         * Tells the other side that I type.
+         * @param tid the thread id
+         */
+        void typed(long tid);
+
+        /**
+         * Tells the other side that I stopped typing.
+         * @param tid the thread id
+         */
+        void typingStop(long tid);
+
+        /**
+         * Sets the listener for typing changes. Main thread.
+         * @param on runs with the thread id, or null to clear
+         */
+        void typingListen(java.util.function.LongConsumer on);
+
+        /**
+         * Marks the thread read on this phone. Blocking, worker thread.
+         * @param tid the thread id
+         */
+        void markRead(long tid);
+
+        /**
+         * Sends the read receipt. Blocking, worker thread.
+         * @param tid the thread id
+         */
+        void readReceipt(long tid);
+
+        /**
+         * Deletes one message. Blocking, worker thread.
+         * @param key the row key
+         * @return the row count
+         */
+        int delete(String key);
+
+        /**
+         * Finds a one time code in a message.
+         * @param body the message text
+         * @return the code, or null
+         */
+        String otp(String body);
+
+        /**
+         * Opens the thread details.
+         * @param tid the thread id
+         */
+        void details(long tid);
+
+        /**
+         * Opens the forward picker.
+         * @param text the text
+         * @param uri  the attachment uri, or null
+         */
+        void forward(String text, String uri);
+
+        /** Closes the thread screen. */
+        void close();
+
+        /**
+         * Shows an app notice.
+         * @param text the notice text
+         */
+        void notice(String text);
+    }
+
+    static final ExecutorService WORK = Executors.newFixedThreadPool(8);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final int MINE_RCS = 0xff6c3295, EDGE_RCS = 0xff8a48b6, MINE_SMS = 0xffa052bb, EDGE_SMS = 0xffb18ad9;
+    private static final int SENDING = 1, SENT = 2, DELIVERED = 3, READ = 4, FAILED = 5;
+    static final String NOSHOW = "Can't show this message";
+    private static final long SLOW = 300000L;
+    private static final String[] REACT = {cp(0x1F44D), cp(0x2764, 0xFE0F), cp(0x1F602), cp(0x1F62E), cp(0x1F622),
+            cp(0x1F621)};
+    private static final int[] FACES = {0x1F600, 0x1F603, 0x1F604, 0x1F601, 0x1F606, 0x1F605, 0x1F602, 0x1F923,
+            0x1F60A, 0x1F607, 0x1F642, 0x1F643, 0x1F609, 0x1F60C, 0x1F60D, 0x1F970, 0x1F618, 0x1F617, 0x1F619,
+            0x1F61A, 0x1F60B, 0x1F61B, 0x1F61D, 0x1F61C, 0x1F92A, 0x1F928, 0x1F9D0, 0x1F913, 0x1F60E, 0x1F929,
+            0x1F973, 0x1F60F, 0x1F612, 0x1F61E, 0x1F614, 0x1F61F, 0x1F615, 0x1F641, 0x1F623, 0x1F616};
+
+    private final Activity ac;
+    private final Host host;
+    private final long tid;
+    private final int unit;
+    private final List<Msg> msgs = new ArrayList<>();
+    private final Map<String, Msg> keys = new HashMap<>();
+    private final LruCache<String, Att> atts = new LruCache<String, Att>(
+            (int) Math.min(Integer.MAX_VALUE, Runtime.getRuntime().maxMemory() / 8)) {
+        /**
+         * Sizes an entry by its bitmap bytes.
+         * @param ck the cache key
+         * @param at the entry
+         * @return the bitmap byte count, or 1 for an entry w/ no bitmap
+         */
+        @Override
+        protected int sizeOf(String ck, Att at) {
+            return at.image == null ? 1 : at.image.getAllocationByteCount();
+        }
+    };
+    private final Map<String, Bitmap> photos = new HashMap<>();
+    private final Map<String, List<Consumer<Bitmap>>> faces = new HashMap<>();
+    private final Set<String> gone = new HashSet<>();
+    private final Set<String> busy = new HashSet<>();
+    private final Set<String> late = new HashSet<>();
+    private final Runnable receipt = this::receipt;
+    private final Runnable saver = this::save;
+    private final Runnable ticker = this::tick;
+    private final Runnable lag = this::refresh;
+    private FrameLayout root, notes, slot, bav;
+    private ScrollView list;
+    private LinearLayout rows, bars, recBar;
+    private TextView recText, typingText, btl;
+    private View typingRow, packs, pop;
+    private EditText field;
+    private UiHelper.Press plus, smile, sendButton, playing;
+    private Hold hold;
+    private MediaRecorder rec;
+    private MediaPlayer player;
+    private File recFile, shotFile;
+    private Uri shot;
+    private Consumer<String> pickEmoji;
+    private String attach, reply = "", newKey, lastMine = "", playUri, ttl = "", hnt;
+    private boolean on, rcs, group, stick = true, stale, reading;
+    private int panel, sending, pack, gen;
+    private long recStart;
+
+    /**
+     * Creates the screen. It builds no view yet.
+     * @param ac   the activity
+     * @param host the app side
+     * @param tid  the thread id
+     */
+    Chat(Activity ac, Host host, long tid) {
+        this.ac = ac;
+        this.host = host;
+        this.tid = tid;
+        this.unit = UiHelper.unit(ac);
+    }
+
+    /**
+     * Builds the screen, loads the draft, marks the thread read and arms the read receipt.
+     * @return the root view
+     */
+    View view() {
+        on = true;
+        rcs = !host.texting(tid);
+        group = host.group(tid);
+        root = new FrameLayout(ac);
+        root.setBackgroundColor(UiHelper.DEEP);
+        LinearLayout col = UiHelper.column(ac);
+        col.addView(bar(), new LinearLayout.LayoutParams(-1, -2));
+        rows = UiHelper.column(ac);
+        rows.setGravity(Gravity.BOTTOM);
+        rows.setClipChildren(false);
+        rows.setPadding(12 * unit, 0, 12 * unit, 8 * unit);
+        list = UiHelper.scroll(ac, rows);
+        list.setFillViewport(true);
+        list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> stick = !list.canScrollVertically(1));
+        View.OnLayoutChangeListener ll = (vw, lf, tp, rt, bt, ol, ot, or, ob) -> {
+            if (stick) list.scrollTo(0, rows.getHeight());
+        };
+        rows.addOnLayoutChangeListener(ll);
+        list.addOnLayoutChangeListener(ll);
+        col.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
+        col.addView(composer(), new LinearLayout.LayoutParams(-1, -2));
+        slot = new FrameLayout(ac);
+        slot.setVisibility(View.GONE);
+        col.addView(slot, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+        notes = new FrameLayout(ac);
+        root.addView(notes, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.END));
+        String[] dr = host.draft(tid);
+        field.setText(dr[0]);
+        attach = dr[1];
+        reply = host.replyDraft(tid);
+        field.addTextChangedListener(new TextWatcher() {
+            /**
+             * Does nothing.
+             * @param cs the text
+             * @param st the start of the change
+             * @param ct the count of replaced characters
+             * @param af the count of new characters
+             */
+            @Override
+            public void beforeTextChanged(CharSequence cs, int st, int ct, int af) {
+            }
+
+            /**
+             * Does nothing.
+             * @param cs the text
+             * @param st the start of the change
+             * @param bf the count of replaced characters
+             * @param ct the count of new characters
+             */
+            @Override
+            public void onTextChanged(CharSequence cs, int st, int bf, int ct) {
+            }
+
+            /**
+             * Updates the send state and typing status, and schedules a draft save.
+             * @param ed the edited text
+             */
+            @Override
+            public void afterTextChanged(Editable ed) {
+                sendState();
+                if (ed.length() > 0) host.typed(tid);
+                else host.typingStop(tid);
+                root.removeCallbacks(saver);
+                root.postDelayed(saver, 500);
+            }
+        });
+        refresh();
+        host.typingListen(id -> {
+            if (id == tid) typing();
+        });
+        root.removeCallbacks(receipt);
+        root.postDelayed(receipt, 5000);
+        return root;
+    }
+
+    /**
+     * Builds the top bar: back, avatar, title, call for a 1:1 thread and the more menu.
+     * A tap on the title opens the thread details.
+     * @return the bar
+     */
+    private View bar() {
+        String tt = host.title(tid);
+        ttl = tt;
+        String[] mb = host.members(tid);
+        String one = group || mb.length == 0 ? null : mb[0];
+        bav = new FrameLayout(ac);
+        face(bav, one, tt, 24);
+        UiHelper.Press mr = UiHelper.iconButton(ac, "more", "More options", 0, UiHelper.TEXT, this::more);
+        LinearLayout br = one == null ? UiHelper.bar(ac, host::close, "Back", bav, tt, mr)
+                : UiHelper.bar(ac, host::close, "Back", bav, tt, UiHelper.iconButton(ac, "call", "Call", 0, UiHelper.TEXT,
+                        () -> go(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", one, null)), -1)), mr);
+        TextView tl = (TextView) br.getChildAt(2);
+        btl = tl;
+        tl.setMinHeight(44 * unit);
+        tl.setGravity(Gravity.CENTER_VERTICAL);
+        tl.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_pressed}, {}},
+                new int[]{UiHelper.LINK, UiHelper.TEXT}));
+        tl.setOnClickListener(vw -> host.details(tid));
+        return br;
+    }
+
+    /** Opens the more menu at the top right. */
+    private void more() {
+        FrameLayout ly = new FrameLayout(ac);
+        ly.setClickable(true);
+        ly.setOnClickListener(vw -> unpop());
+        View mn = UiHelper.menu(ac, new String[]{"Details"}, ix -> {
+            unpop();
+            host.details(tid);
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        lp.topMargin = 48 * unit;
+        lp.rightMargin = 8 * unit;
+        ly.addView(mn, lp);
+        pop = ly;
+        root.addView(ly, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** Closes the more menu. */
+    private void unpop() {
+        root.removeView(pop);
+        pop = null;
+    }
+
+    /**
+     * Builds the composer: the reply and attachment strips, the field with the attach and
+     * emoji glyphs inside, the recording strip and the send button.
+     * @return the composer
+     */
+    private View composer() {
+        bars = UiHelper.column(ac);
+        bars.setPadding(12 * unit, 0, 12 * unit, 0);
+        field = UiHelper.field(ac, hint());
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        field.setMaxLines(5);
+        field.setPadding(44 * unit, 10 * unit, 44 * unit, 10 * unit);
+        field.setOnClickListener(vw -> {
+            if (panel != 0) open(0);
+        });
+        field.setOnFocusChangeListener((vw, fc) -> {
+            if (fc && panel != 0) open(0);
+        });
+        FrameLayout fb = new FrameLayout(ac);
+        fb.addView(field, new FrameLayout.LayoutParams(-1, -2));
+        plus = UiHelper.iconButton(ac, "plus", "Attach", 0, UiHelper.DIM, this::plusTap);
+        fb.addView(plus, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM));
+        smile = UiHelper.iconButton(ac, "emoji", "Emoji", 0, UiHelper.DIM, () -> open(panel == 2 ? 0 : 2));
+        fb.addView(smile, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM));
+        View dot = new View(ac);
+        dot.setBackgroundColor(UiHelper.ERROR);
+        recText = UiHelper.text(ac, "", UiHelper.TEXT, false);
+        recText.setFontFeatureSettings("tnum");
+        recBar = UiHelper.across(ac);
+        recBar.addView(dot, new LinearLayout.LayoutParams(8 * unit, 8 * unit));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+        tp.setMarginStart(8 * unit);
+        recBar.addView(recText, tp);
+        recBar.setVisibility(View.GONE);
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
+        rp.leftMargin = 44 * unit;
+        fb.addView(recBar, rp);
+        sendButton = UiHelper.iconButton(ac, "mic", "Record voice message", rcs ? MINE_RCS : MINE_SMS,
+                rcs ? EDGE_RCS : EDGE_SMS, this::sendTap);
+        LinearLayout rw = UiHelper.across(ac);
+        rw.setGravity(Gravity.BOTTOM);
+        rw.setPadding(12 * unit, 8 * unit, 12 * unit, 8 * unit);
+        rw.addView(fb, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
+        sp.setMarginStart(8 * unit);
+        rw.addView(sendButton, sp);
+        return UiHelper.column(ac, bars, rw);
+    }
+
+    /** Runs the plus glyph: it cancels a recording, closes an open panel or opens attach. */
+    private void plusTap() {
+        if (rec != null) stopRec(false);
+        else open(panel == 0 ? 1 : 0);
+    }
+
+    /**
+     * Shows one panel under the composer and hides the keyboard, or closes the panel.
+     * @param pn 0 for none, 1 attach, 2 emoji, 3 stickers
+     */
+    private void open(int pn) {
+        panel = pn;
+        slot.removeAllViews();
+        slot.setVisibility(pn == 0 ? View.GONE : View.VISIBLE);
+        if (pn != 2) pickEmoji = null;
+        if (pn != 0) {
+            ac.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
+            View pv = pn == 1 ? attachPanel() : pn == 2 ? emojiPanel() : stickerPanel();
+            slot.addView(pv, new FrameLayout.LayoutParams(-1, (pn == 1 ? 196 : pn == 2 ? 216 : 284) * unit));
+        }
+        mark(plus, pn == 0 ? "plus" : "close", pn == 0 ? "Attach" : "Close panel");
+    }
+
+    /**
+     * Changes the glyph of a control with the scan band and renames it.
+     * @param pb the control
+     * @param gl the glyph name
+     * @param nm the tooltip and accessible name
+     */
+    private static void mark(UiHelper.Press pb, String gl, String nm) {
+        UiHelper.swap(pb, gl);
+        pb.setTooltipText(nm);
+        pb.setContentDescription(nm);
+    }
+
+    /**
+     * Reads the thread again on a worker and redraws the list. While the hold layer is open, it waits.
+     * An unread incoming message marks the thread read and sends the read receipt 5 s later.
+     */
+    void refresh() {
+        if (!on) return;
+        if (hold != null) {
+            stale = true;
+            return;
+        }
+        int gn = ++gen;
+        WORK.execute(() -> {
+            Page pg;
+            try {
+                pg = load();
+            } catch (RuntimeException ex) {
+                MAIN.post(() -> {
+                    if (on && gn == gen) host.notice("error reading thread " + tid + ": " + ex);
+                });
+                return;
+            }
+            MAIN.post(() -> {
+                if (!on || gn != gen) return;
+                if (hold != null) {
+                    stale = true;
+                    return;
+                }
+                show(pg);
+            });
+        });
+    }
+
+    /**
+     * Reads the thread rows, the reactions, the receipt wait marks, the scheduled items, the title, and the hint.
+     * @return the page
+     */
+    private Page load() {
+        Page pg = new Page();
+        try (Cursor cr = host.messages(tid)) {
+            while (cr.moveToNext()) {
+                pg.ur |= cr.getInt(1) == 0 && !cr.isNull(13) && cr.getInt(13) == 0;
+                if (!cr.isNull(12)) continue;
+                Msg mg = new Msg(cr, host);
+                pg.all.add(mg);
+                if (mg.mine && mg.st == SENT && (mg.xp == Db.WRCS || mg.xp == Db.WETF || mg.xp == Db.WMLS)
+                        && host.late(mg.key)) pg.late.add(mg.key);
+            }
+        }
+        pg.lat = Later.items(ac, tid);
+        pg.title = host.title(tid);
+        pg.hint = host.hint(tid);
+        return pg;
+    }
+
+    /**
+     * Redraws the list from a page.
+     * @param pg the page
+     */
+    private void show(Page pg) {
+        msgs.clear();
+        keys.clear();
+        late.clear();
+        late.addAll(pg.late);
+        lastMine = "";
+        ttl = pg.title;
+        hnt = pg.hint;
+        boolean ur = pg.ur;
+        for (Msg mg : pg.all) {
+            keys.put(mg.key, mg);
+            if (gone.contains(mg.key)) continue;
+            msgs.add(mg);
+            if (mg.mine) lastMine = mg.key;
+        }
+        long now = System.currentTimeMillis(), wt = Long.MAX_VALUE;
+        for (Msg mg : msgs) if (rcsd(mg) && now - mg.ts < SLOW && late.contains(mg.key)) wt = Math.min(wt, mg.ts + SLOW - now);
+        root.removeCallbacks(lag);
+        if (wt != Long.MAX_VALUE) root.postDelayed(lag, wt);
+        if (ur && !reading) {
+            reading = true;
+            job(() -> {
+                host.markRead(tid);
+                return null;
+            }, res -> {
+                reading = false;
+                shown(res);
+            });
+            root.removeCallbacks(receipt);
+            root.postDelayed(receipt, 5000);
+        }
+        if (newKey == null) {
+            newKey = "";
+            for (Msg mg : msgs) {
+                if (!mg.mine && mg.unread) {
+                    newKey = mg.key;
+                    break;
+                }
+            }
+        }
+        named();
+        rows.removeAllViews();
+        rows.addView(topLine());
+        LocalDate dy = null;
+        for (int ix = 0; ix < msgs.size(); ix++) {
+            Msg mg = msgs.get(ix);
+            LocalDate dd = day(mg.ts);
+            if (!dd.equals(dy)) rows.addView(dayLine(dd));
+            dy = dd;
+            if (!newKey.isEmpty() && newKey.equals(mg.key)) rows.addView(newLine());
+            rows.addView(item(ix));
+        }
+        for (Later.Item it : pg.lat) if (!gone.contains("later" + it.id)) rows.addView(pending(it));
+        rows.addView(typingRow());
+        typing();
+        strips();
+    }
+
+    /**
+     * Closes the top layer: the hold menu, the more menu, the sticker packs screen, a
+     * recording, a panel or the reply preview, in that order.
+     * @return false when nothing is open
+     */
+    boolean back() {
+        if (hold != null) hold.shut();
+        else if (pop != null) unpop();
+        else if (packs != null) shutPacks();
+        else if (rec != null) stopRec(false);
+        else if (panel != 0) open(0);
+        else if (!reply.isEmpty()) reply("");
+        else return false;
+        return true;
+    }
+
+    /**
+     * Takes an activity result. 40 photos, 41 camera, 42 files, 43 contact, 44 the
+     * microphone permission, where RESULT_OK means granted.
+     * @param request the request code
+     * @param code    the result code
+     * @param data    the result data
+     */
+    void result(int request, int code, Intent data) {
+        if (request == 44) {
+            if (code == Activity.RESULT_OK) record();
+            else host.notice("Voice messages need the microphone permission.");
+            return;
+        }
+        if (request == 41) {
+            if (shot == null) host.notice("Camera result lost. The thread screen opened again while the camera ran.");
+            else if (code == Activity.RESULT_OK) attach(shot.toString());
+            else if (shotFile.exists() && !shotFile.delete()) host.notice("Camera file not deleted: " + shotFile);
+            return;
+        }
+        if (code != Activity.RESULT_OK || data == null || data.getData() == null) return;
+        Uri ur = data.getData();
+        if (request == 40 || request == 42) {
+            WORK.execute(() -> {
+                String us = null, er = null;
+                try {
+                    us = keep(ac, ur).toString();
+                } catch (IOException | RuntimeException ex) {
+                    er = "error copying the picked file: " + ex;
+                }
+                String u2 = us, e2 = er;
+                MAIN.post(() -> {
+                    if (!on) return;
+                    if (e2 != null) host.notice(e2);
+                    else attach(u2);
+                });
+            });
+        } else if (request == 43) {
+            contact(ur);
+        }
+    }
+
+    /** Saves the draft and stops typing, timers, recording, playback and the typing listener. */
+    void close() {
+        if (!on) return;
+        on = false;
+        root.removeCallbacks(receipt);
+        root.removeCallbacks(saver);
+        root.removeCallbacks(lag);
+        if (rec != null) stopRec(false);
+        if (player != null) play(null, null);
+        save();
+        host.typingStop(tid);
+        host.typingListen(null);
+    }
+
+    /** Saves the draft text and attachment. */
+    private void save() {
+        host.draft(tid, field.getText().toString(), attach);
+    }
+
+    /** Sends the read receipt once, on a worker. */
+    private void receipt() {
+        job(() -> {
+            host.readReceipt(tid);
+            return null;
+        }, this::shown);
+    }
+
+    /**
+     * Shows a raw result as an app notice.
+     * @param res the text, or null for nothing to show
+     */
+    private void shown(String res) {
+        if (res != null) host.notice(res);
+    }
+
+    /**
+     * Runs a blocking job on a worker, then hands its result to the main thread. A runtime
+     * error becomes the result text.
+     * @param work the job
+     * @param done runs on the main thread with the result or the raw error
+     */
+    private void job(Supplier<String> work, Consumer<String> done) {
+        WORK.execute(() -> {
+            String res;
+            try {
+                res = work.get();
+            } catch (RuntimeException ex) {
+                res = ex.toString();
+            }
+            String rs = res;
+            MAIN.post(() -> done.accept(rs));
+        });
+    }
+
+    /**
+     * Starts an activity and shows the raw error when no app takes the intent or the
+     * system refuses it.
+     * @param in      the intent
+     * @param request the request code, or -1 for no result
+     */
+    private void go(Intent in, int request) {
+        try {
+            if (request < 0) ac.startActivity(in);
+            else ac.startActivityForResult(in, request);
+        } catch (ActivityNotFoundException | SecurityException ex) {
+            host.notice(ex.toString());
+        }
+    }
+
+    /**
+     * Picks an avatar fill for a name.
+     * @param name the display name, or null
+     * @return one of three fills, the same for the same name
+     */
+    static int fill(String name) {
+        int[] fl = {UiHelper.PRIMARY, 0xff6c3295, UiHelper.BORDER};
+        return fl[name == null ? 0 : Math.floorMod(name.hashCode(), 3)];
+    }
+
+    /**
+     * Builds a string from code points.
+     * @param cs the code points
+     * @return the string
+     */
+    private static String cp(int... cs) {
+        return new String(cs, 0, cs.length);
+    }
+
+    /**
+     * Redraws the bar title and the group avatar from the current thread title.
+     */
+    private void named() {
+        if (ttl.contentEquals(btl.getText())) return;
+        btl.setText(ttl);
+        if (!group) return;
+        bav.removeAllViews();
+        face(bav, null, ttl, 24);
+    }
+
+    /**
+     * Builds the line at the top of the thread that names the chat type.
+     * @return the line, with the lock glyph for an MLS encrypted chat
+     */
+    private View topLine() {
+        String tt = ttl;
+        String hn = hnt;
+        String s = !rcs ? "Texting with " + tt + " (SMS/MMS)" : group && tt.equals(Db.GCHAT) ? "RCS group chat" : "RCS chat with " + tt;
+        TextView tv = UiHelper.text(ac, s, UiHelper.DIM, false);
+        tv.setGravity(Gravity.CENTER);
+        LinearLayout rw = UiHelper.across(ac);
+        rw.setGravity(Gravity.CENTER);
+        if (rcs && hn != null && hn.startsWith("MLS encrypted RCS")) {
+            rw.addView(UiHelper.glyphView(ac, "lock", UiHelper.DIM, 1));
+            tv.setContentDescription("Encrypted " + s);
+            rw.addView(tv, inset(8));
+        } else {
+            rw.addView(tv);
+        }
+        rw.setLayoutParams(gap(-1, 16));
+        return rw;
+    }
+
+    /**
+     * Builds a date line.
+     * @param dd the day
+     * @return Today, Yesterday, or the weekday and the date
+     */
+    private View dayLine(LocalDate dd) {
+        LocalDate td = LocalDate.now();
+        String s = dd.equals(td) ? "Today" : dd.equals(td.minusDays(1)) ? "Yesterday"
+                : dd.format(DateTimeFormatter.ofPattern(dd.getYear() == td.getYear() ? "EEEE, MMM d" : "EEEE, MMM d, yyyy",
+                        Locale.getDefault()));
+        TextView tv = UiHelper.text(ac, s, UiHelper.DIM, false);
+        tv.setGravity(Gravity.CENTER);
+        tv.setLayoutParams(gap(-1, 16));
+        return tv;
+    }
+
+    /**
+     * Builds the divider before the first unread incoming message.
+     * @return the divider
+     */
+    private View newLine() {
+        LinearLayout rw = UiHelper.across(ac);
+        for (int k = 0; k < 3; k++) {
+            if (k == 1) {
+                TextView tv = UiHelper.text(ac, "New", UiHelper.LINK, true);
+                tv.setPadding(12 * unit, 0, 12 * unit, 0);
+                rw.addView(tv);
+                continue;
+            }
+            View ln = new View(ac);
+            ln.setBackgroundColor(UiHelper.LINK);
+            rw.addView(ln, new LinearLayout.LayoutParams(0, unit, 1f));
+        }
+        rw.setLayoutParams(gap(-1, 16));
+        return rw;
+    }
+
+    /**
+     * Builds the typing row at the end of the list, hidden until someone types.
+     * @return the row
+     */
+    private View typingRow() {
+        LinearLayout bx = UiHelper.across(ac, new Cells(ac));
+        bx.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, false));
+        bx.setPadding(10 * unit, 11 * unit, 10 * unit, 11 * unit);
+        typingText = UiHelper.line(ac, "", UiHelper.DIM, false);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tp.setMarginStart(12 * unit);
+        LinearLayout rw = UiHelper.across(ac, bx);
+        rw.addView(typingText, tp);
+        rw.setLayoutParams(gap(-1, 8));
+        typingRow = rw;
+        return rw;
+    }
+
+    /** Reads who types and shows or hides the typing row. */
+    private void typing() {
+        if (typingRow == null) return;
+        String[] tp = host.typing(tid);
+        typingRow.setVisibility(tp.length == 0 ? View.GONE : View.VISIBLE);
+        if (tp.length == 0) return;
+        String s = tp.length == 1 ? host.name(tp[0]) + " is typing"
+                : tp.length == 2 ? host.name(tp[0]) + " and " + host.name(tp[1]) + " are typing"
+                : tp.length + " people are typing";
+        typingText.setText(s);
+    }
+
+    /**
+     * Tells if two neighbor messages belong to one run: the same side, the same sender, the
+     * same day, at most 10 minutes apart, with no New divider between them.
+     * @param a the earlier message, or null
+     * @param b the later message, or null
+     * @return true for one run
+     */
+    private boolean run(Msg a, Msg b) {
+        return a != null && b != null && a.mine == b.mine && Objects.equals(a.sender, b.sender)
+                && day(a.ts).equals(day(b.ts)) && Math.abs(b.ts - a.ts) <= 600_000L && !newKey.equals(b.key);
+    }
+
+    /**
+     * Builds one message row: the sender name, the avatar, the bubble, the code chip and
+     * the time line.
+     * @param ix the index in the message list
+     * @return the row
+     */
+    private View item(int ix) {
+        Msg mg = msgs.get(ix);
+        boolean first = !run(ix > 0 ? msgs.get(ix - 1) : null, mg);
+        boolean last = !run(mg, ix + 1 < msgs.size() ? msgs.get(ix + 1) : null);
+        boolean grp = group && !mg.mine;
+        int ind = grp ? 36 * unit : 0;
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setGravity(mg.mine ? Gravity.END : Gravity.START);
+        cl.setClipChildren(false);
+        if (grp && first) {
+            TextView nm = UiHelper.line(ac, who(mg), UiHelper.DIM, true);
+            nm.setPadding(ind, 0, 0, 4 * unit);
+            if (mg.sender != null) {
+                nm.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_pressed}, {}},
+                        new int[]{UiHelper.LINK, UiHelper.DIM}));
+                nm.setOnClickListener(vw -> host.person(mg.sender));
+            }
+            cl.addView(nm);
+        }
+        LinearLayout ln = UiHelper.across(ac);
+        ln.setGravity(Gravity.BOTTOM);
+        ln.setClipChildren(false);
+        if (grp) {
+            FrameLayout av = new FrameLayout(ac);
+            if (last) face(av, mg.sender, who(mg), 28);
+            if (last && mg.sender != null) av.setOnClickListener(vw -> host.person(mg.sender));
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(28 * unit, 28 * unit);
+            ap.setMarginEnd(8 * unit);
+            ln.addView(av, ap);
+        }
+        ln.addView(wrap(mg));
+        cl.addView(ln, new LinearLayout.LayoutParams(-2, -2));
+        String code = mg.mine ? null : host.otp(mg.body);
+        if (code != null) {
+            LinearLayout.LayoutParams op = gap(-2, 8);
+            op.setMarginStart(ind);
+            cl.addView(otp(code), op);
+        }
+        boolean bz = mg.mine && (busy.contains(mg.key) || mg.st == SENDING || mg.st == FAILED || slow(mg));
+        if (last || bz) {
+            LinearLayout.LayoutParams mp = gap(-2, 4);
+            mp.setMarginStart(ind);
+            cl.addView(meta(mg), mp);
+        }
+        cl.setLayoutParams(gap(-1, first ? 8 : 4));
+        return cl;
+    }
+
+    /**
+     * Builds the part of a row that moves: the bubble, the reaction badge and the hidden
+     * reply glyph. It takes the drag, the hold and the tap.
+     * @param mg the message
+     * @return the frame
+     */
+    private FrameLayout wrap(Msg mg) {
+        FrameLayout wp = stack(mg);
+        View rg = UiHelper.glyphView(ac, "reply", UiHelper.DIM, 1);
+        rg.setAlpha(0f);
+        rg.setTranslationX(-24 * unit);
+        wp.addView(rg, new FrameLayout.LayoutParams(rg.getLayoutParams().width, rg.getLayoutParams().height,
+                Gravity.START | Gravity.CENTER_VERTICAL));
+        touch(wp, rg, mg);
+        wp.setOnClickListener(vw -> tap(mg));
+        wp.setOnLongClickListener(vw -> {
+            lift(mg, wp);
+            return true;
+        });
+        return wp;
+    }
+
+    /**
+     * Builds the bubble frame of a message with the reaction badge at the lower right. A
+     * quarter of the badge height sticks out under the bubble.
+     * @param mg the message
+     * @return the frame, with the bubble as child 0
+     */
+    private FrameLayout stack(Msg mg) {
+        boolean stk = mg.uri != null && mg.body.isEmpty() && mg.rp == null && sticker(mg.uri);
+        FrameLayout wp = new FrameLayout(ac);
+        wp.setClipChildren(false);
+        Map<String, Integer> rc = mg.rc;
+        View bv = stk ? attView(mg, true) : bubble(mg);
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2);
+        wp.addView(bv, bp);
+        if (!rc.isEmpty()) {
+            TextView bd = badge(rc);
+            bd.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            int bh = bd.getMeasuredHeight();
+            bp.bottomMargin = bh / 4;
+            if (!stk) bv.setPadding(bv.getPaddingLeft(), bv.getPaddingTop(), bv.getPaddingRight(),
+                    bv.getPaddingBottom() + bh - bh / 4);
+            bd.setTranslationX(6 * unit);
+            wp.addView(bd, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
+        }
+        return wp;
+    }
+
+    /**
+     * Tells if a uri is a sticker file of this app.
+     * @param us the uri text
+     * @return true for a file under files/shared/stickers
+     */
+    private boolean sticker(String us) {
+        Uri ur = Uri.parse(us);
+        List<String> sg = ur.getPathSegments();
+        return Shared.authority(ac).equals(ur.getAuthority()) && !sg.isEmpty() && "stickers".equals(sg.get(0));
+    }
+
+    /**
+     * Builds the bubble of a message. A reply or an attachment puts the parts in a column
+     * on the bubble face.
+     * @param mg the message
+     * @return the bubble
+     */
+    private View bubble(Msg mg) {
+        boolean sms = mg.xp == Db.WSMS || mg.xp == Db.WMMS;
+        int fl = !mg.mine ? UiHelper.RAISED : sms ? MINE_SMS : MINE_RCS;
+        int lt = !mg.mine ? UiHelper.DIVIDER : sms ? EDGE_SMS : EDGE_RCS;
+        boolean ns = mg.body.isEmpty() && mg.uri == null;
+        TextView tv = UiHelper.bubble(ac, ns ? NOSHOW : mg.body, fl, lt, 200 * unit);
+        if (ns && !mg.mine) tv.setTextColor(UiHelper.DIM);
+        if (mg.rp == null && mg.uri == null) return tv;
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setBackground(tv.getBackground());
+        tv.setBackground(null);
+        cl.setPadding(6 * unit, 6 * unit, 6 * unit, 6 * unit);
+        if (mg.rp != null) cl.addView(quote(mg.rp), new LinearLayout.LayoutParams(-1, -2));
+        if (mg.uri != null) cl.addView(attView(mg, false), gap(-2, mg.rp == null ? 0 : 6));
+        if (!mg.body.isEmpty()) {
+            tv.setPadding(2 * unit, 6 * unit, 2 * unit, 0);
+            cl.addView(tv);
+        }
+        return cl;
+    }
+
+    /**
+     * Builds the quote block of a reply.
+     * @param rp the row key of the target
+     * @return the block on the deep face
+     */
+    private View quote(String rp) {
+        Msg tg = keys.get(rp);
+        TextView a = UiHelper.line(ac, tg == null ? "Reply" : who(tg), UiHelper.LINK, true);
+        TextView b = UiHelper.line(ac, tg == null ? "Original message not found." : preview(tg), UiHelper.DIM, false);
+        a.setMaxWidth(176 * unit);
+        b.setMaxWidth(176 * unit);
+        LinearLayout q = UiHelper.column(ac, a, b);
+        q.setBackgroundColor(UiHelper.DEEP);
+        q.setPadding(6 * unit, 2 * unit, 6 * unit, 2 * unit);
+        return q;
+    }
+
+    /**
+     * Names the sender of a message.
+     * @param mg the message
+     * @return You, the contact name, or the thread title
+     */
+    private String who(Msg mg) {
+        return mg.mine ? "You" : mg.sender != null ? host.name(mg.sender) : group ? "Unknown sender" : ttl;
+    }
+
+    /**
+     * Gives the one line preview of a message.
+     * @param mg the message
+     * @return the text, or Attachment when it has no text
+     */
+    private static String preview(Msg mg) {
+        return !mg.body.isEmpty() ? mg.body : mg.uri == null ? NOSHOW : "Attachment";
+    }
+
+    /**
+     * Builds the reaction badge: up to three emoji, then the total when above 1.
+     * @param rc emoji to count, oldest first
+     * @return the badge
+     */
+    private TextView badge(Map<String, Integer> rc) {
+        StringBuilder sb = new StringBuilder();
+        int n = 0, k = 0;
+        for (Map.Entry<String, Integer> en : rc.entrySet()) {
+            if (k++ < 3) sb.append(en.getKey());
+            n += en.getValue();
+        }
+        if (n > 1) sb.append(' ').append(n);
+        TextView tv = UiHelper.text(ac, sb, UiHelper.TEXT, false);
+        tv.setFontFeatureSettings("tnum");
+        tv.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.BORDER, UiHelper.GROUND, false));
+        tv.setPadding(4 * unit, unit, 4 * unit, unit);
+        tv.setContentDescription("Reactions " + sb);
+        return tv;
+    }
+
+    /**
+     * Builds the chip that copies a one time code. The label reads Copied for 2 seconds.
+     * @param code the code
+     * @return the chip
+     */
+    private View otp(String code) {
+        String lb = "Copy " + code;
+        UiHelper.Press[] ch = new UiHelper.Press[1];
+        ch[0] = UiHelper.chip(ac, lb, UiHelper.PRIMARY, UiHelper.LINK, () -> {
+            clip(ClipData.newPlainText("Code", code), true);
+            ch[0].setMinWidth(ch[0].getWidth());
+            ch[0].setText("Copied");
+            ch[0].postDelayed(() -> ch[0].setText(lb), 2000);
+        });
+        ch[0].setFontFeatureSettings("tnum");
+        return ch[0];
+    }
+
+    /**
+     * Puts a clip on the clipboard.
+     * @param cd   the clip
+     * @param sens true to mark it sensitive, so the system hides its preview
+     */
+    private void clip(ClipData cd, boolean sens) {
+        if (sens) {
+            PersistableBundle pb = new PersistableBundle();
+            pb.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            cd.getDescription().setExtras(pb);
+        }
+        ac.getSystemService(ClipboardManager.class).setPrimaryClip(cd);
+    }
+
+    /**
+     * Tells if a message is a sent direct RCS message that waits for its delivered receipt.
+     * @param mg the message
+     * @return true for a mine, sent, direct RCS / legacy encrypted message
+     */
+    private boolean rcsd(Msg mg) {
+        return mg.mine && !group && (mg.xp == Db.WRCS || mg.xp == Db.WETF || mg.xp == Db.WMLS) && mg.st == SENT && !busy.contains(mg.key);
+    }
+
+    /**
+     * Tells if a sent RCS message waits for its delivered receipt for 5 min or more (Bugle ux_hint_while_delivering_timeout_ms).
+     * @param mg the message
+     * @return true to show the not delivered hint
+     */
+    private boolean slow(Msg mg) {
+        return rcsd(mg) && System.currentTimeMillis() - mg.ts >= SLOW && late.contains(mg.key);
+    }
+
+    /**
+     * Opens the options of a sent RCS message that isn't delivered yet.
+     * @param mg the message
+     */
+    private void fall(Msg mg) {
+        boolean ok = host.line(tid) >= 0;
+        UiHelper.choose(ac, "Not delivered yet", new String[]{ok ? "Send as text (SMS/MMS)" : "No SMS/MMS connection"}, -1,
+                ix -> {
+                    if (ok) alt(mg);
+                });
+    }
+
+    /**
+     * Sends a sent RCS message as SMS / MMS on a worker. A failure shows its raw result.
+     * @param mg the message
+     */
+    private void alt(Msg mg) {
+        if (!busy.add(mg.key)) return;
+        refresh();
+        job(() -> {
+            String res = host.text(tid, mg.key);
+            return Later.sent(res) && !res.contains(RcsAuto.ESAV) ? null : res;
+        }, res -> {
+            busy.remove(mg.key);
+            shown(res);
+            refresh();
+        });
+    }
+
+    /**
+     * Builds the time line under a bubble. My messages add Sending, the retry text, or the
+     * receipt marks on the latest one.
+     * @param mg the message
+     * @return the line
+     */
+    private View meta(Msg mg) {
+        LinearLayout rw = UiHelper.across(ac);
+        String tm = time(mg.ts);
+        TextView tt = UiHelper.text(ac, tm, UiHelper.DIM, false);
+        tt.setFontFeatureSettings("tnum");
+        rw.addView(tt);
+        if (!mg.mine) return rw;
+        if (mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WSMS || mg.xp == Db.WMMS)) {
+            rw.addView(UiHelper.text(ac, mg.xp == Db.WSMS ? "Resent as SMS" : "Resent as MMS", UiHelper.DIM, false), inset(8));
+        }
+        int st = busy.contains(mg.key) ? SENDING : mg.st;
+        if (st == SENDING || st == FAILED) {
+            boolean fl = st == FAILED;
+            rw.addView(UiHelper.text(ac, fl ? "Not sent. Tap to retry." : "Sending", fl ? UiHelper.ERROR : UiHelper.DIM, false),
+                    inset(8));
+            if (fl) {
+                rw.setMinimumHeight(24 * unit);
+                rw.setOnClickListener(vw -> retry(mg));
+            }
+        } else if (slow(mg)) {
+            rw.addView(UiHelper.text(ac, "Not delivered yet, tap for options", UiHelper.DIM, false), inset(8));
+            rw.setMinimumHeight(24 * unit);
+            rw.setOnClickListener(vw -> fall(mg));
+        } else if (mg.key.equals(lastMine) && st >= SENT && st <= READ) {
+            boolean rd = st == READ;
+            View mk = UiHelper.marks(ac, rd ? "read" : "sent", st == SENT ? 1 : 2, 4, rd ? UiHelper.LINK : UiHelper.DIM,
+                    UiHelper.DEEP, 1);
+            ((LinearLayout.LayoutParams) mk.getLayoutParams()).setMarginStart(8 * unit);
+            rw.addView(mk);
+            rw.setContentDescription(tm + ", " + (rd ? "Read" : st == DELIVERED ? "Delivered" : "Sent"));
+        }
+        return rw;
+    }
+
+    /**
+     * Builds the attachment part of a bubble. The space holds a tile size until the file loads.
+     * @param mg  the message
+     * @param stk true for a sticker with no bubble
+     * @return the frame
+     */
+    private View attView(Msg mg, boolean stk) {
+        FrameLayout bx = new FrameLayout(ac);
+        bx.setMinimumWidth(176 * unit);
+        bx.setMinimumHeight(44 * unit);
+        att(mg.uri, stk ? 120 : 176, at -> fillAtt(bx, mg, at, stk));
+        return bx;
+    }
+
+    /**
+     * Gives what one attachment holds, from the cache or from a worker.
+     * @param us   the uri text
+     * @param max  the longest image side, in style pixels
+     * @param done runs on the main thread with the result, which may carry an error
+     */
+    private void att(String us, int max, Consumer<Att> done) {
+        String ck = max + ":" + us;
+        Att at = atts.get(ck);
+        if (at != null) {
+            done.accept(at);
+            return;
+        }
+        WORK.execute(() -> {
+            Att a = new Att();
+            try {
+                a.load(ac, us, max);
+            } catch (IOException | RuntimeException ex) {
+                a.error = ex.toString();
+            }
+            MAIN.post(() -> {
+                if (a.error == null) atts.put(ck, a);
+                done.accept(a);
+            });
+        });
+    }
+
+    /**
+     * Fills an attachment frame: an image, a voice row with play, or a file tile.
+     * @param bx  the frame
+     * @param mg  the message
+     * @param at  what the file holds
+     * @param stk true for a sticker
+     */
+    private void fillAtt(FrameLayout bx, Msg mg, Att at, boolean stk) {
+        bx.setMinimumWidth(0);
+        bx.setMinimumHeight(0);
+        if (at.image != null) {
+            View im = sharp(ac, at.image, at.max);
+            bx.addView(im, new FrameLayout.LayoutParams(im.getLayoutParams().width, im.getLayoutParams().height));
+            bx.setContentDescription(stk ? "Sticker" : "Photo " + at.name);
+            return;
+        }
+        if (at.error != null || !at.type.startsWith("audio/")) {
+            bx.addView(fileTile(at));
+            return;
+        }
+        Uri ur = Uri.parse(mg.uri);
+        UiHelper.Press[] pl = new UiHelper.Press[1];
+        boolean pg = mg.uri.equals(playUri);
+        pl[0] = UiHelper.iconButton(ac, pg ? "stop" : "chevron", pg ? "Stop" : "Play", 0, UiHelper.TEXT,
+                () -> play(pl[0], ur));
+        if (pg) playing = pl[0];
+        LinearLayout rw = UiHelper.across(ac, pl[0], new Wave(ac, mg.mine ? UiHelper.TEXT : UiHelper.DIM));
+        TextView ln = UiHelper.text(ac, at.length < 0 ? "Voice message" : clock((at.length + 500) / 1000),
+                mg.mine ? UiHelper.TEXT : UiHelper.DIM, false);
+        ln.setFontFeatureSettings("tnum");
+        rw.addView(ln, inset(8));
+        bx.addView(rw);
+    }
+
+    /**
+     * Adds the drag to reply to a bubble frame. A drag to the right past 64 style pixels
+     * sets the reply target. The reply glyph shows beside the bubble while it moves.
+     * @param wp the bubble frame
+     * @param rg the reply glyph
+     * @param mg the message
+     */
+    private void touch(FrameLayout wp, View rg, Msg mg) {
+        int sl = ViewConfiguration.get(ac).getScaledTouchSlop(), far = 64 * unit, cap = 96 * unit, show = 24 * unit;
+        UiHelper.Glyph gl = (UiHelper.Glyph) rg.getBackground();
+        float[] st = new float[3];
+        wp.setOnTouchListener((vw, ev) -> {
+            int am = ev.getActionMasked();
+            if (am == MotionEvent.ACTION_DOWN) {
+                st[0] = ev.getRawX();
+                st[1] = ev.getRawY();
+                st[2] = 0;
+                return false;
+            }
+            if (am == MotionEvent.ACTION_MOVE) {
+                float dx = ev.getRawX() - st[0], dy = ev.getRawY() - st[1];
+                if (st[2] == 0) {
+                    if (hold != null || dx < sl || dx < 2 * Math.abs(dy)) return false;
+                    st[2] = 1;
+                    st[0] += sl;
+                    MotionEvent ce = MotionEvent.obtain(ev);
+                    ce.setAction(MotionEvent.ACTION_CANCEL);
+                    vw.onTouchEvent(ce);
+                    ce.recycle();
+                    vw.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                int tx = Math.round(Math.max(0, Math.min(cap, ev.getRawX() - st[0])));
+                vw.setTranslationX(tx);
+                rg.setAlpha(tx >= show ? 1f : 0f);
+                gl.color(tx >= far ? UiHelper.TEXT : UiHelper.DIM);
+                return true;
+            }
+            if ((am != MotionEvent.ACTION_UP && am != MotionEvent.ACTION_CANCEL) || st[2] == 0) return false;
+            st[2] = 0;
+            float t0 = vw.getTranslationX();
+            if (am == MotionEvent.ACTION_UP && t0 >= far) {
+                vw.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+                reply(mg.key);
+            }
+            UiHelper.tween(UiHelper.FAST, f -> {
+                long tx = Math.round(t0 * (1 - f));
+                vw.setTranslationX(tx);
+                rg.setAlpha(tx >= show ? 1f : 0f);
+            });
+            return true;
+        });
+    }
+
+    /**
+     * Runs a tap on a bubble. A failed message sends again, and a file or a photo opens in
+     * its viewer.
+     * @param mg the message
+     */
+    private void tap(Msg mg) {
+        if (mg.mine && mg.st == FAILED && !busy.contains(mg.key)) {
+            retry(mg);
+            return;
+        }
+        if (slow(mg)) {
+            fall(mg);
+            return;
+        }
+        if (mg.uri == null || sticker(mg.uri)) return;
+        Uri ur = Uri.parse(mg.uri);
+        Att at = atts.get("176:" + mg.uri);
+        if (at != null) {
+            see(ur, at.type);
+            return;
+        }
+        WORK.execute(() -> {
+            String ty = ac.getContentResolver().getType(ur);
+            MAIN.post(() -> {
+                if (on) see(ur, ty);
+            });
+        });
+    }
+
+    /**
+     * Opens a file in its viewer, except for audio, which plays in the row.
+     * @param ur the uri
+     * @param ty the media type, or null
+     */
+    private void see(Uri ur, String ty) {
+        if (ty != null && ty.startsWith("audio/")) return;
+        go(new Intent(Intent.ACTION_VIEW).setDataAndType(ur, ty).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), -1);
+    }
+
+    /**
+     * Opens the hold layer for one message, unless one is open.
+     * @param mg the message
+     * @param wp the bubble frame in the list
+     */
+    private void lift(Msg mg, FrameLayout wp) {
+        if (hold != null) return;
+        if (panel != 0) open(0);
+        hold = new Hold(mg, wp);
+    }
+
+    /**
+     * Builds the copy of a message for the hold layer: the bubble frame and the time line.
+     * @param mg the message
+     * @return the copy
+     */
+    private LinearLayout copy(Msg mg) {
+        LinearLayout cl = UiHelper.column(ac);
+        cl.addView(stack(mg), new LinearLayout.LayoutParams(-2, -2));
+        cl.setGravity(mg.mine ? Gravity.END : Gravity.START);
+        cl.setClipChildren(false);
+        cl.addView(meta(mg), gap(-2, 4));
+        cl.setClickable(true);
+        return cl;
+    }
+
+    /**
+     * Sets or clears the reply target and shows the keyboard for a new target.
+     * @param key the row key, or "" to clear
+     */
+    private void reply(String key) {
+        reply = key;
+        host.replyDraft(tid, key);
+        strips();
+        if (key.isEmpty()) return;
+        if (panel != 0) open(0);
+        field.requestFocus();
+        ac.getSystemService(InputMethodManager.class).showSoftInput(field, 0);
+    }
+
+    /**
+     * Hides a message and offers Undo. With no Undo, the delete runs on a worker.
+     * @param mg the message
+     */
+    private void delete(Msg mg) {
+        gone.add(mg.key);
+        refresh();
+        undo(notes, "Message deleted.", () -> {
+            gone.remove(mg.key);
+            refresh();
+        }, () -> job(() -> host.delete(mg.key) == 0 ? "Message not deleted. No row has the key " + mg.key + "." : null, res -> {
+            gone.remove(mg.key);
+            shown(res);
+            refresh();
+        }));
+    }
+
+    /**
+     * Shows the details of one message: the time with its zone, the sender, the transport
+     * and the state.
+     * @param mg the message
+     */
+    private void info(Msg mg) {
+        LinearLayout bd = UiHelper.column(ac);
+        String pt = DateFormat.is24HourFormat(ac) ? "EEE, MMM d, yyyy, H:mm zzz" : "EEE, MMM d, yyyy, h:mm a zzz";
+        String[] sn = {"No state", "Sending", "Sent", "Delivered", "Read", "Not sent"};
+        pair(bd, "Time", DateTimeFormatter.ofPattern(pt, Locale.getDefault())
+                .format(Instant.ofEpochMilli(mg.ts).atZone(ZoneId.systemDefault())));
+        if (!mg.mine) pair(bd, "From", mg.sender == null || who(mg).equals(Contacts.fmt(mg.sender)) ? who(mg) : who(mg) + " (" + Contacts.fmt(mg.sender) + ")");
+        pair(bd, "Transport", Db.wnm(mg.xp));
+        pair(bd, "State", !mg.mine ? mg.unread ? "Unread" : "Read" : mg.st >= 0 && mg.st < sn.length ? sn[mg.st] : "State " + mg.st);
+        UiHelper.panel(ac, "Message details", bd, new String[]{"Close"}, n -> true);
+    }
+
+    /**
+     * Adds one label and value line to a column.
+     * @param bd the column
+     * @param lb the label
+     * @param vl the value
+     */
+    private void pair(LinearLayout bd, String lb, String vl) {
+        LinearLayout rw = UiHelper.across(ac, UiHelper.text(ac, lb, UiHelper.DIM, false));
+        rw.setGravity(Gravity.TOP);
+        TextView tv = UiHelper.text(ac, vl, UiHelper.TEXT, false);
+        tv.setFontFeatureSettings("tnum");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.setMarginStart(8 * unit);
+        rw.addView(tv, lp);
+        bd.addView(rw, gap(-1, bd.getChildCount() == 0 ? 0 : 4));
+    }
+
+    /**
+     * Copies a message. A message with a one time code goes to the clipboard as sensitive.
+     * @param mg the message
+     */
+    private void copyMessage(Msg mg) {
+        boolean tx = !mg.body.isEmpty() || mg.uri == null;
+        ClipData cd = tx ? ClipData.newPlainText("Message", mg.body)
+                : ClipData.newUri(ac.getContentResolver(), "Attachment", Uri.parse(mg.uri));
+        clip(cd, tx && host.otp(mg.body) != null);
+    }
+
+    /**
+     * Adds or removes my reaction on a worker.
+     * @param mg     the message
+     * @param em     the emoji
+     * @param remove true to remove it
+     */
+    private void react(Msg mg, String em, boolean remove) {
+        job(() -> host.react(tid, mg.key, mg.wire, em, mg.body, remove), res -> {
+            if (!Later.sent(res) && !res.matches("reaction (sent|removed), grpc-status 0")) host.notice(res);
+            refresh();
+        });
+    }
+
+    /**
+     * The hold layer. A copy of the held bubble grows by its padding and its font size,
+     * moves toward the vertical center and the other rows push away. A scrim, the reaction
+     * bar and the menu fade in. Close runs the reverse.
+     */
+    private final class Hold {
+        private final Msg msg;
+        private final View row, bar, menu;
+        private final FrameLayout layer = new FrameLayout(ac);
+        private final View scrim = new View(ac);
+        private final LinearLayout copy;
+        private final List<TextView> texts = new ArrayList<>();
+        private final List<int[]> sizes = new ArrayList<>();
+        private final List<View> boxes = new ArrayList<>();
+        private final List<int[]> pads = new ArrayList<>();
+        private final float startX, startY, shift, up, down;
+        private ValueAnimator anim;
+        private float eased;
+        private boolean closing;
+
+        /**
+         * Opens the layer over the screen and starts the motion.
+         * @param mg the held message
+         * @param wp the bubble frame in the list
+         */
+        Hold(Msg mg, FrameLayout wp) {
+            msg = mg;
+            View rw = wp;
+            while (rw.getParent() != rows) rw = (View) rw.getParent();
+            row = rw;
+            View bv = wp.getChildAt(0);
+            int[] ra = new int[2], wa = new int[2], la = new int[2];
+            root.getLocationInWindow(ra);
+            wp.getLocationInWindow(wa);
+            list.getLocationInWindow(la);
+            startX = wa[0] - ra[0] + bv.getLeft() + bv.getWidth() / 2f;
+            startY = wa[1] - ra[1] + bv.getTop() + bv.getHeight() / 2f;
+            copy = copy(mg);
+            collect(((ViewGroup) copy.getChildAt(0)).getChildAt(0));
+            bar = reactions();
+            menu = UiHelper.menu(ac, new String[]{"Reply", "Copy", "Forward", "Delete", "Info"}, this::pick);
+            int un = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+            bar.measure(un, un);
+            menu.measure(un, un);
+            copy.measure(un, un);
+            float gw = bv.getHeight() / 8f, hh = (bv.getHeight() + gw) / 2f;
+            float tail = copy.getMeasuredHeight() - ((ViewGroup) copy.getChildAt(0)).getChildAt(0).getMeasuredHeight();
+            float above = bar.getMeasuredHeight() + 8 * unit, below = tail + 8 * unit + menu.getMeasuredHeight();
+            float lb = la[1] - ra[1] + list.getHeight() - 8 * unit, lt = la[1] - ra[1] + 8 * unit;
+            float d = ((la[1] - ra[1] + lb) / 2f - startY) / 4f;
+            if (startY + d + hh + below > lb) d = lb - below - hh - startY;
+            if (startY + d - hh - above < lt) d = lt + above + hh - startY;
+            shift = d;
+            up = Math.max(0, above + gw / 2f - d);
+            down = Math.max(0, d + gw / 2f + 8 * unit + menu.getMeasuredHeight());
+            layer.setClickable(true);
+            layer.setOnClickListener(vw -> shut());
+            scrim.setBackgroundColor(UiHelper.DEEP);
+            scrim.setAlpha(0f);
+            layer.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+            for (View vw : new View[]{copy, bar, menu}) {
+                layer.addView(vw, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
+            }
+            bar.setAlpha(0f);
+            menu.setAlpha(0f);
+            layer.addOnLayoutChangeListener((vw, lf, tp, rt, bt, ol, ot, or, ob) -> place());
+            root.addView(layer, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+            row.setVisibility(View.INVISIBLE);
+            anim = UiHelper.tween(UiHelper.FAST, f -> step((float) f));
+        }
+
+        /**
+         * Stores the text sizes and paddings of the bubble parts that grow.
+         * @param vw a part of the bubble
+         */
+        private void collect(View vw) {
+            if (vw.getPaddingLeft() + vw.getPaddingTop() + vw.getPaddingRight() + vw.getPaddingBottom() > 0) {
+                boxes.add(vw);
+                pads.add(new int[]{vw.getPaddingLeft(), vw.getPaddingTop(), vw.getPaddingRight(), vw.getPaddingBottom()});
+            }
+            if (vw instanceof TextView) {
+                TextView tv = (TextView) vw;
+                texts.add(tv);
+                sizes.add(new int[]{Math.round(tv.getTextSize()), tv.getLineHeight(), tv.getMaxWidth()});
+            }
+            if (vw instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) vw;
+                for (int n = 0; n < vg.getChildCount(); n++) collect(vg.getChildAt(n));
+            }
+        }
+
+        /**
+         * Draws one step of the motion.
+         * @param f the eased fraction, 0 closed and 1 open
+         */
+        private void step(float f) {
+            eased = f;
+            float k = 1 + f / 8f;
+            scrim.setAlpha(.5f * f);
+            for (int n = 0; n < texts.size(); n++) {
+                TextView tv = texts.get(n);
+                int[] sz = sizes.get(n);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(sz[0] * k));
+                tv.setLineHeight(Math.round(sz[1] * k));
+                if (sz[2] > 0) tv.setMaxWidth(Math.round(sz[2] * k));
+            }
+            for (int n = 0; n < boxes.size(); n++) {
+                int[] pd = pads.get(n);
+                boxes.get(n).setPadding(Math.round(pd[0] * k), Math.round(pd[1] * k), Math.round(pd[2] * k), Math.round(pd[3] * k));
+            }
+            int ix = rows.indexOfChild(row);
+            for (int n = 0; n < rows.getChildCount(); n++) {
+                rows.getChildAt(n).setTranslationY(n < ix ? -Math.round(up * f) : n > ix ? Math.round(down * f) : 0);
+            }
+            float sc = .85f + .15f * f;
+            for (View vw : new View[]{bar, menu}) {
+                vw.setAlpha(f);
+                vw.setScaleX(sc);
+                vw.setScaleY(sc);
+            }
+            place();
+        }
+
+        /** Places the copy, the bar and the menu for the current step. */
+        private void place() {
+            View fr = copy.getChildAt(0), bb = ((ViewGroup) fr).getChildAt(0);
+            if (bb.getWidth() == 0) return;
+            int sg = msg.mine ? -1 : 1;
+            float bl = Math.round(startX + sg * 40 * unit * eased - bb.getWidth() / 2f);
+            float bt = Math.round(startY + shift * eased - bb.getHeight() / 2f);
+            float ct = bt - fr.getTop() - bb.getTop();
+            copy.setTranslationX(bl - fr.getLeft() - bb.getLeft());
+            copy.setTranslationY(ct);
+            int lim = layer.getWidth() - 8 * unit;
+            float rx = msg.mine ? bl + bb.getWidth() - bar.getWidth() : bl;
+            bar.setTranslationX(Math.max(8 * unit, Math.min(lim - bar.getWidth(), rx)));
+            bar.setTranslationY(bt - 8 * unit - bar.getHeight());
+            bar.setPivotX(msg.mine ? bar.getWidth() : 0);
+            bar.setPivotY(bar.getHeight());
+            float mx = msg.mine ? bl + bb.getWidth() - menu.getWidth() : bl;
+            menu.setTranslationX(Math.max(8 * unit, Math.min(lim - menu.getWidth(), mx)));
+            menu.setTranslationY(ct + copy.getHeight() + 8 * unit);
+            menu.setPivotX(msg.mine ? menu.getWidth() : 0);
+            menu.setPivotY(0);
+        }
+
+        /**
+         * Builds the reaction bar: six emoji, mine on the primary fill, and the emoji
+         * glyph that opens the emoji panel.
+         * @return the bar
+         */
+        private View reactions() {
+            String my = host.myReaction(msg.key);
+            LinearLayout rb = UiHelper.across(ac);
+            UiHelper.Box bx = new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.BORDER, UiHelper.GROUND, true);
+            rb.setBackground(bx);
+            rb.setPadding(4 * unit, 0, 4 * unit + bx.depth(), bx.depth());
+            for (String em : REACT) {
+                boolean me = em.equals(my);
+                TextView tv = UiHelper.text(ac, em, UiHelper.TEXT, false);
+                UiHelper.size(tv, 20);
+                tv.setGravity(Gravity.CENTER);
+                tv.setBackground(press(me ? UiHelper.PRIMARY : 0));
+                tv.setContentDescription(me ? "Remove reaction " + em : "React with " + em);
+                tv.setOnClickListener(vw -> {
+                    shut();
+                    react(msg, em, me);
+                });
+                rb.addView(tv, new LinearLayout.LayoutParams(32 * unit, 44 * unit));
+            }
+            rb.addView(UiHelper.iconButton(ac, "emoji", "More reactions", 0, UiHelper.DIM, () -> {
+                shut();
+                pickEmoji = em -> react(msg, em, em.equals(my));
+                open(2);
+            }));
+            return rb;
+        }
+
+        /**
+         * Runs one menu item after the layer starts to close.
+         * @param ix the item index
+         */
+        private void pick(int ix) {
+            if (closing) return;
+            shut();
+            if (ix == 0) reply(msg.key);
+            else if (ix == 1) copyMessage(msg);
+            else if (ix == 2) host.forward(msg.body, msg.uri);
+            else if (ix == 3) delete(msg);
+            else info(msg);
+        }
+
+        /** Runs the reverse motion, then removes the layer. */
+        void shut() {
+            if (closing) return;
+            closing = true;
+            anim.cancel();
+            float e0 = eased;
+            anim = UiHelper.tween(UiHelper.FAST, f -> step((float) (e0 * (1 - f))));
+            anim.addListener(new AnimatorListenerAdapter() {
+                /**
+                 * Removes the layer, restores the rows, and refreshes the list when it went stale.
+                 * @param an the animator
+                 */
+                @Override
+                public void onAnimationEnd(Animator an) {
+                    root.removeView(layer);
+                    for (int n = 0; n < rows.getChildCount(); n++) rows.getChildAt(n).setTranslationY(0);
+                    row.setVisibility(View.VISIBLE);
+                    hold = null;
+                    if (stale) {
+                        stale = false;
+                        refresh();
+                    }
+                }
+            });
+        }
+    }
+
+    /**
+     * Shows the reply preview and the attachment preview above the composer, then sets
+     * the send glyph.
+     */
+    private void strips() {
+        bars.removeAllViews();
+        if (!reply.isEmpty()) {
+            Msg tg = keys.get(reply);
+            TextView a = UiHelper.line(ac, tg == null ? "Reply" : who(tg), UiHelper.LINK, true);
+            TextView b = UiHelper.line(ac, tg == null ? "Original message not found." : preview(tg), UiHelper.DIM, false);
+            bars.addView(strip(UiHelper.column(ac, a, b), "Cancel reply", () -> reply("")), gap(-1, 8));
+        }
+        if (attach != null) {
+            FrameLayout fr = new FrameLayout(ac);
+            String us = attach;
+            att(us, 40, at -> {
+                if (us.equals(attach)) fr.addView(at.image != null ? sharp(ac, at.image, 40) : fileTile(at));
+            });
+            bars.addView(strip(fr, "Remove attachment", () -> {
+                attach = null;
+                strips();
+                save();
+            }), gap(-1, 8));
+        }
+        sendState();
+    }
+
+    /**
+     * Builds one preview strip with a close glyph at the end.
+     * @param body the content
+     * @param nm   the close tooltip
+     * @param shut the close action
+     * @return the strip
+     */
+    private View strip(View body, String nm, Runnable shut) {
+        LinearLayout rw = UiHelper.across(ac);
+        rw.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, false));
+        rw.setPadding(12 * unit, 4 * unit, 0, 4 * unit);
+        rw.setMinimumHeight(46 * unit);
+        rw.addView(body, new LinearLayout.LayoutParams(0, -2, 1f));
+        rw.addView(UiHelper.iconButton(ac, "close", nm, 0, UiHelper.DIM, shut));
+        return rw;
+    }
+
+    /**
+     * Builds a file tile: the file glyph, or the contact glyph for a vCard, and the name.
+     * A file that did not load shows its raw error.
+     * @param at what the file holds
+     * @return the tile
+     */
+    private View fileTile(Att at) {
+        LinearLayout rw = UiHelper.across(ac);
+        rw.setMinimumHeight(32 * unit);
+        rw.addView(UiHelper.glyphView(ac, at.type.contains("vcard") ? "contact" : "file", UiHelper.TEXT, 1));
+        TextView nm = at.error == null ? UiHelper.line(ac, at.name, UiHelper.TEXT, false)
+                : UiHelper.text(ac, "Not loaded: " + at.error, UiHelper.TEXT, false);
+        nm.setMaxWidth(160 * unit);
+        rw.addView(nm, inset(8));
+        return rw;
+    }
+
+    /**
+     * Builds the attach panel: six tiles in two rows.
+     * @return the panel
+     */
+    private View attachPanel() {
+        String[][] ts = {{"image", "Photos"}, {"camera", "Camera"}, {"sticker", "Stickers"}, {"file", "Files"},
+                {"contact", "Contact"}, {"clock", "Send later"}};
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setGravity(Gravity.CENTER_HORIZONTAL);
+        cl.setPadding(0, 16 * unit, 0, 0);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout rw = UiHelper.across(ac);
+            rw.setGravity(Gravity.TOP);
+            for (int c = 0; c < 3; c++) {
+                int ix = r * 3 + c;
+                rw.addView(tile(ts[ix][0], ts[ix][1], ix), new LinearLayout.LayoutParams(84 * unit, -2));
+            }
+            cl.addView(rw, gap(-2, r == 0 ? 0 : 12));
+        }
+        return cl;
+    }
+
+    /**
+     * Builds one attach tile: a 56 style pixel face with a glyph at twice its size and a
+     * label under it.
+     * @param gl the glyph name
+     * @param lb the label
+     * @param ix the tile index
+     * @return the tile
+     */
+    private View tile(String gl, String lb, int ix) {
+        UiHelper.Press pb = new UiHelper.Press(ac);
+        UiHelper.Box bx = new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.BORDER, UiHelper.GROUND, true);
+        pb.setBackground(bx);
+        pb.glyph(new UiHelper.Glyph(ac, gl, UiHelper.TEXT, 2), UiHelper.TEXT, UiHelper.TEXT);
+        pb.setContentDescription(lb);
+        pb.setPadding(0, 0, 0, 0);
+        pb.setOnClickListener(vw -> tileTap(ix));
+        int sd = 56 * unit + bx.depth();
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setGravity(Gravity.CENTER_HORIZONTAL);
+        cl.addView(pb, new LinearLayout.LayoutParams(sd, sd));
+        TextView tv = UiHelper.text(ac, lb, UiHelper.TEXT, false);
+        tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        cl.addView(tv, gap(-2, 4));
+        return cl;
+    }
+
+    /**
+     * Runs one attach tile.
+     * @param ix 0 photos, 1 camera, 2 stickers, 3 files, 4 contact, 5 send later
+     */
+    private void tileTap(int ix) {
+        if (ix == 0) {
+            go(new Intent(MediaStore.ACTION_PICK_IMAGES), 40);
+        } else if (ix == 1) {
+            camera();
+        } else if (ix == 2) {
+            open(3);
+        } else if (ix == 3) {
+            go(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 42);
+        } else if (ix == 4) {
+            go(new Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI), 43);
+        } else {
+            later();
+        }
+    }
+
+    /** Opens the camera app with a write grant on one new file under files/shared/camera. */
+    private void camera() {
+        try {
+            shotFile = Shared.make(ac, "camera", "jpg");
+            shot = Shared.uri(ac, shotFile);
+        } catch (IOException ex) {
+            host.notice("Camera not opened: " + ex.getMessage());
+            return;
+        }
+        Intent in = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, shot)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        in.setClipData(ClipData.newRawUri("", shot));
+        go(in, 41);
+    }
+
+    /**
+     * Builds the emoji panel: 8 columns. A tap inserts the emoji at the caret, or reacts
+     * when the hold bar opened the panel.
+     * @return the panel
+     */
+    private View emojiPanel() {
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setPadding(8 * unit, 8 * unit, 8 * unit, 8 * unit);
+        LinearLayout rw = null;
+        for (int k = 0; k < FACES.length; k++) {
+            if (k % 8 == 0) {
+                rw = UiHelper.across(ac);
+                cl.addView(rw, new LinearLayout.LayoutParams(-1, 40 * unit));
+            }
+            String em = cp(FACES[k]);
+            TextView tv = UiHelper.text(ac, em, UiHelper.TEXT, false);
+            UiHelper.size(tv, 24);
+            tv.setGravity(Gravity.CENTER);
+            tv.setBackground(press(0));
+            tv.setContentDescription(em);
+            tv.setOnClickListener(vw -> emoji(em));
+            rw.addView(tv, new LinearLayout.LayoutParams(0, -1, 1f));
+        }
+        return UiHelper.scroll(ac, cl);
+    }
+
+    /**
+     * Takes one emoji from the panel.
+     * @param em the emoji
+     */
+    private void emoji(String em) {
+        Consumer<String> pk = pickEmoji;
+        if (pk != null) {
+            open(0);
+            pk.accept(em);
+            return;
+        }
+        int st = Math.max(field.getSelectionStart(), 0), en = Math.max(field.getSelectionEnd(), 0);
+        field.getText().replace(Math.min(st, en), Math.max(st, en), em);
+    }
+
+    /**
+     * Builds the sticker panel: one tab per pack, a plus tab for the sticker packs screen
+     * and a grid of the stickers in the chosen pack.
+     * @return the panel
+     */
+    private View stickerPanel() {
+        List<File> ps = Stickers.packs(ac);
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setPadding(12 * unit, 8 * unit, 12 * unit, 0);
+        if (pack >= ps.size()) pack = 0;
+        LinearLayout tb = UiHelper.across(ac);
+        for (int k = 0; k < ps.size(); k++) {
+            int ix = k;
+            File pk = ps.get(k);
+            FrameLayout tab = new FrameLayout(ac);
+            tab.setBackground(press(k == pack ? UiHelper.PRIMARY : UiHelper.RAISED));
+            tab.setContentDescription(Stickers.title(pk));
+            tab.setTooltipText(Stickers.title(pk));
+            tab.setOnClickListener(vw -> {
+                pack = ix;
+                open(3);
+            });
+            List<File> its = Stickers.items(pk);
+            if (!its.isEmpty()) thumb(tab, its.get(0), 32);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(44 * unit, 44 * unit);
+            lp.setMarginEnd(4 * unit);
+            tb.addView(tab, lp);
+        }
+        tb.addView(UiHelper.iconButton(ac, "plus", "Sticker packs", 0, UiHelper.TEXT, this::packs));
+        HorizontalScrollView hs = new HorizontalScrollView(ac);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hs.addView(tb);
+        cl.addView(hs, new LinearLayout.LayoutParams(-1, -2));
+        if (ps.isEmpty()) {
+            cl.addView(UiHelper.text(ac, "Stickers from your packs show here. Add a pack from an image, a zip of images, "
+                    + "or a .tgs or .webm file.", UiHelper.DIM, false), gap(-1, 12));
+            cl.addView(UiHelper.button(ac, "Open sticker packs", null, UiHelper.PRIMARY, UiHelper.LINK, this::packs),
+                    gap(-2, 12));
+            return cl;
+        }
+        List<File> its = Stickers.items(ps.get(pack));
+        if (its.isEmpty()) {
+            cl.addView(UiHelper.text(ac, "This pack holds no stickers. Open sticker packs to add some.", UiHelper.DIM,
+                    false), gap(-1, 12));
+            return cl;
+        }
+        LinearLayout gd = UiHelper.column(ac);
+        LinearLayout rw = null;
+        for (int k = 0; k < its.size(); k++) {
+            if (k % 4 == 0) {
+                rw = UiHelper.across(ac);
+                gd.addView(rw, gap(-1, k == 0 ? 0 : 4));
+            }
+            File fl = its.get(k);
+            FrameLayout cel = new FrameLayout(ac);
+            cel.setBackground(press(UiHelper.RAISED));
+            cel.setContentDescription("Send sticker " + (k + 1));
+            cel.setOnClickListener(vw -> {
+                try {
+                    sendFile(Shared.uri(ac, fl).toString());
+                } catch (IOException ex) {
+                    host.notice("Sticker not sent: " + ex.getMessage());
+                }
+            });
+            thumb(cel, fl, 64);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 80 * unit, 1f);
+            if (k % 4 != 0) lp.setMarginStart(4 * unit);
+            rw.addView(cel, lp);
+        }
+        for (int k = its.size() % 4; k > 0 && k < 4; k++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 80 * unit, 1f);
+            lp.setMarginStart(4 * unit);
+            rw.addView(new View(ac), lp);
+        }
+        ScrollView sv = UiHelper.scroll(ac, gd);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        sp.topMargin = 8 * unit;
+        cl.addView(sv, sp);
+        return cl;
+    }
+
+    /**
+     * Puts the picture of one sticker file in the center of a frame, or the file glyph for
+     * a .tgs or .webm file.
+     * @param fr  the frame
+     * @param fl  the sticker file
+     * @param max the longest side, in style pixels
+     */
+    private void thumb(FrameLayout fr, File fl, int max) {
+        String us;
+        try {
+            us = Shared.uri(ac, fl).toString();
+        } catch (IOException ex) {
+            View gv = UiHelper.glyphView(ac, "file", UiHelper.ERROR, 1);
+            fr.addView(gv, new FrameLayout.LayoutParams(gv.getLayoutParams().width, gv.getLayoutParams().height, Gravity.CENTER));
+            fr.setContentDescription("Not loaded: " + ex.getMessage());
+            return;
+        }
+        att(us, max, at -> {
+            View vw = at.image != null ? sharp(ac, at.image, max) : UiHelper.glyphView(ac, "file", UiHelper.TEXT, 1);
+            int wd = vw.getLayoutParams().width, ht = vw.getLayoutParams().height;
+            fr.addView(vw, new FrameLayout.LayoutParams(wd, ht, Gravity.CENTER));
+        });
+    }
+
+    /** Opens the sticker packs screen over the thread. */
+    private void packs() {
+        packs = Stickers.screen(ac, this::shutPacks);
+        root.addView(packs, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** Closes the sticker packs screen and redraws an open sticker panel. */
+    private void shutPacks() {
+        root.removeView(packs);
+        packs = null;
+        if (panel == 3) open(3);
+    }
+
+    /**
+     * Builds a background that changes its fill while pressed.
+     * @param fill the rest fill, or 0 for none
+     * @return the drawable
+     */
+    private static Drawable press(int fill) {
+        StateListDrawable sl = new StateListDrawable();
+        sl.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(fill == UiHelper.PRIMARY ? MINE_RCS
+                : UiHelper.DIVIDER));
+        sl.addState(new int[]{}, new ColorDrawable(fill));
+        sl.setExitFadeDuration((int) UiHelper.FAST);
+        return sl;
+    }
+
+    /**
+     * Gives the field hint for the line of the thread.
+     * @return the hint
+     */
+    private String hint() {
+        return host.line(tid) < 0 ? "No line can send" : rcs ? "RCS message" : "Text message";
+    }
+
+    /**
+     * Fills a frame with the avatar of one person: the contact photo when one loads, else
+     * the first letter on a fill.
+     * @param fr     the frame
+     * @param number the address, or null for a thread avatar
+     * @param name   the display name
+     * @param units  the side in style pixels, a multiple of 4
+     */
+    private void face(FrameLayout fr, String number, String name, int units) {
+        int sd = units * unit;
+        fr.addView(UiHelper.avatar(ac, name, number == null ? fill(name) : host.color(number, name), units), new FrameLayout.LayoutParams(sd, sd));
+        if (number == null) return;
+        Consumer<Bitmap> put = bm -> {
+            fr.removeAllViews();
+            fr.addView(UiHelper.photo(ac, bm, units), new FrameLayout.LayoutParams(sd, sd));
+        };
+        if (photos.containsKey(number)) {
+            Bitmap bm = photos.get(number);
+            if (bm != null) put.accept(bm);
+            return;
+        }
+        List<Consumer<Bitmap>> wt = faces.get(number);
+        if (wt != null) {
+            wt.add(put);
+            return;
+        }
+        wt = new ArrayList<>();
+        wt.add(put);
+        faces.put(number, wt);
+        WORK.execute(() -> {
+            Bitmap bm = null;
+            String er = null;
+            try {
+                Uri ur = host.photo(number);
+                if (ur != null) bm = decode(ac, ur, 96);
+            } catch (IOException | RuntimeException ex) {
+                er = ex.toString();
+            }
+            Bitmap b2 = bm;
+            String e2 = er;
+            MAIN.post(() -> {
+                photos.put(number, b2);
+                List<Consumer<Bitmap>> ls = faces.remove(number);
+                if (e2 != null) host.notice("Contact photo of " + name + " not loaded: " + e2);
+                else if (b2 != null) for (Consumer<Bitmap> cs : ls) cs.accept(b2);
+            });
+        });
+    }
+
+    /** Sets the send glyph: send with content or a recording, clock while a send runs, else mic. */
+    private void sendState() {
+        boolean ct = attach != null || field.getText().toString().trim().length() > 0;
+        if (rec != null) mark(sendButton, "send", "Send voice message");
+        else if (ct) mark(sendButton, "send", "Send");
+        else if (sending > 0) mark(sendButton, "clock", "Sending");
+        else mark(sendButton, "mic", "Record voice message");
+    }
+
+    /** Runs the send button: it sends a recording, the field and attachment, or starts a recording. */
+    private void sendTap() {
+        if (rec != null) {
+            stopRec(true);
+            return;
+        }
+        String tx = field.getText().toString().trim();
+        if (tx.isEmpty() && attach == null) {
+            if (ac.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record();
+            else ac.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 44);
+            return;
+        }
+        String ur = attach;
+        attach = null;
+        field.setText("");
+        save();
+        send(tx, ur);
+    }
+
+    /**
+     * Sends a sticker from the sticker panel. The panel stays open.
+     * @param us the sticker uri
+     */
+    private void sendFile(String us) {
+        send("", us);
+    }
+
+    /**
+     * Sends one message on a worker. The reply target stays in the reply draft until the
+     * send returns, so the app reads it during the send. A failed send shows its raw result.
+     * @param tx the text, or empty
+     * @param ur the attachment uri, or null
+     */
+    private void send(String tx, String ur) {
+        send(tx, ur, -1);
+    }
+
+    /**
+     * Sends a message on a worker. The reply target stays in the reply draft until the
+     * send returns, so the app reads it during the send. A failed send shows its raw result.
+     * @param tx  the text, or empty
+     * @param ur  the attachment uri, or null
+     * @param lid the scheduled item to delete after a send that worked, or -1
+     */
+    private void send(String tx, String ur, long lid) {
+        String rk = reply;
+        boolean rq = !rk.isEmpty();
+        if (rq) {
+            reply = "";
+            strips();
+        }
+        sending++;
+        sendState();
+        job(() -> {
+            boolean ok = false;
+            try {
+                String res = host.send(tid, tx, ur);
+                ok = Later.sent(res);
+                return res;
+            } finally {
+                if (rq && rk.equals(host.replyDraft(tid))) host.replyDraft(tid, "");
+                if (lid >= 0 && ok) Later.cancel(ac, lid);
+                else if (lid >= 0) Later.free(ac, lid);
+            }
+        }, res -> {
+            if (!on) return;
+            sending--;
+            if (lid >= 0) gone.remove("later" + lid);
+            if (!Later.sent(res) || res.contains(RcsAuto.ESAV)) host.notice(res == null ? "Send failed. The app gave no result." : res);
+            sendState();
+            refresh();
+        });
+    }
+
+    /**
+     * Sends a failed message again. An RCS message keeps its row and wire id, any other message gets a new row and the failed row goes away.
+     * @param mg the failed message
+     */
+    private void retry(Msg mg) {
+        if (!busy.add(mg.key)) return;
+        refresh();
+        boolean same = mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WRCS || mg.xp == Db.WETF);
+        job(() -> {
+            if (same) {
+                String rs = host.resend(tid, mg.key);
+                return Later.sent(rs) && !rs.contains(RcsAuto.ESAV) ? null : rs;
+            }
+            String res = host.send(tid, mg.body, mg.uri);
+            if (!Later.sent(res)) return res == null ? "Send failed. The app gave no result." : res;
+            return host.delete(mg.key) == 0 ? "Sent. The failed copy stays, no row has the key " + mg.key + "." : null;
+        }, res -> {
+            busy.remove(mg.key);
+            shown(res);
+            refresh();
+        });
+    }
+
+    /** Starts a voice recording, AAC in an m4a file under files/shared/voice. */
+    private void record() {
+        if (rec != null || !on) return;
+        MediaRecorder mr = new MediaRecorder(ac);
+        try {
+            recFile = Shared.make(ac, "voice", "m4a");
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC);
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            mr.setAudioChannels(1);
+            mr.setAudioSamplingRate(44100);
+            mr.setAudioEncodingBitRate(64000);
+            mr.setOutputFile(recFile);
+            mr.prepare();
+            mr.start();
+        } catch (IOException | RuntimeException ex) {
+            mr.release();
+            String er = ex.toString();
+            if (recFile != null && recFile.exists() && !recFile.delete()) er += " File not deleted: " + recFile;
+            recFile = null;
+            host.notice("Recording not started: " + er);
+            return;
+        }
+        rec = mr;
+        recStart = SystemClock.elapsedRealtime();
+        if (panel != 0) open(0);
+        ac.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
+        field.setHint("");
+        field.setEnabled(false);
+        smile.setVisibility(View.GONE);
+        recBar.setVisibility(View.VISIBLE);
+        mark(plus, "close", "Cancel recording");
+        tick();
+        sendState();
+    }
+
+    /**
+     * Stops the recording. It sends the file, or deletes it on cancel.
+     * @param keep true to send
+     */
+    private void stopRec(boolean keep) {
+        MediaRecorder mr = rec;
+        File fl = recFile;
+        rec = null;
+        recFile = null;
+        root.removeCallbacks(ticker);
+        String er = null;
+        try {
+            mr.stop();
+        } catch (RuntimeException ex) {
+            er = ex.toString();
+        }
+        mr.release();
+        recBar.setVisibility(View.GONE);
+        smile.setVisibility(View.VISIBLE);
+        field.setEnabled(true);
+        field.setHint(hint());
+        mark(plus, "plus", "Attach");
+        sendState();
+        if (keep && er == null) {
+            try {
+                send("", Shared.uri(ac, fl).toString());
+            } catch (IOException ex) {
+                host.notice("Voice message not sent: " + ex);
+            }
+            return;
+        }
+        if (keep) host.notice("Voice message not saved: " + er);
+        if (fl.exists() && !fl.delete()) host.notice("Voice file not deleted: " + fl);
+    }
+
+    /** Shows the recording length and runs again on the next whole second. */
+    private void tick() {
+        long el = SystemClock.elapsedRealtime() - recStart;
+        recText.setText("Recording " + clock(el / 1000));
+        root.postDelayed(ticker, 1000 - el % 1000);
+    }
+
+    /**
+     * Plays a voice message, or stops it when it plays. A new play stops the one before.
+     * @param pb the play control, or null to stop all
+     * @param ur the audio uri, or null to stop all
+     */
+    private void play(UiHelper.Press pb, Uri ur) {
+        String was = playUri;
+        if (player != null) {
+            player.release();
+            player = null;
+            playUri = null;
+            if (playing != null) mark(playing, "chevron", "Play");
+            playing = null;
+        }
+        if (ur == null || ur.toString().equals(was)) return;
+        MediaPlayer mp = new MediaPlayer();
+        mp.setOnPreparedListener(MediaPlayer::start);
+        mp.setOnCompletionListener(m -> play(null, null));
+        mp.setOnErrorListener((m, wh, ex) -> {
+            host.notice("Voice message stopped: MediaPlayer error " + wh + ", extra " + ex);
+            play(null, null);
+            return true;
+        });
+        try {
+            mp.setDataSource(ac, ur);
+        } catch (IOException | RuntimeException ex) {
+            mp.release();
+            host.notice("Voice message not played: " + ex);
+            return;
+        }
+        player = mp;
+        playing = pb;
+        playUri = ur.toString();
+        mark(pb, "stop", "Stop");
+        mp.prepareAsync();
+    }
+
+    /**
+     * Puts one file in the composer.
+     * @param us the uri text
+     */
+    private void attach(String us) {
+        attach = us;
+        open(0);
+        strips();
+        save();
+    }
+
+    /**
+     * Puts the vCard of a picked contact in the composer.
+     * @param ur the contact uri from the picker
+     */
+    private void contact(Uri ur) {
+        String lk = null;
+        try (Cursor cr = ac.getContentResolver().query(ur, new String[]{ContactsContract.Contacts.LOOKUP_KEY}, null,
+                null, null)) {
+            if (cr != null && cr.moveToFirst()) lk = cr.getString(0);
+        } catch (SecurityException ex) {
+            host.notice("Contact not read: " + ex.getMessage());
+            return;
+        }
+        if (lk == null) {
+            host.notice("Contact not read: the picked row has no lookup key.");
+            return;
+        }
+        attach(Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_VCARD_URI, Uri.encode(lk)).toString());
+    }
+
+    /**
+     * Shows a Send later list: in 1 hour, tonight at 8 PM while it is before 8 PM,
+     * tomorrow at 8 AM, or a picked time.
+     */
+    private void later() {
+        if (field.getText().toString().trim().isEmpty() && attach == null) {
+            host.notice("Type a message or add a file, then pick Send later.");
+            return;
+        }
+        ZonedDateTime nw = ZonedDateTime.now();
+        ZonedDateTime tn = nw.with(LocalTime.of(20, 0)), tm = nw.plusDays(1).with(LocalTime.of(8, 0));
+        List<String> op = new ArrayList<>();
+        List<Long> at = new ArrayList<>();
+        op.add("In 1 hour");
+        at.add(-1L);
+        if (nw.isBefore(tn)) {
+            op.add("Tonight, " + time(tn.toInstant().toEpochMilli()));
+            at.add(tn.toInstant().toEpochMilli());
+        }
+        op.add("Tomorrow, " + time(tm.toInstant().toEpochMilli()));
+        at.add(tm.toInstant().toEpochMilli());
+        op.add("Pick a time");
+        UiHelper.choose(ac, "Send later", op.toArray(new String[0]), -1, ix -> {
+            if (ix >= at.size()) pickTime();
+            else schedule(at.get(ix) < 0 ? System.currentTimeMillis() + 3600000L : at.get(ix));
+        });
+    }
+
+    /** Asks for a date, then a time, and schedules the composer content for it. */
+    private void pickTime() {
+        ZonedDateTime st = ZonedDateTime.now().plusHours(1);
+        DatePickerDialog dd = new DatePickerDialog(ac, (dp, yr, mo, dy) -> new TimePickerDialog(ac, (tp, hr, mi) -> {
+            long ms = ZonedDateTime.of(yr, mo + 1, dy, hr, mi, 0, 0, ZoneId.systemDefault()).toInstant().toEpochMilli();
+            if (ms <= System.currentTimeMillis()) host.notice("That time has passed. Pick a later time.");
+            else schedule(ms);
+        }, st.getHour(), st.getMinute(), DateFormat.is24HourFormat(ac)).show(), st.getYear(), st.getMonthValue() - 1,
+                st.getDayOfMonth());
+        dd.getDatePicker().setMinDate(System.currentTimeMillis() - 1000);
+        dd.show();
+    }
+
+    /**
+     * Schedules the composer content and empties the composer. A refused exact alarm shows
+     * its raw text.
+     * @param ms the send time, epoch ms
+     */
+    private void schedule(long ms) {
+        try {
+            Later.add(ac, tid, ms, field.getText().toString().trim(), attach);
+        } catch (SecurityException | IllegalStateException ex) {
+            host.notice("Not scheduled: " + ex.getMessage());
+            return;
+        }
+        attach = null;
+        field.setText("");
+        open(0);
+        save();
+        refresh();
+    }
+
+    /**
+     * Builds the row of one scheduled message: a dim bubble and the send time with the
+     * clock glyph. A tap offers Send now and Delete.
+     * @param it the item
+     * @return the row
+     */
+    private View pending(Later.Item it) {
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setGravity(Gravity.END);
+        TextView bb = UiHelper.bubble(ac, it.text.isEmpty() ? "Attachment" : it.text, UiHelper.RAISED, UiHelper.BORDER,
+                200 * unit);
+        bb.setTextColor(UiHelper.DIM);
+        bb.setOnClickListener(vw -> scheduled(it));
+        cl.addView(bb);
+        LinearLayout mt = UiHelper.across(ac, UiHelper.glyphView(ac, "clock", UiHelper.DIM, 1));
+        TextView tt = UiHelper.text(ac, "Sends " + when(it.when), UiHelper.DIM, false);
+        tt.setFontFeatureSettings("tnum");
+        mt.addView(tt, inset(8));
+        cl.addView(mt, gap(-2, 4));
+        cl.setLayoutParams(gap(-1, 8));
+        return cl;
+    }
+
+    /**
+     * Runs the menu of a scheduled message.
+     * @param it the item
+     */
+    private void scheduled(Later.Item it) {
+        String gk = "later" + it.id;
+        UiHelper.choose(ac, "Scheduled message", new String[]{"Send now", "Delete"}, -1, ix -> {
+            if (ix == 0) {
+                fire(it);
+                return;
+            }
+            gone.add(gk);
+            refresh();
+            undo(notes, "Scheduled message deleted.", () -> {
+                gone.remove(gk);
+                refresh();
+            }, () -> {
+                unlater(it.id);
+                gone.remove(gk);
+                refresh();
+            });
+        });
+    }
+
+    /**
+     * Sends a scheduled message now, and keeps it when the send fails.
+     * @param it the item
+     */
+    private void fire(Later.Item it) {
+        boolean tk;
+        try {
+            tk = Later.take(ac, it.id);
+        } catch (IllegalStateException ex) {
+            host.notice(ex.getMessage());
+            return;
+        }
+        if (!tk) {
+            host.notice("This scheduled message is sending.");
+            return;
+        }
+        gone.add("later" + it.id);
+        refresh();
+        send(it.text, it.uri, it.id);
+    }
+
+    /**
+     * Copies a picked file into the shared folder, under its provider name.
+     * @param cx any context
+     * @param ur the picked uri
+     * @return the shared uri of the copy
+     * @throws IOException when the copy fails
+     */
+    private static Uri keep(Context cx, Uri ur) throws IOException {
+        String nm = Shared.displayName(cx, ur).replace('/', '_');
+        if (nm.isEmpty() || nm.equals(".") || nm.equals("..")) nm = "file";
+        String ty = cx.getContentResolver().getType(ur);
+        String ext = ty == null ? null : MimeTypeMap.getSingleton().getExtensionFromMimeType(ty);
+        if (ext != null && !Shared.type(nm).equals(ty)) nm = nm + "." + ext;
+        File dr = Shared.make(cx, "pick", "d");
+        if (!dr.mkdir()) throw new IOException("error making folder " + dr);
+        File fl = new File(dr, nm);
+        try (InputStream in = cx.getContentResolver().openInputStream(ur);
+             OutputStream out = new FileOutputStream(fl)) {
+            if (in == null) throw new IOException("error opening " + ur + ": the provider gave no stream");
+            FileUtils.copy(in, out);
+        }
+        return Shared.uri(cx, fl);
+    }
+
+    /**
+     * Deletes one scheduled message and its alarm.
+     * @param id the item id
+     * @return false when the delete did not save, after a notice
+     */
+    private boolean unlater(long id) {
+        try {
+            Later.cancel(ac, id);
+            return true;
+        } catch (IllegalStateException ex) {
+            host.notice(ex.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Shows a notice with Undo on a frame. Undo runs back. A close, a time out, a new
+     * notice or leaving the screen runs commit.
+     * @param fr     the notice frame
+     * @param text   the notice text
+     * @param back   the undo action
+     * @param commit the action that makes the change final
+     */
+    static void undo(FrameLayout fr, String text, Runnable back, Runnable commit) {
+        boolean[] un = new boolean[1];
+        UiHelper.notice(fr, text, "Undo", () -> {
+            un[0] = true;
+            back.run();
+        }, "Close");
+        fr.getChildAt(0).addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            /**
+             * Does nothing.
+             * @param vw the attached view
+             */
+            @Override
+            public void onViewAttachedToWindow(View vw) {
+            }
+
+            /**
+             * Commits the change unless the user hit undo.
+             * @param vw the detached view
+             */
+            @Override
+            public void onViewDetachedFromWindow(View vw) {
+                vw.removeOnAttachStateChangeListener(this);
+                MAIN.post(() -> {
+                    if (!un[0]) commit.run();
+                });
+            }
+        });
+    }
+
+    /**
+     * Gives layout params with a start margin.
+     * @param units the margin in style pixels
+     * @return the params
+     */
+    private LinearLayout.LayoutParams inset(int units) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMarginStart(units * unit);
+        return lp;
+    }
+
+    /**
+     * Gives layout params with a top margin.
+     * @param width the width, such as -1 or -2
+     * @param units the margin in style pixels
+     * @return the params
+     */
+    private LinearLayout.LayoutParams gap(int width, int units) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, -2);
+        lp.topMargin = units * unit;
+        return lp;
+    }
+
+    /**
+     * Formats a time of day in the 12 or 24 hour form of the phone.
+     * @param ms epoch ms
+     * @return the time, such as 8:47 AM
+     */
+    private String time(long ms) {
+        return DateTimeFormatter.ofPattern(DateFormat.is24HourFormat(ac) ? "H:mm" : "h:mm a", Locale.getDefault())
+                .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()));
+    }
+
+    /**
+     * Formats the send time of a scheduled message.
+     * @param ms epoch ms
+     * @return such as "at 8:00 PM" or "tomorrow at 8:00 AM"
+     */
+    private String when(long ms) {
+        LocalDate dd = day(ms), td = LocalDate.now();
+        String tm = time(ms);
+        if (dd.equals(td)) return "at " + tm;
+        if (dd.equals(td.plusDays(1))) return "tomorrow at " + tm;
+        return dd.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())) + " at " + tm;
+    }
+
+    /**
+     * Formats a length as minutes and seconds.
+     * @param secs the length in seconds
+     * @return such as 0:03
+     */
+    private static String clock(long secs) {
+        return secs / 60 + ":" + (secs % 60 < 10 ? "0" : "") + secs % 60;
+    }
+
+    /**
+     * Gives the local day of a time.
+     * @param ms epoch ms
+     * @return the day in the phone zone
+     */
+    private static LocalDate day(long ms) {
+        return Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate();
+    }
+
+    /**
+     * Decodes an image to a software bitmap with its longest side at most max pixels.
+     * @param cx  any context
+     * @param ur  the image uri
+     * @param max the longest side
+     * @return the bitmap
+     * @throws IOException when the image does not decode
+     */
+    static Bitmap decode(Context cx, Uri ur, int max) throws IOException {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(cx.getContentResolver(), ur), (dc, inf, src) -> {
+            dc.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            int wd = inf.getSize().getWidth(), ht = inf.getSize().getHeight(), lg = Math.max(wd, ht);
+            if (lg > max) dc.setTargetSize(Math.max(1, wd * max / lg), Math.max(1, ht * max / lg));
+        });
+    }
+
+    /**
+     * Shows a bitmap at a whole number of style pixels per bitmap pixel, with no filtering.
+     * A small bitmap grows by the largest whole step that fits max.
+     * @param cx  any context
+     * @param bm  the bitmap
+     * @param max the longest side, in style pixels
+     * @return the view, with its layout params set
+     */
+    static View sharp(Context cx, Bitmap bm, int max) {
+        int sc = UiHelper.unit(cx) * Math.max(1, max / Math.max(bm.getWidth(), bm.getHeight()));
+        BitmapDrawable bd = new BitmapDrawable(cx.getResources(), bm);
+        bd.setFilterBitmap(false);
+        bd.setAntiAlias(false);
+        View vw = new View(cx);
+        vw.setBackground(bd);
+        vw.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        vw.setLayoutParams(new ViewGroup.LayoutParams(bm.getWidth() * sc, bm.getHeight() * sc));
+        return vw;
+    }
+
+    /** One row of the thread cursor. */
+    private static final class Msg {
+        final boolean mine, unread;
+        final String body, uri, wire, sender, key, rp;
+        final long ts;
+        final int xp, st;
+        final Map<String, Integer> rc;
+
+        /**
+         * Reads the current row.
+         * @param cr the cursor of Host.messages
+         * @param hs the app side, for the reactions
+         */
+        Msg(Cursor cr, Host hs) {
+            mine = cr.getInt(1) == 1;
+            body = cr.isNull(2) ? "" : cr.getString(2);
+            ts = cr.getLong(3);
+            xp = cr.getInt(4);
+            st = cr.getInt(5);
+            String us = cr.getString(6), rs = cr.getString(11);
+            uri = us == null || us.isEmpty() ? null : us;
+            wire = cr.getString(8);
+            sender = cr.getString(9);
+            key = cr.getString(10);
+            rp = rs == null || rs.isEmpty() ? null : rs;
+            unread = !mine && !cr.isNull(13) && cr.getInt(13) == 0;
+            rc = hs.reactions(key);
+        }
+    }
+
+    /** A thread read from a worker, for one redraw. */
+    private static final class Page {
+        final List<Msg> all = new ArrayList<>();
+        final Set<String> late = new HashSet<>();
+        List<Later.Item> lat;
+        String title, hint;
+        boolean ur;
+    }
+
+    /** What one attachment holds: a picture, a voice length or a file name. */
+    private static final class Att {
+        Bitmap image;
+        String type = "application/octet-stream", name = "File", error;
+        long length = -1;
+        int max;
+
+        /**
+         * Reads one attachment. Blocking, worker thread.
+         * @param cx  any context
+         * @param us  the uri text
+         * @param max the longest image side, in style pixels
+         * @throws IOException when the file does not read
+         */
+        void load(Context cx, String us, int max) throws IOException {
+            Uri ur = Uri.parse(us);
+            this.max = max;
+            name = Shared.displayName(cx, ur);
+            String ty = cx.getContentResolver().getType(ur);
+            type = ty == null ? Shared.type(name) : ty;
+            if (type.startsWith("image/")) {
+                image = decode(cx, ur, max);
+            } else if (type.startsWith("audio/")) {
+                try (MediaMetadataRetriever mr = new MediaMetadataRetriever()) {
+                    mr.setDataSource(cx, ur);
+                    String dn = mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                    if (dn != null) length = Long.parseLong(dn);
+                }
+            }
+        }
+    }
+
+    /** The bars of a voice message: 18 bars, 3 style pixels wide on a 5 pixel step. */
+    private static final class Wave extends View {
+        private static final int[] BARS = {2, 4, 6, 4, 8, 6, 3, 5, 7, 4, 2, 5, 3, 2, 4, 6, 3, 2};
+        private final Paint pt = new Paint();
+        private final int u;
+
+        /**
+         * Creates the bars.
+         * @param cx    any context
+         * @param color the bar color
+         */
+        Wave(Context cx, int color) {
+            super(cx);
+            u = UiHelper.unit(cx);
+            pt.setColor(color);
+            pt.setAntiAlias(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setLayoutParams(new LinearLayout.LayoutParams((BARS.length * 5 - 2) * u, 16 * u));
+        }
+
+        /**
+         * Draws the bars around the middle line.
+         * @param cv the canvas
+         */
+        @Override
+        protected void onDraw(Canvas cv) {
+            for (int k = 0; k < BARS.length; k++) cv.drawRect(k * 5 * u, (8 - BARS[k]) * u, (k * 5 + 3) * u, (8 + BARS[k]) * u, pt);
+        }
+    }
+
+    /** The typing cells: 3 cells of 8 style pixels. Each cell fades in and out in 3 color steps at 12 frames a second. Cells 1 and 2 take 4 frames, cell 3 takes 8. */
+    private static final class Cells extends View {
+        private final Paint pt = new Paint();
+        private final int u;
+
+        /**
+         * Creates the cells.
+         * @param cx any context
+         */
+        Cells(Context cx) {
+            super(cx);
+            u = UiHelper.unit(cx);
+            pt.setAntiAlias(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setLayoutParams(new LinearLayout.LayoutParams(36 * u, 8 * u));
+        }
+
+        /**
+         * Draws the cells for the current frame and asks for the next frame.
+         * @param cv the canvas
+         */
+        @Override
+        protected void onDraw(Canvas cv) {
+            long nw = SystemClock.uptimeMillis();
+            long fr = UiHelper.FRAME;
+            int fx = (int) (nw / fr % 16);
+            for (int k = 0; k < 3; k++) {
+                int n4 = k < 2 ? 4 : 8, p4 = fx - k * 4;
+                pt.setColor(p4 <= 0 || p4 >= n4 ? UiHelper.BORDER : p4 == 1 || p4 == n4 - 1 ? UiHelper.DIM : UiHelper.TEXT);
+                cv.drawRect(k * 14 * u, 0, (k * 14 + 8) * u, 8 * u, pt);
+            }
+            postInvalidateDelayed(fr - nw % fr);
+        }
+    }
+}

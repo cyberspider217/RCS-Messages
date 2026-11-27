@@ -1,0 +1,3510 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.util.Base64;
+import android.util.Log;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.UUID;
+
+/**
+ * Core of the RCS client: registration, transports, and the helpers around them.
+ */
+public class RcsClient {
+    static final int GRPN = 5;
+    static final String BPKG = "com.google.android.apps.messaging";
+    static final String CVER = "RCSAndrd-1.0";
+    static final String PROF = "UP_2.6";
+    static final String TAG = "rcsc";
+    static final String VEND = "goog";
+    static final String TGKEY = "AIzaSyCB5sc4sgRVObMraVTM-ymBkANcjiQXcV0";
+    static String ACS = "rcs-acs-mcc%s.jibe.google.com";
+    static String ES = "android.es.cape.net";
+    static String DEST = "";
+    static String BODY = "hello from a google-less rcs client";
+    static String FNM = "note.txt";
+    static String MIM = "text/plain";
+    static String FPT = "";
+    static int DUR;
+    static String DEV = "";
+    static String ERLM = "nai.epc";
+    static Context CTX;
+    static volatile boolean LOGS;
+    static boolean CLOAK;
+    static String DTYP;
+    static String RPRO;
+    static String RVER;
+    static String CVRS;
+    static String DGH;
+    static String CAPS;
+    static String CK;
+    static String EVER;
+    static String AMETH;
+    static String PLMN;
+    static String IMSI;
+    static boolean VERIF;
+    static String SPT;
+    static String MTK;
+    static String INST = "";
+    static boolean INI;
+    static String RGX;
+    static String RTG = "";
+    static String RTX = "";
+    static int RK = 1;
+    static boolean RON = true;
+    static boolean RCL;
+    static boolean GLB;
+    static String DID = "";
+    static volatile int RDG;
+    static boolean REM;
+    static boolean NOIID;
+    static boolean UBAD;
+    static String CVEN;
+    static String TVEN;
+    static String TMOD;
+    static String TSWV;
+    static String SUB;
+    static String IMH = "instantmessaging-pa-jms-us.googleapis.com";
+    static String RGH = "";
+    static final String RGD = "instantmessaging-pa-us.googleapis.com";
+    static final String RUA = "grpc-java/1.62.2";
+    static boolean CNSON = true;
+    static boolean DGON = true;
+    static boolean TSON = true;
+    static int DGENV = 1;
+    static String DGPKG;
+    static boolean DGDUMP;
+    static boolean DGHOOK;
+    static boolean DGSCAV;
+    static boolean DGKEY;
+    static boolean DGWAIT;
+    static boolean DGCACHE;
+    static boolean VBPROP;
+    static String DGOP;
+    static String DGPERF;
+    static boolean VBTRIE;
+    static boolean BINDID = true;
+    static boolean ISSAT = true;
+    static final long RGAP = 3600L;
+    static final int RMAX = 7;
+    static String DGENC;
+
+    /**
+     * Writes one info line to the rcsc log while the debug log switch is on.
+     * @param str the text
+     */
+    static void p(String str) {
+        if (LOGS) {
+            Log.i(TAG, str);
+        }
+    }
+
+    /**
+     * Writes a titled block of lines to the rcsc log while the debug log switch is on.
+     * @param str  the title
+     * @param str2 the lines, or null
+     */
+    static void blk(String str, String str2) {
+        if (!LOGS) {
+            return;
+        }
+        p("--- " + str + " ---");
+        if (str2 == null || str2.isEmpty()) {
+            return;
+        }
+        for (String str3 : str2.split("\n", -1)) {
+            p("  " + str3);
+        }
+    }
+
+    /**
+     * Writes one error line with the stack trace and its causes to the rcsc log.
+     * It writes at error level, so the debug log switch does not stop it.
+     * @param str the text
+     * @param th  the failure, or null
+     */
+    static void err(String str, Throwable th) {
+        Log.e(TAG, str, th);
+    }
+
+    /**
+     * Picks a string, else the fallback when it's null or empty.
+     * @param str  the string
+     * @param str2 the fallback
+     * @return {@code str}, or {@code str2} when {@code str} is null or empty
+     */
+    static String pick(String str, String str2) {
+        return (str == null || str.isEmpty()) ? str2 : str;
+    }
+
+    /**
+     * Parses a stored int.
+     * @param s4 the text, or null
+     * @param d4 the default
+     * @return the number, or {@code d4} when {@code s4} is null, empty, or invalid (an invalid one gets logged)
+     */
+    static int pi(String s4, int d4) {
+        if (s4 == null || s4.trim().isEmpty()) {
+            return d4;
+        }
+        try {
+            return Integer.parseInt(s4.trim());
+        } catch (NumberFormatException e4) {
+            err("stored number " + s4 + " has an invalid format, using " + d4, e4);
+            return d4;
+        }
+    }
+
+    /**
+     * Parses a stored long.
+     * @param s4 the text, or null
+     * @param d4 the default
+     * @return the number, or {@code d4} when {@code s4} is null, empty, or invalid (an invalid one gets logged)
+     */
+    static long pl(String s4, long d4) {
+        if (s4 == null || s4.trim().isEmpty()) {
+            return d4;
+        }
+        try {
+            return Long.parseLong(s4.trim());
+        } catch (NumberFormatException e4) {
+            err("stored number " + s4 + " has an invalid format, using " + d4, e4);
+            return d4;
+        }
+    }
+
+    /**
+     * Tells if an error is a network blip.
+     * @param e4 the error
+     * @return true for an unknown host, a timeout, or a refused connection
+     */
+    static boolean net(IOException e4) {
+        return e4 instanceof java.net.UnknownHostException || e4 instanceof java.net.SocketTimeoutException
+                || e4 instanceof java.net.ConnectException;
+    }
+
+    /**
+     * Reads a key=value argument from a list.
+     * @param strArr the arguments, or null
+     * @param str    the key
+     * @param str2   the default
+     * @return the value, or {@code str2} when the list lacks the key
+     */
+    static String arg(String[] strArr, String str, String str2) {
+        String str3 = str + "=";
+        if (strArr != null) {
+            for (String str4 : strArr) {
+                if (str4 != null && str4.startsWith(str3)) {
+                    return str4.substring(str3.length());
+                }
+            }
+        }
+        return str2;
+    }
+
+    /**
+     * Reads the run settings from a key=value argument list.
+     * @param strArr the key=value arguments, empty for the UI
+     */
+    static void ini(String[] strArr) {
+        ACS = arg(strArr, "acs", ACS);
+        IMH = arg(strArr, "im", IMH);
+        ES = arg(strArr, "es", ES);
+        DEST = arg(strArr, "to", DEST);
+        BODY = arg(strArr, "msg", BODY);
+        RTG = arg(strArr, "rtg", RTG);
+        RTX = arg(strArr, "rtx", RTX);
+        RK = Integer.parseInt(arg(strArr, "rk", "1"));
+        RON = !"0".equals(arg(strArr, "on", "1"));
+        RCL = "1".equals(arg(strArr, "clr", "0"));
+        GLB = "1".equals(arg(strArr, "gl", "0"));
+        DID = arg(strArr, "id", DID);
+        REM = "1".equals(arg(strArr, "rem", "0"));
+        FNM = arg(strArr, "fn", FNM);
+        MIM = arg(strArr, "mim", MIM);
+        FPT = arg(strArr, "fpt", FPT);
+        DUR = Integer.parseInt(arg(strArr, "dur", "0"));
+        DEV = arg(strArr, "dev", DEV);
+        ERLM = arg(strArr, "eaprlm", ERLM);
+        DGON = !"0".equals(arg(strArr, "dg", "1"));
+        TSON = "1".equals(arg(strArr, "ts43", "0"));
+        DGENV = Integer.parseInt(arg(strArr, "dgenv", "1"));
+        DGPKG = arg(strArr, "dgpkg", BPKG);
+        DGDUMP = "1".equals(arg(strArr, "dgdump", "0"));
+        DGHOOK = "1".equals(arg(strArr, "dghook", "0"));
+        DGSCAV = "1".equals(arg(strArr, "dgscav", "0"));
+        DGKEY = "1".equals(arg(strArr, "dgkey", "0"));
+        DGWAIT = "1".equals(arg(strArr, "dgwait", "0"));
+        DGCACHE = "1".equals(arg(strArr, "dgcache", "0"));
+        VBPROP = "1".equals(arg(strArr, "vbprop", "0"));
+        DGOP = arg(strArr, "dgop", "0");
+        DGPERF = arg(strArr, "dgperf", "0");
+        VBTRIE = "1".equals(arg(strArr, "vbtrie", "0"));
+        BINDID = !"0".equals(arg(strArr, "bindid", "1"));
+        ISSAT = !"0".equals(arg(strArr, "issat", "1"));
+        DGENC = arg(strArr, "dgenc", "env2");
+        String cfg4 = arg(strArr, "cfg", "");
+        if (!cfg4.isEmpty()) {
+            java.util.LinkedHashMap<String, String> cm4 = new java.util.LinkedHashMap<>();
+            for (String pr4 : cfg4.split(";")) {
+                int eq4 = pr4.indexOf('=');
+                if (eq4 > 0) cm4.put(pr4.substring(0, eq4), pr4.substring(eq4 + 1));
+            }
+            Dg.CFG = cm4;
+        }
+        CLOAK = "1".equals(arg(strArr, "cloak", "0"));
+        DTYP = arg(strArr, "device_type", "phone");
+        RPRO = arg(strArr, "rcs_profile", "UP_2.3");
+        RVER = arg(strArr, "rcs_version", "6.0");
+        CVRS = arg(strArr, "client_version", "RCSAndrd-1.0");
+        DGH = arg(strArr, "dgh", "");
+        Ts43.APPID = arg(strArr, "tsapp", "ap2014");
+        CAPS = arg(strArr, "caps", "");
+        CK = arg(strArr, "ck", "");
+        EVER = arg(strArr, "ever", "12.0");
+        PLMN = arg(strArr, "plmn", "");
+        IMSI = arg(strArr, "imsi", "");
+        RGH = arg(strArr, "rgh", "");
+        VERIF = "1".equals(arg(strArr, "verified", "0"));
+        SPT = arg(strArr, "spt", "upi-mvp");
+        MTK = arg(strArr, "mtk", "");
+        RGX = arg(strArr, "rgx", "");
+        NOIID = "1".equals(arg(strArr, "noiid", "0"));
+        UBAD = "1".equals(arg(strArr, "ubad", "0"));
+        AMETH = arg(strArr, "ameth", "goog-droidguard");
+        CVEN = arg(strArr, "client_vendor", "Goog");
+        TVEN = arg(strArr, "terminal_vendor", "");
+        TMOD = arg(strArr, "terminal_model", "");
+        TSWV = arg(strArr, "terminal_sw_version", "");
+        Ts43.APPID = arg(strArr, "app", Ts43.APPID);
+        Tgm.RAP = Tgm.BAP;
+        Tgm.RIP = Tgm.BAP;
+        INST = arg(strArr, "inst", "");
+        for (String k4 : new String[]{"cap09", "cap16", "cap30"}) {
+            String v4 = arg(strArr, k4, null);
+            if (v4 != null) {
+                CTX.getSharedPreferences(Cid.PRF, 0).edit().putString(k4, v4).commit();
+                p("caps: stored " + k4 + " = " + v4);
+            }
+        }
+        if ("1".equals(arg(strArr, "wipe", "0"))) {
+            p("wipe: cleared " + Cid.wipe(CTX) + " stored identity keys, the sms role and the appop are untouched");
+        }
+        if ("1".equals(arg(strArr, "acsclr", "0"))) {
+            android.content.SharedPreferences sp4 = CTX.getSharedPreferences("rcsc", 0);
+            android.content.SharedPreferences.Editor ed4 = sp4.edit();
+            int nk4 = 0;
+            for (String k4 : sp4.getAll().keySet()) {
+                if (k4.startsWith("acs_tok") || k4.startsWith("acs_ver") || k4.startsWith("acs_proof")) {
+                    ed4.remove(k4);
+                    nk4++;
+                }
+            }
+            ed4.commit();
+            p("acs: cleared " + nk4 + " stored provisioning value(s)");
+        }
+        CNSON = !"0".equals(arg(strArr, "cns", "1"));
+    }
+
+    private static final java.util.HashMap<String, Tgm> TGM = new java.util.HashMap<>();
+
+    /**
+     * Builds the telephony identity for the line the account holder chose.
+     * The stored choice picks the line, so a phone with two active SIMs no longer binds every
+     * call to the default subscription.
+     * @param cx any context
+     * @return the identity bound to the stored subscription, or to the default when none is set
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static Tel tel(Context cx) {
+        String s4 = SUB;
+        if (s4 == null || s4.isEmpty()) {
+            int sb = Tel.dsub(cx);
+            s4 = sb < 0 ? null : Integer.toString(sb);
+        }
+        return new Tel(cx, s4 == null || s4.isEmpty() ? null : s4);
+    }
+
+    /**
+     * Builds the telephony identity of one named subscription.
+     * A thread that carries a line calls this, so a reply leaves on the line that holds the chat.
+     * @param cx any context
+     * @param sb the subscription id, or a value below zero for the chosen line
+     * @return the identity of that subscription, or the chosen line when sb is below zero
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static Tel tsb(Context cx, int sb) {
+        return sb < 0 ? tel(cx) : new Tel(cx, String.valueOf(sb));
+    }
+
+    /**
+     * Finds the active line that answers to one msisdn.
+     * The scoped stores key on the msisdn, so a token read maps back to its line through this.
+     * @param cx any context
+     * @param ms the msisdn in E.164 form
+     * @return the identity of that line, or the chosen line when no active line carries the number
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static Tel tms(Context cx, String ms) {
+        if (ms != null && !ms.isEmpty()) {
+            for (Tel t4 : lns(cx)) {
+                if (ms.equals(t4.msis)) {
+                    return t4;
+                }
+            }
+        }
+        return tel(cx);
+    }
+
+    /**
+     * Lists one telephony identity for every active subscription.
+     * A dual sim phone answers two, and each one holds a separate registration and token.
+     * @param cx any context
+     * @return the identity of each active line, or the chosen line alone when the platform lists none
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static java.util.List<Tel> lns(Context cx) {
+        java.util.ArrayList<Tel> o4 = new java.util.ArrayList<>();
+        android.telephony.SubscriptionManager sm = (android.telephony.SubscriptionManager)
+                cx.getSystemService(android.telephony.SubscriptionManager.class);
+        java.util.List<android.telephony.SubscriptionInfo> ls =
+                sm == null ? null : sm.getActiveSubscriptionInfoList();
+        if (ls != null) {
+            for (android.telephony.SubscriptionInfo s4 : ls) {
+                o4.add(new Tel(cx, String.valueOf(s4.getSubscriptionId())));
+            }
+        }
+        if (o4.isEmpty()) {
+            o4.add(tel(cx));
+        }
+        return o4;
+    }
+
+    /**
+     * States whether an address is the number of one active line of this phone.
+     * A group that holds both lines fans each typing state of one line out to the other.
+     * @param cx any context
+     * @param ad the sender address
+     * @return true when an active line carries that number
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static boolean own(Context cx, String ad) {
+        for (Tel t4 : lns(cx)) {
+            if (ad.equals(t4.msis)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Builds the Tachygram client of one line and reuses it for every later call.
+     * The cache keys on the msisdn, because a dual sim device holds one client per line and
+     * the two carry different registrations, tokens and identity keys.
+     * It runs checkin and register3 on the first call of a line, so a send never re-registers.
+     * @param cx any context
+     * @param t4 the telephony identity, for the msisdn
+     * @return the client of that line
+     * @throws IOException when checkin, register3 or the identity keys fail
+     */
+    static synchronized Tgm tg(Context cx, Tel t4) throws IOException {
+        Tgm.MS = t4.msis;
+        Tgm c5 = TGM.get(t4.msis);
+        if (c5 != null) {
+            return c5;
+        }
+        Http h4 = new Http();
+        Cid c4 = new Cid(cx);
+        c4.ready(h4, t4);
+        Tgm g4 = new Tgm(IMH, "", t4.msis).apik(TGKEY);
+        g4.fcm(c4.fcm(h4));
+        g4.inst(c4.iid);
+        g4.idk(c4.xpub);
+        g4.pub(java.util.Arrays.copyOfRange(c4.xpub, 1, c4.xpub.length));
+        g4.lng(Locale.getDefault().toLanguageTag());
+        g4.sig(c4);
+        TGM.put(t4.msis, g4);
+        return g4;
+    }
+
+    /**
+     * Tells if a line has a built client.
+     * @param ms the msisdn
+     * @return true when tg built the client of {@code ms}
+     */
+    static synchronized boolean tgh(String ms) {
+        return TGM.containsKey(ms);
+    }
+
+    /**
+     * Points the next request at app RCS, which is where Jibe keeps the phone registrations.
+     * Bugle sends its messaging traffic under that app string, and the server shows a peer
+     * just inside the app scope the header names.
+     */
+    static void mrc() {
+        Tgm.RAP = Tgm.APP;
+        Tgm.RIP = Tgm.APP;
+    }
+
+    /**
+     * Reads the credential for the current app scope, w/ no Register (RcsKeep renews registrations).
+     * @param cx any context
+     * @return the credential bytes for the header field 6
+     * @throws IOException when the Bugle scope has no live token / the ACS token read fails
+     */
+    static byte[] tok(Context cx) throws IOException {
+        if (Tgm.APP.equals(Tgm.RAP)) {
+            byte[] r4 = Tgm.ctok(cx);
+            if (r4 != null) {
+                p("tok: using the stored app RCS registration token, " + r4.length + " bytes");
+                return r4;
+            }
+            return rtb(cx, tms(cx, Tgm.MS));
+        }
+        byte[] b4 = Tgm.ctok(cx);
+        if (b4 == null) {
+            throw new IOException("no live registration token for " + Tgm.MS + " under app " + Tgm.RAP + ", a keep pass renews it");
+        }
+        return b4;
+    }
+
+    /**
+     * Renews the registration of the current scope w/ RegisterRefresh, and w/ Register when the refresh fails.
+     * @param cx the app context
+     * @param g4 the client with the stored signing key
+     * @param t4 the selected line
+     * @return the new token
+     * @throws RegFail     when the server refused the Register that followed
+     * @throws IOException when the Register that followed failed
+     */
+    static byte[] rfo(Context cx, Tgm g4, Tel t4) throws IOException {
+        return rfo(cx, g4, t4, false);
+    }
+
+    /**
+     * Renews the registration w/ RegisterRefresh, and w/ Register when the refresh fails and the token is expiring.
+     * @param cx the app context
+     * @param g4 the client with the stored signing key
+     * @param t4 the selected line
+     * @param frc true to skip the Register back-off gate (the Register button)
+     * @return the new token, or the live token when it isn't expiring yet
+     * @throws RegFail     when the server refused the Register that followed
+     * @throws IOException when the refresh failed on the network / no Register may run yet / the Register failed
+     */
+    static byte[] rfo(Context cx, Tgm g4, Tel t4, boolean frc) throws IOException {
+        try {
+            return rfr(cx, g4, t4);
+        } catch (IOException e4) {
+            byte[] lv = Tgm.ctok(cx);
+            if (lv != null && !frc) {
+                err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", keeping the live token", e4);
+                return lv;
+            }
+            if (net(e4)) {
+                throw e4;
+            }
+            android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+            String tk = Tgm.ck("reg_try");
+            String nk = Tgm.ck("reg_n");
+            long nw = System.currentTimeMillis() / 1000L;
+            long lt = sp.getLong(tk, 0L);
+            int n = sp.getInt(nk, 0);
+            if (nw < lt) {
+                lt = nw;
+                sp.edit().putLong(tk, lt).commit();
+            }
+            long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
+            if (!frc && nw < at) {
+                throw new IOException("refresh failed, " + n + " failed Register tries, next Register try in " + (at - nw) + " s", e4);
+            }
+            err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", registering again", e4);
+            try {
+                byte[] r4 = rnw(cx, g4, t4);
+                if (java.util.Arrays.equals(r4, Tgm.ptk(cx))) {
+                    sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+                } else {
+                    sp.edit().remove(tk).remove(nk).commit();
+                }
+                return r4;
+            } catch (IOException e5) {
+                sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+                throw e5;
+            }
+        }
+    }
+
+    /**
+     * Reads the Tachyon credential of app RCS out of the live autoconfiguration answer.
+     * Cfg.AKEY names the ACS value XGOOGLE/ReducedFraming/AuthToken, and that value is a
+     * base64url wrapper whose field 1 holds the credential bytes. A Tachyon header carries the
+     * inner bytes in field 6, so the wrapper itself never goes on the wire.
+     * @param cx the app context
+     * @param t4 the selected line
+     * @return the inner credential bytes for the header field 6
+     * @throws IOException when the ACS back-off still waits / autoconfiguration returns no token / the token holds no field 1
+     */
+    static byte[] rtb(Context cx, Tel t4) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String s6 = sp.getString(Tgm.ck("acs_rtk", t4.msis, Tgm.APP), "");
+        if (!s6.isEmpty() && sp.getLong(Tgm.ck("acs_rtx", t4.msis, Tgm.APP), 0L) - 600L > System.currentTimeMillis() / 1000L) {
+            return Base64.decode(s6, Base64.NO_WRAP);
+        }
+        Cfg c6 = pacs(cx, t4);
+        String a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
+        if (a6.isEmpty()) {
+            throw new IOException("no acs rcs token for " + t4.msis
+                    + ", autoconfiguration returned none");
+        }
+        byte[] w4 = Base64.decode(a6, 11);
+        byte[] n4 = Tgm.fld(w4, 1);
+        if (n4 == null) {
+            throw new IOException("the acs rcs token holds no field 1, " + w4.length + " bytes");
+        }
+        p("rtb: acs rcs token " + w4.length + " bytes, inner " + n4.length);
+        String v6 = c6 == null ? null : c6.pick(Cfg.WKEY);
+        if (v6 == null || v6.trim().isEmpty()) {
+            p("rtb: the configuration names no validity, so sends cannot reuse this token");
+        } else {
+            cx.getSharedPreferences(Cid.PRF, 0).edit()
+                    .putString(Tgm.ck("acs_rtk", t4.msis, Tgm.APP), Base64.encodeToString(n4, Base64.NO_WRAP))
+                    .putLong(Tgm.ck("acs_rtx", t4.msis, Tgm.APP), System.currentTimeMillis() / 1000L + pl(v6, 0L))
+                    .commit();
+        }
+        return n4;
+    }
+
+    /**
+     * Renews a registration token with a fresh Register call.
+     * The server authenticates the refresh signature and then denies the caller, so a new
+     * Register is the renewal that works. It reuses the cached Constellation number token
+     * while that token lives, so it costs no verification round and no OTP.
+     * Field 26 carries the ACS RCS token for Id app Bugle, Id app RCS sends none (the server answers gRPC 7 when it's there). An answer with field 2 false
+     * holds a token that just Verify takes, so it goes to the pending key and the stored
+     * registration stays as it is.
+     * @param cx the app context
+     * @param g4 the client with the stored signing key
+     * @param t4 the selected line
+     * @return the new token, after storing it as the registration or as the pending token
+     * @throws IOException when the acs token, number token, attestation, transport or answer checks fail, leaving the cached registration unchanged
+     */
+    static byte[] rnw(Context cx, Tgm g4, Tel t4) throws IOException {
+        Cfg c6 = pacs(cx, t4);
+        String a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
+        if (a6.isEmpty()) {
+            throw new IOException("Register needs the acs rcs token for " + t4.msis
+                    + ", autoconfiguration returned none");
+        }
+        boolean f26 = !Tgm.APP.equals(Tgm.RIP);
+        p(f26 ? "register: acs rcs token " + a6.length() + " chars for field 26" : "register: no field 26");
+        g4.rtk(f26 ? a6 : "");
+        if (DGON) {
+            g4.dg(dgtr(cx, t4, t4.msis));
+        }
+        g4.inst(cnq(cx, t4, "Register"));
+        byte[] bd;
+        if (Tgm.APP.equals(Tgm.RAP)) {
+            bd = rchk(rgp(cx, "Register", g4.rbody(null)), "Register");
+        } else {
+            Tgm.WIRE = 0;
+            Http.Rsp r4 = g4.regov(null);
+            if (r4.code != 200) {
+                throw new RegFail("Register HTTP " + r4.code + " " + r4.why, r4.code, -1, -1);
+            }
+            bd = r4.body;
+        }
+        byte[] gq = Tgm.fld(bd, 5);
+        byte[] nt = gq == null ? null : Tgm.fld(gq, 1);
+        if (nt == null) {
+            throw new IOException("Register 200 with no token in field 5");
+        }
+        if (!Tgm.rver(bd)) {
+            Tgm.spend(cx, nt);
+            return nt;
+        }
+        Tgm.stok(cx, Tgm.rval(bd), nt, Tgm.vexp(gq), Tgm.vats(bd));
+        Tgm.sinst(cx, bd);
+        return nt;
+    }
+
+    /**
+     * Runs autoconfiguration for a line, w/ the ACS back-off (the Register button skips it).
+     * @param cx the app context
+     * @param t4 the line
+     * @return the configuration, or null when ACS returned none
+     * @throws IOException when the back-off wait still runs / autoconfiguration fails
+     */
+    static Cfg pacs(Context cx, Tel t4) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String tk = "acs_try:" + t4.msis;
+        String nk = "acs_n:" + t4.msis;
+        long nw = System.currentTimeMillis() / 1000L;
+        long lt = sp.getLong(tk, 0L);
+        int n = sp.getInt(nk, 0);
+        if (nw < lt) {
+            lt = nw;
+            sp.edit().putLong(tk, lt).commit();
+        }
+        long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
+        if (nw < at && !Cns.FRC.contains(t4.msis)) {
+            throw new IOException("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s");
+        }
+        Cfg c6;
+        try {
+            c6 = prov(cx, t4, nacs(cx, t4));
+        } catch (IOException e4) {
+            if (!net(e4)) {
+                sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+            }
+            throw e4;
+        }
+        if (c6 == null || pick(c6.pick(Cfg.AKEY), "").isEmpty()) {
+            sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+        } else {
+            sp.edit().remove(tk).remove(nk).commit();
+        }
+        return c6;
+    }
+
+    /**
+     * Renews the registration w/ header app RCS and the given Id app.
+     * The token lands under the RCS-scope keys, which the KDS calls read.
+     * @param cx the app context
+     * @param g4 the client of the line
+     * @param t4 the line
+     * @param id the Id app, Tgm.BAP or Tgm.APP
+     * @return the new token bytes
+     * @throws IOException when the refresh and the Register that followed both fail
+     */
+    static synchronized byte[] rrg(Context cx, Tgm g4, Tel t4, String id) throws IOException {
+        String ap = Tgm.RAP;
+        String ip = Tgm.RIP;
+        Tgm.RAP = Tgm.APP;
+        Tgm.RIP = id;
+        try {
+            return rfo(cx, g4, t4);
+        } finally {
+            Tgm.RAP = ap;
+            Tgm.RIP = ip;
+        }
+    }
+
+    /**
+     * Posts one Registration call under app RCS with the headers Bugle sends and nothing else.
+     * Tgm.rpc adds X-Android-Package, X-Android-Cert and Accept through Http.gh. The 403 that
+     * this scope answered names those headers as the first lead, so this posts the gRPC frame
+     * itself and leaves every one of them out. Register and Verify both go to the host rhst picks,
+     * because a Verify on another host answered NOT_FOUND for the pending token.
+     * @param cx  any context
+     * @param mth the method name, Register or Verify
+     * @param bd  the request body without the gRPC frame
+     * @return the raw answer, whose headers carry the gRPC trailers
+     * @throws IOException when the transport fails
+     */
+    static Http.Rsp rgp(Context cx, String mth, byte[] bd) throws IOException {
+        String h4 = rhst(cx);
+        LinkedHashMap<String, String> hd = new LinkedHashMap<>();
+        hd.put("X-Goog-Api-Key", TGKEY);
+        hd.put("Sec-X-Google-Grpc", "1");
+        hd.put("Origin", "android-app://" + BPKG);
+        hd.put("te", "trailers");
+        hd.put("grpc-encoding", "identity");
+        hd.put("grpc-accept-encoding", "identity");
+        byte[] pb = Tgm.fr5(bd);
+        p("register: posting " + mth + ", " + pb.length + " bytes to " + h4 + " under app " + Tgm.RAP);
+        Tgm.dmp(mth + "_" + Tgm.RAP + "_req.bin", bd);
+        Http.Rsp r4 = H2.post("https://" + h4 + "/" + Tgm.REG + "/" + mth, hd, pb,
+                "application/grpc", RUA, new Http().tmo);
+        blk(mth + " answer", r4.head());
+        Tgm.dmp(mth + "_" + Tgm.RAP + "_rsp.bin", r4.body);
+        Tgm.ST.put(mth, r4.code + " grpc-status " + Tgm.gst(r4));
+        return r4;
+    }
+
+    /**
+     * Picks the host for Register and Verify of the current line, with no port.
+     * The run argument rgh wins. Else the line uses the ImUrl of its last ACS configuration, as
+     * Bugle does at bs3/dfuz.smali 442. With no ImUrl it uses RGD, the default of the Bugle flag
+     * tachyon_phone_host_and_port at bs6/dftd.smali 15.
+     * @param cx any context
+     * @return the host name
+     */
+    static String rhst(Context cx) {
+        String h4 = RGH.isEmpty()
+                ? cx.getSharedPreferences(Cid.PRF, 0).getString("acs_imh_" + Tgm.MS, RGD) : RGH;
+        return Tgm.bare(h4);
+    }
+
+    /**
+     * Names one registration call that the server refused.
+     * It carries the HTTP code, the gRPC status and the TachyonError of the trailer, so a
+     * caller picks between another try and a stop without reading the text again.
+     */
+    static final class RegFail extends IOException {
+        final int http;
+        final int grpc;
+        final int tachyon;
+
+        /**
+         * Builds one refusal.
+         * @param m4 the raw error text
+         * @param ht the HTTP code
+         * @param gr the gRPC status, or a value below zero when the answer named none
+         * @param tc the TachyonError number, or a value below zero when the trailer named none
+         */
+        RegFail(String m4, int ht, int gr, int tc) {
+            super(m4);
+            this.http = ht;
+            this.grpc = gr;
+            this.tachyon = tc;
+        }
+
+        /**
+         * States whether another try of the same call leads nowhere.
+         * @return true for an HTTP 4xx, for gRPC 7 and for gRPC 16
+         */
+        boolean hard() {
+            return (http >= 400 && http < 500) || grpc == 7 || grpc == 16;
+        }
+    }
+
+    /**
+     * Reads the TachyonError number out of the trailer of one answer.
+     * The server names it in the trailer
+     * google.internal.communications.instantmessaging.v1.tachyonerror-bin, whose value is one
+     * base64 TachyonError with the number in field 1. The Pixel 9 build reads the same value
+     * at smali_classes6/dbmm.smali lines 152 to 176.
+     * @param r4 the answer
+     * @return the number, or a value below zero when the answer carries no such trailer
+     * @throws IOException when the trailer does not decode
+     */
+    static int tce(Http.Rsp r4) throws IOException {
+        String v4 = Cid.nz(r4.hd(
+                "google.internal.communications.instantmessaging.v1.tachyonerror-bin")).trim();
+        if (v4.isEmpty()) {
+            return -1;
+        }
+        Pbr p5 = new Pbr(Base64.decode(v4, Base64.NO_WRAP));
+        while (p5.more()) {
+            p5.next();
+            if (p5.fld == 1 && p5.wt == 0) {
+                return (int) p5.vi();
+            }
+            p5.skip();
+        }
+        return -1;
+    }
+
+    /**
+     * Reads the payload of a registration answer, or names the refusal.
+     * @param r4  the answer
+     * @param mth the method name, which the error text names
+     * @return the response bytes without the five byte gRPC frame
+     * @throws RegFail     when the HTTP code is not 200 or the gRPC status is not zero
+     * @throws IOException when the frame does not decode
+     */
+    static byte[] rchk(Http.Rsp r4, String mth) throws IOException {
+        int gs = Tgm.gst(r4);
+        if (r4.code != 200 || gs != 0) {
+            int tc = tce(r4);
+            throw new RegFail(mth + " HTTP " + r4.code + ", gRPC " + gs + ", "
+                    + Cid.nz(r4.hd("grpc-message")) + (tc < 0 ? "" : ", TachyonError " + tc),
+                    r4.code, gs, tc);
+        }
+        return Tgm.dfr5(r4.body);
+    }
+
+    /**
+     * Mints the Constellation verified number token that a registration call needs.
+     * Both Register and RegisterRefresh carry it in register data field 34, so both
+     * fail early when the mint returns nothing.
+     * @param cx the app context
+     * @param t4 the selected line
+     * @param m4 the calling method name, used in the error text
+     * @return the token, never empty
+     * @throws IOException when the mint fails or returns no token, leaving the registration alone
+     */
+    static String cnq(Context cx, Tel t4, String m4) throws IOException {
+        String c5 = new Cns(cx, new Http(), t4).run();
+        if (c5 == null || c5.isEmpty()) {
+            throw new IOException(m4 + " needs a constellation msisdn token for "
+                    + t4.msis + ", the mint returned none");
+        }
+        return c5;
+    }
+
+    /**
+     * Renews a registration with one timestamp for attestation and signing.
+     * Register data field 34 carries the cached Constellation number token, and it's left out when none is cached (Bugle leaves it out too at bs6/dgku.smali:485).
+     * Under app RCS it adds the stored prekeys in field 28 until a refresh stores state 3 (REGISTERED_WITH_PREKEYS), like Bugle at bs2/cvks.smali:2246.
+     * @param cx the app context
+     * @param g4 the client with the stored signing key
+     * @param t4 the selected line
+     * @return the new token, after storing its expiry and instance id
+     * @throws IOException when prekey generation, attestation, signing, the transport or the answer check fails, without changing the cached registration
+     */
+    static byte[] rfr(Context cx, Tgm g4, Tel t4) throws IOException {
+        String c5 = new Cns(cx, new Http(), t4).ctk();
+        if (c5 == null) {
+            p("refresh: " + t4.msis + " has no cached constellation token, sends no field 34");
+        }
+        g4.inst(c5 == null ? "" : c5);
+        boolean ap = Tgm.APP.equals(Tgm.RAP);
+        g4.rht(ap ? otk(cx) : null);
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String sk = Tgm.ck("reg_tst");
+        g4.pks(null);
+        if (ap && sp.getInt(sk, 0) != 3) {
+            Db d4 = new Db(cx);
+            Etf e4 = etf(cx, d4);
+            if (d4.gv("etf.pk.max").isEmpty()) {
+                e4.gen();
+            }
+            g4.pks(e4.pkst());
+        }
+        try {
+            byte[] nt = rfr(cx, g4, t4, System.currentTimeMillis() * 1000L, true);
+            if (ap) {
+                boolean et = has(Tgm.cvals("cap09", new long[0]), 1L) || has(Tgm.cvals("cap30", new long[0]), 1L);
+                sp.edit().putInt(sk, et || sp.getInt(sk, 0) == 3 ? 3 : 2).commit();
+            }
+            return nt;
+        } finally {
+            g4.pks(null);
+        }
+    }
+
+    /**
+     * States whether a value list holds a value.
+     * @param a4 the list
+     * @param v4 the value
+     * @return true when {@code a4} holds {@code v4}
+     */
+    static boolean has(long[] a4, long v4) {
+        for (long x4 : a4) {
+            if (x4 == v4) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Sends a RegisterRefresh and stores the token it returns.
+     * @param cx  the app context
+     * @param g4  the client with the stored signing key
+     * @param t4  the selected line
+     * @param ts  the attestation time in epoch microseconds
+     * @param one true when a retry w/ the server time is still allowed
+     * @return the new token
+     * @throws IOException when attestation, signing, the transport or the answer check fails
+     */
+    private static byte[] rfr(Context cx, Tgm g4, Tel t4, long ts, boolean one) throws IOException {
+        if (DGON) {
+            g4.dg(dgtr(cx, t4, g4.msis(), ts));
+        }
+        Tgm.WIRE = 2;
+        byte[] rb = rchk(Tgm.APP.equals(Tgm.RAP) ? rgp(cx, "RegisterRefresh", g4.rfbody(ts)) : g4.rfr(ts), "RegisterRefresh");
+        byte[] wn = Tgm.fld(rb, 6);
+        if (wn != null) {
+            p("refresh: server warning " + Base64.encodeToString(wn, Base64.NO_WRAP));
+        }
+        byte[] gq = Tgm.fld(rb, 2);
+        byte[] nt = gq == null ? null : Tgm.fld(gq, 1);
+        if (nt == null) {
+            boolean sk = false;
+            long sv = 0L;
+            Pbr r4 = new Pbr(rb);
+            while (r4.more()) {
+                r4.next();
+                if (r4.fld == 3 && r4.wt == 0) sk = r4.vi() != 0L;
+                else if (r4.fld == 4 && r4.wt == 0) sv = r4.vi();
+                else r4.skip();
+            }
+            if (one && sk && sv != 0L) {
+                p("refresh: no token, retrying with server time " + sv);
+                return rfr(cx, g4, t4, sv, false);
+            }
+            throw new IOException("RegisterRefresh response has no token in field 2");
+        }
+        long xp = Tgm.vexp(gq);
+        long id = Tgm.rval(rb);
+        Tgm.sinst(cx, rb);
+        Tgm.stok(cx, id, nt, xp, Tgm.ATS);
+        return nt;
+    }
+
+    /**
+     * Reads the live token of the current line and scope, inside the renewal window too.
+     * @param cx any context
+     * @return the token bytes, or null when the store holds none or the stored one expired
+     */
+    static byte[] otk(Context cx) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String b4 = Cid.nz(sp.getString(Tgm.ck("reg_tok"), ""));
+        if (b4.isEmpty() || sp.getLong(Tgm.ck("reg_exp"), 0L) <= System.currentTimeMillis() / 1000L) {
+            return null;
+        }
+        return Base64.decode(b4, Base64.NO_WRAP);
+    }
+
+    /**
+     * Finishes a registration of the current line and scope with the code the verification
+     * message carried.
+     * It sends the pending token of the Register answer to the host that Register used. An accepted
+     * code drops the pending token and becomes the stored registration, a refused code keeps it.
+     * @param cx  the app context
+     * @param g4  the client of the line
+     * @param otp the six digit code
+     * @return one line naming the length of the new token
+     * @throws RegFail     when the server refused the call
+     * @throws IOException when no Register waits for a code, or the answer lacks the token or the
+     *     registration id
+     */
+    static String vfy(Context cx, Tgm g4, String otp) throws IOException {
+        byte[] tk = Tgm.ptk(cx);
+        if (tk == null) {
+            throw new IOException("Verify needs a pending Register token, the store holds none at "
+                    + Tgm.ck("reg_pend"));
+        }
+        byte[] vb;
+        if (Tgm.APP.equals(Tgm.RAP)) {
+            vb = rchk(rgp(cx, "Verify", g4.vbody(otp, tk)), "Verify");
+        } else {
+            Tgm.WIRE = 2;
+            vb = rchk(g4.verify(otp, tk), "Verify");
+        }
+        Tgm.spend(cx, null);
+        byte[] gq = Tgm.fld(vb, 4);
+        byte[] nt = gq == null ? null : Tgm.fld(gq, 1);
+        if (nt == null) {
+            throw new IOException("Verify answered with no token in field 4");
+        }
+        byte[] id = Tgm.fld(vb, 8);
+        if (id == null || id.length == 0) {
+            throw new IOException("Verify answered with no registration id in field 8");
+        }
+        Tgm.stok(cx, Tgm.rval(vb), nt, Tgm.vexp(gq), Tgm.ATS);
+        Tgm.sinst(cx, vb);
+        cx.getSharedPreferences(Cid.PRF, 0).edit().remove(Tgm.ck("reg_try")).remove(Tgm.ck("reg_n")).commit();
+        return "verify ok, token " + nt.length + " bytes";
+    }
+
+    /**
+     * Runs Verify with one code for each scope of one line that holds a pending Register token.
+     * Bugle matches the code text and never the sender, at bs3/dfrq.smali, so this takes a
+     * code from any sender. A failed scope does not stop the next one.
+     * @param cx  the app context
+     * @param t4  the line
+     * @param otp the six digit code
+     * @return one result per verified scope, or an empty string when no scope waits for a code
+     * @throws IOException the first failure, when no scope verified
+     */
+    static synchronized String vall(Context cx, Tel t4, String otp) throws IOException {
+        String ap = Tgm.RAP;
+        String ms = Tgm.MS;
+        StringBuilder o4 = new StringBuilder();
+        IOException e5 = null;
+        try {
+            for (String sc : new String[] {Tgm.APP, Tgm.BAP}) {
+                Tgm.RAP = sc;
+                Tgm.MS = t4.msis;
+                if (Tgm.ptk(cx) == null) {
+                    continue;
+                }
+                try {
+                    String r4 = vfy(cx, tg(cx, t4), otp);
+                    o4.append(o4.length() == 0 ? "" : "; ").append(sc).append(' ').append(r4);
+                } catch (IOException e4) {
+                    err("verify: scope " + sc + " of " + t4.msis, e4);
+                    if (e5 == null) {
+                        e5 = e4;
+                    }
+                }
+            }
+        } finally {
+            Tgm.RAP = ap;
+            Tgm.MS = ms;
+        }
+        if (o4.length() == 0 && e5 != null) {
+            throw e5;
+        }
+        return o4.toString();
+    }
+
+    /**
+     * Loads the stored run settings (the run args get read once per process).
+     * @param cx any context
+     */
+    static synchronized void up(Context cx) {
+        if (CTX == null) {
+            CTX = cx.getApplicationContext();
+        }
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        if (!INI) {
+            ini(new String[0]);
+            INI = true;
+        }
+        NOIID = sp.getBoolean("noiid", false);
+        Tgm.FTON = sp.getBoolean("ftags", true);
+    }
+
+    /**
+     * Walks a LookupRegistered answer and keeps the result for one address.
+     * @param b4 the unframed response body
+     * @param ad the address to match
+     * @return the capability bit set
+     * @throws IOException when the body does not decode
+     */
+    static int cbits(byte[] b4, String ad) throws IOException {
+        int o4 = 0;
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 4 && r4.wt == 2) {
+                o4 |= xcb(r4.blob(), ad);
+            } else {
+                r4.skip();
+            }
+        }
+        return o4;
+    }
+
+    /**
+     * Reads one registration result.
+     * Field 8 carries the second public key, which marks encrypted rcs.
+     * @param b4 the result bytes
+     * @param ad the address this result must name
+     * @return the capability bit set, 0 when the result names another address
+     * @throws IOException when the body does not decode
+     */
+    static int xcb(byte[] b4, String ad) throws IOException {
+        int o4 = 0;
+        boolean hit = false;
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                hit = ad.equals(idn(r4.blob()));
+                o4 |= 1;
+            } else if (r4.fld == 8 && r4.wt == 2) {
+                r4.blob();
+                o4 |= 2;
+            } else if (r4.fld == 5 && r4.wt == 2) {
+                o4 |= wkb(r4.blob());
+            } else {
+                r4.skip();
+            }
+        }
+        return hit ? o4 : 0;
+    }
+
+    /**
+     * Reads one instance record and scans its feature tags.
+     * @param b4 the instance bytes
+     * @return 4 when any tag names mls, else 0
+     * @throws IOException when the body does not decode
+     */
+    static int wkb(byte[] b4) throws IOException {
+        int o4 = 0;
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 6 && r4.wt == 2) {
+                o4 |= umb(r4.blob());
+            } else {
+                r4.skip();
+            }
+        }
+        return o4;
+    }
+
+    /**
+     * Reads one feature tag name.
+     * @param b4 the tag bytes
+     * @return 4 when the name holds mls, else 0
+     * @throws IOException when the body does not decode
+     */
+    static int umb(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                if (uon(r4.blob()).contains("mls")) {
+                    return 4;
+                }
+            } else {
+                r4.skip();
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Unwraps the one member oneof that holds a feature tag string.
+     * @param b4 the wrapper bytes
+     * @return the string, or empty when absent
+     * @throws IOException when the body does not decode
+     */
+    static String uon(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                return new String(r4.blob(), StandardCharsets.UTF_8);
+            }
+            r4.skip();
+        }
+        return "";
+    }
+
+    /**
+     * Reads the address out of an Id message.
+     * @param b4 the id bytes
+     * @return the address, or empty when absent
+     * @throws IOException when the body does not decode
+     */
+    static String idn(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 2 && r4.wt == 2) {
+                return new String(r4.blob(), StandardCharsets.UTF_8);
+            }
+            r4.skip();
+        }
+        return "";
+    }
+
+    /**
+     * Sends one reaction to a message of this thread.
+     * Bugle reads the emoji out of the fallback text, not out of a header, so the body of the
+     * target message has to ride along. bs6/doxy.smali takes the substring between the first
+     * two U+200B marks of the part text, and a bare emoji leaves it with nothing to read.
+     * @param cx  any context
+     * @param db  the local store
+     * @param t4  the thread row id
+     * @param tg  the wire message id the reaction points at
+     * @param tx  the body of the target message, which lands in the fallback text
+     * @param bd  the emoji
+     * @param rem true to take the reaction back, false to add it
+     * @return one line naming what happened, shown in the user interface
+     */
+    static synchronized String rea(Context cx, Db db, long t4, String tg, String tx, String bd, boolean rem) {
+        if (db.loc(t4) || db.seen(t4) || mlock(db.mode(t4),db.fp(t4))) return "No encrypted reaction channel. Nothing sent.";
+        String oa = Tgm.RAP;
+        String oi = Tgm.RIP;
+        mrc();
+        String ad = db.addr(t4);
+        try {
+            Tgm g4 = tg(cx, tsb(cx, db.sbi(t4)));
+            byte[] tk = tok(cx);
+            Tgm.WIRE = 2;
+            Http.Rsp r4 = g4.rct(ad, tg, bd, tx, rem, tk);
+            int gs = Tgm.gst(r4);
+            String key = db.gv("x:" + tg);
+            if (gs == 0 && !key.isEmpty()) {
+                if (rem) db.clearReaction(key, "");
+                else db.setReaction(key, "", bd, System.currentTimeMillis());
+            }
+            return (rem ? "reaction removed, " : "reaction sent, ") + "grpc-status " + gs;
+        } catch (IOException | RuntimeException e4) {
+            err("reaction failed", e4);
+            return "reaction failed: " + e4;
+        } finally {
+            Tgm.RAP = oa;
+            Tgm.RIP = oi;
+        }
+    }
+
+    static final String MWAIT = "No accepted MLS group for this conversation. Nothing sent.";
+
+    /**
+     * Reads the subscription and local MLS prerequisites for one thread. Sends no requests.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @return the status text
+     */
+    static String mstat(Context cx, Db db, long th) {
+        try {
+            mlink(cx,db,th);
+            return "Encrypted with MLS";
+        } catch (SecurityException ex) {
+            return "Phone access is off. Allow it in app settings to check this line.";
+        } catch (IOException | RuntimeException ex) {
+            return ex.getMessage() == null ? ex.toString() : ex.getMessage();
+        }
+    }
+
+    /**
+     * Returns the accepted route, or raises an error with the missing prerequisite.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @return the accepted route
+     * @throws IOException when the line, the cert, or the group is missing
+     */
+    static MlsLink mlink(Context cx, Db db, long th) throws IOException {
+            android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+            int sb = db.sbi(th);
+            if (sb < 0) {
+                sb = Tel.dsub(cx);
+                if (sb < 0) sb = android.telephony.SubscriptionManager.getDefaultSubscriptionId();
+            }
+            android.telephony.SubscriptionManager sm = cx.getSystemService(android.telephony.SubscriptionManager.class);
+            android.telephony.TelephonyManager tm = cx.getSystemService(android.telephony.TelephonyManager.class);
+            if (sb < 0 || sm == null || tm == null || sm.getActiveSubscriptionInfo(sb) == null)
+                throw new IOException("Choose an active sending line.");
+            String ms = Tel.line(cx, sm, tm.createForSubscriptionId(sb), sb);
+            if (ms.isEmpty()) throw new IOException("No phone number for the selected line.");
+            mreg(sp.getAll(), ms, System.currentTimeMillis() / 1000);
+            if (sp.getString(Tgm.ck("mls_chain", ms, Tgm.APP), "").isEmpty())
+                throw new IOException("The sending line needs an MLS certificate.");
+            MlsLink link = MlsLink.get(db,th,ms);
+            if (link == null) throw new IOException(MWAIT);
+            return link;
+    }
+
+    /**
+     * Sends text on the accepted MLS channel for this line and thread.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @param tx the text
+     * @param ur the attachment uri, or null
+     * @return the result text, a raw error on failure
+     */
+    static String msend(Context cx, Db db, long th, String tx, String ur) {
+        try {
+            MlsLink link = mlink(cx,db,th);
+            if (ur != null) return "No encrypted file-transfer channel. The attachment stays in the draft.";
+            return link.send(cx,db,tx);
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+            return "MLS send failed: " + ex.getMessage();
+        }
+    }
+
+    /**
+     * Checks whether this transport selection requires MLS before a send.
+     * @param md the chat transport mode
+     * @param fp the chat encryption pick
+     * @return true when the chat must use MLS
+     */
+    static boolean mlock(int md, int fp) {
+        return fp == Db.PMLS && (md == Db.AUTO || md == Db.E2EE);
+    }
+
+    /**
+     * Resolves the sending line without provisioning or changing the thread.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @return the sending line
+     * @throws IOException when no active sending line exists
+     */
+    static Tel asub(Context cx, Db db, long th) throws IOException {
+        int sb = db.sbi(th);
+        if (sb < 0) {
+            sb = Tel.dsub(cx);
+            if (sb < 0) sb = android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId();
+        }
+        android.telephony.SubscriptionManager sm = cx.getSystemService(android.telephony.SubscriptionManager.class);
+        if (sb < 0 || sm == null || sm.getActiveSubscriptionInfo(sb) == null) throw new IOException("Choose an active sending line.");
+        return new Tel(cx, String.valueOf(sb));
+    }
+
+    /**
+     * Keeps a chat's encryption choice when a global default changes.
+     * @param md   the chat transport mode
+     * @param fp   the chat encryption pick
+     * @param seen true when the thread has local history
+     * @param def  the default mode
+     * @return the mode to use
+     */
+    static int amod(int md, int fp, boolean seen, int def) {
+        if (md != Db.AUTO || seen || fp == Db.PMLS) return md;
+        return def;
+    }
+
+    /**
+     * Reads the stored RCS-scope credential of one line, with no network request.
+     * @param sp the rcsc preferences
+     * @param ms the line msisdn
+     * @return the credential bytes from atk, or null when the line has no number or no live token,
+     *         which selects the carrier or makes an RCS chat with no SMS fallback wait
+     */
+    static byte[] areg(android.content.SharedPreferences sp, String ms) {
+        return ms.isEmpty() ? null : atk(sp.getAll(), ms, System.currentTimeMillis() / 1000);
+    }
+
+    /**
+     * Reads the local channel and its credentials without a network request.
+     * @param db the app database
+     * @param th the thread id
+     * @param ms the line number
+     * @param tk the RCS-scope token, or null
+     * @param sp the rcsc preferences
+     * @return true when the line has a token, a cert chain, and an accepted MLS group
+     */
+    static boolean alive(Db db, long th, String ms, byte[] tk, android.content.SharedPreferences sp) {
+        return tk != null && !sp.getString(Tgm.ck("mls_chain",ms,Tgm.APP),"").isEmpty() && MlsLink.get(db,th,ms) != null;
+    }
+
+    /**
+     * Describes the next transport from local state. Just an accepted MLS channel gets an encryption label.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @return the label text
+     */
+    static String hint(Context cx, Db db, long th) {
+        int fp = db.fp(th);
+        boolean seen = db.seen(th);
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
+        int md = amod(db.mode(th),fp,seen,sp.getInt("defmode",Db.AUTO));
+        boolean many = db.grp(th);
+        try {
+            Tel line = asub(cx,db,th);
+            byte[] tk = areg(sp,line.msis);
+            if (mgok(md,fp,tk) && !mgid(cx,db,th,line,sp).isEmpty())
+                return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
+            switch (RcsAuto.pick(md,fp,seen,alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,-1)) {
+                case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
+                case ETF: return "Legacy encryption selected";
+                case RCS: return "RCS without MLS";
+                case LOOK: return "Automatic: RCS when available, otherwise " + (many ? "MMS" : "SMS or MMS");
+                case SMS: return "SMS for text, MMS for files.";
+                case MMS: return "MMS for text and files.";
+                default: return md == Db.RCS ? "Waiting for RCS registration" : "Waiting for encryption. Your message stays in drafts.";
+            }
+        } catch (IOException | RuntimeException ex) {
+            if (md == Db.E2EE || mlock(md,fp) || seen && md == Db.AUTO) return "Waiting for encryption. Your message stays in drafts.";
+            return "Check the sending line and phone permissions.";
+        }
+    }
+
+    /**
+     * Selects a transport once. A failed handoff leaves the draft without resending on another transport.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @param tx the text
+     * @param ur the attachment uri, or null
+     * @return the result text, a raw error on failure
+     */
+    static String send(Context cx, Db db, long th, String tx, String ur) {
+        synchronized (RcsAuto.gate(th)) { return asend(cx,db,th,tx,ur); }
+    }
+
+    /**
+     * Picks a transport and sends a message.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @param tx the text
+     * @param ur the attachment uri, or null
+     * @return the result text, a raw error on failure
+     */
+    private static String asend(Context cx, Db db, long th, String tx, String ur) {
+        try {
+            android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
+            int fp = db.fp(th);
+            boolean seen = db.seen(th);
+            int md = amod(db.mode(th),fp,seen,sp.getInt("defmode",Db.AUTO));
+            Tel ln = asub(cx,db,th);
+            byte[] tk = areg(sp,ln.msis);
+            boolean live = alive(db,th,ln.msis,tk,sp);
+            if (db.sbi(th) < 0) db.ssb(th,ln.sid);
+            String[] pe = db.rec(th);
+            boolean many = pe.length > 1 || db.grp(th);
+            String mg = mgok(md,fp,tk) ? mgid(cx,db,th,ln,sp) : "";
+            int cp = -1;
+            if (mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+                String to = RcsAuto.nums(cx,ln,pe)[0];
+                cp = RcsAuto.caps(new String[]{to},tk);
+                if ((cp & 4) != 0) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
+            }
+            if (mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+                String gi = gidt(db,th);
+                String[] gp = gi.isEmpty() || pe.length > 1 ? RcsAuto.nums(cx,ln,pe) : RcsAuto.ros(gi,ln.msis,tk);
+                gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
+                if (!gi.isEmpty()) db.gadd(gi,false,gp);
+                cp = RcsAuto.caps(gp,tk);
+                if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk),gp);
+            }
+            if (!mg.isEmpty()) {
+                if (ur != null) return "No encrypted file-transfer channel. The attachment stays in the draft.";
+                String gi = gidt(db,th);
+                if (!gi.isEmpty()) return RcsAuto.mls(cx,db,th,ln,gi,gi,mg,tx,tk);
+                return RcsAuto.mls(cx,db,th,ln,pe[0],RcsAuto.nums(cx,ln,pe)[0],mg,tx,tk);
+            }
+            RcsAuto.Way way = RcsAuto.pick(md,fp,seen,live,tk!=null,many,ur!=null,-1);
+            if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
+            if (way == RcsAuto.Way.WAIT) return md == Db.RCS ? "This line needs an RCS registration. Nothing sent." : "Waiting for encryption. Nothing sent.";
+            String ad = db.addr(th);
+            boolean id = !db.loc(th) && ad.matches("[0-9a-f]{32}");
+            if (pe.length == 0 || many && pe.length < 2) {
+                if (id && tk != null && (md == Db.AUTO || md == Db.RCS)) way = RcsAuto.Way.RCS;
+                else throw new IOException("Open a conversation with the full recipient list.");
+            }
+            String[] np = null;
+            if (way == RcsAuto.Way.LOOK) {
+                np = RcsAuto.nums(cx,ln,pe);
+                if (cp < 0) cp = RcsAuto.caps(np,tk);
+                way = RcsAuto.pick(md,fp,db.seen(th),alive(db,th,ln.msis,tk,sp),true,many,ur!=null,cp);
+            }
+            if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
+            if (way == RcsAuto.Way.WAIT) return "Waiting for encryption. Nothing sent.";
+            if (way == RcsAuto.Way.ETF) {
+                if (id || many || ur != null || pe.length != 1) return "Legacy encryption supports direct text only. Nothing sent.";
+                String to = RcsAuto.nums(cx,ln,pe)[0];
+                return RcsAuto.etf(cx,db,th,db.proxy(th,pe[0]),ln,to,tx,tk);
+            }
+            if (way == RcsAuto.Way.RCS) {
+                if (!id && np == null) np = RcsAuto.nums(cx,ln,pe);
+                String to = id ? ad : many ? RcsAuto.group(db,th,ln,np,tk) : np[0];
+                long row = db.loc(th) ? db.proxy(th,many ? to : pe[0]) : th;
+                db.ssb(row,ln.sid);
+                String res = RcsAuto.send(cx,db,th,row,ln,to,many || id,tx,ur,tk,db.replyDraft(th));
+                db.setReplyDraft(th,"");
+                return res;
+            }
+            if (id) throw new IOException("Carrier messaging needs the phone numbers for this group.");
+            if (way == RcsAuto.Way.MMS) return MmsOut.send(cx,db,th,ln,pe,tx,ur);
+            if (way != RcsAuto.Way.SMS || pe.length != 1 || ur != null) throw new IOException("No transport for this message.");
+            long row = db.proxy(th,pe[0]);
+            db.ssb(row,ln.sid);
+            String res = sms(cx,ln,pe[0],tx);
+            try { db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,0,null,null,null); }
+            catch (android.database.SQLException | IllegalArgumentException | IllegalStateException | SecurityException ex) { return res + ". History write failed: " + ex.getMessage(); }
+            return res;
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) { return "Send failed: " + ex.getMessage(); }
+    }
+
+    /**
+     * Checks if a chat may use an MLS group that Bugle / Mtg set up.
+     * @param md the chat transport mode
+     * @param fp the chat encryption pick
+     * @param tk the RCS-scope token, or null
+     * @return true when the mode allows MLS and the line has a token
+     */
+    static boolean mgok(int md, int fp, byte[] tk) {
+        return (md == Db.AUTO || md == Db.E2EE) && fp != Db.PETF && tk != null;
+    }
+
+    /**
+     * Reads the 1:1 MLS group id that this line shares w/ the peer of a thread.
+     * @param cx any context
+     * @param db app database
+     * @param th the thread
+     * @param ln the sending line
+     * @param sp the rcsc prefs
+     * @return the group id text, or an empty string when the line has no MLS cert / the chat has no group
+     * @throws IOException when the peer number doesn't normalize to E.164
+     */
+    static String mgid(Context cx, Db db, long th, Tel ln, android.content.SharedPreferences sp) throws IOException {
+        if (sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) return "";
+        String gi = gidt(db,th);
+        if (!gi.isEmpty()) return db.gv("mg:" + ln.msis + ":" + gi);
+        String[] pe = db.rec(th);
+        if (pe.length != 1 || db.grp(th)) return "";
+        return db.gv("mg:" + ln.msis + ":" + RcsAuto.nums(cx,ln,pe)[0]);
+    }
+
+    /**
+     * Gets the RCS group id of a thread.
+     * @param db the app database
+     * @param th the thread id
+     * @return the group id / an empty string when the thread has none
+     */
+    static String gidt(Db db, long th) {
+        String ad = db.addr(th);
+        if (!db.loc(th) && ad.matches("[0-9a-f]{32}")) return ad;
+        return db.rgid(th);
+    }
+
+    /**
+     * Reads the members of a group from Jibe (GetGroupInfo) and stores them.
+     * @param cx any context
+     * @param db the app database
+     * @param gi the group id
+     * @param ms the line to ask from, in E.164
+     * @return true when the members got stored, false when the line has no RCS registration / the call fails
+     */
+    static boolean gros(Context cx, Db db, String gi, String ms) {
+        byte[] tk = areg(cx.getSharedPreferences(Cid.PRF,0), ms);
+        if (tk == null) {
+            p("group " + gi + ": no RCS registration on " + ms + ", members not read");
+            return false;
+        }
+        try {
+            String[] ot = RcsAuto.ros(gi, ms, tk);
+            String[] al = java.util.Arrays.copyOf(ot, ot.length + 1);
+            al[ot.length] = ms;
+            db.gadd(gi, true, al);
+            return true;
+        } catch (IOException ex) {
+            err("error reading members of group " + gi + " on " + ms, ex);
+            return false;
+        }
+    }
+
+    /**
+     * Fills in the members of a group thread that has none stored, using the first line that can read them.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     */
+    static void gfill(Context cx, Db db, long th) {
+        String gi = gidt(db, th);
+        if (gi.isEmpty() || db.drec(th).length > 0) return;
+        for (Tel t4 : lns(cx)) if (!t4.msis.isEmpty() && gros(cx, db, gi, t4.msis)) return;
+    }
+
+    static final String[] DN = {"NONE", "E2EE", "GROUP_E2EE",
+            "MMS_GROUP_UPGRADE_METRICS_COLLECTION", "MULTI_DEVICE", "TACHYGRAM"};
+
+    /**
+     * Looks up the RCS caps of a number from a line that's already registered.
+     * @param cx any context
+     * @param n  the number
+     * @return    the caps bits (1 RCS, 4 MLS), or -1 when no line holds a token
+     * @throws IOException when the lookup fails on every line that tried
+     */
+    static int rcap(Context cx, String n) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String e = Db.ckey(n);
+        IOException la = null;
+        for (Tel t4 : lns(cx)) {
+            byte[] tk = areg(sp, t4.msis);
+            if (tk == null || t4.msis.equals(e)) continue;
+            try {
+                return RcsAuto.caps(new String[]{e}, tk);
+            } catch (IOException ex) {
+                la = ex;
+            }
+        }
+        if (la != null) throw la;
+        return -1;
+    }
+
+    /**
+     * Asks Jibe what one peer registration holds and formats it for the user interface.
+     * Advanced mode shows this inside a chat, per the account holder request.
+     * @param cx any context
+     * @param ad the peer address
+     * @return a multi line report, or one line naming what refused
+     */
+    static String tinf(Context cx, String ad) {
+        return tinf(cx, ad, -1);
+    }
+
+    /**
+     * Asks Jibe what a peer registration holds, from a named line, and formats it for the user interface.
+     * @param cx any context
+     * @param ad the peer address
+     * @param sb the subscription id of the line, or a value below zero for the chosen line
+     * @return a multi line report, or a line naming what refused
+     */
+    static synchronized String tinf(Context cx, String ad, int sb) {
+        String oa = Tgm.RAP;
+        String oi = Tgm.RIP;
+        mrc();
+        try {
+            Tel t4 = tsb(cx, sb);
+            Tgm g4 = tg(cx, t4);
+            byte[] tk = tok(cx);
+            Tgm.WIRE = 2;
+            Http.Rsp r4 = g4.lookupReg(new String[]{t4.msis, ad}, tk);
+            int gs = Tgm.gst(r4);
+            if (gs != 0 || r4.body == null || r4.body.length < 6) {
+                return "lookup grpc-status " + gs + " for " + t4.msis + " and " + ad;
+            }
+            return xrep(Tgm.dfr5(r4.body));
+        } catch (IOException | RuntimeException e4) {
+            err("tinf failed", e4);
+            return "lookup failed: " + e4;
+        } finally {
+            Tgm.RAP = oa;
+            Tgm.RIP = oi;
+        }
+    }
+
+    /**
+     * Walks a LookupRegistered answer and formats every entry it holds.
+     * The caller asks about the line it's on as well as the peer, so the report shows
+     * whether the server sees the caller registration at all.
+     * @param b4 the unframed response body
+     * @return the report, or a line saying the answer named no registration
+     * @throws IOException when the body does not decode
+     */
+    static String xrep(byte[] b4) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        Pbr r4 = new Pbr(b4);
+        int n4 = 0;
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 4 && r4.wt == 2) {
+                n4++;
+                sb.append("--- entry ").append(n4).append(" ---\n");
+                xone(r4.blob(), sb);
+            } else {
+                r4.skip();
+            }
+        }
+        return n4 == 0 ? "the answer named no registration" : sb.toString();
+    }
+
+    /**
+     * Reads one length delimited field out of a message.
+     * @param b4 the message bytes, or null
+     * @param wt the field number to find
+     * @return the field bytes, or an empty array when absent
+     * @throws IOException when the body does not decode
+     */
+    static byte[] fld(byte[] b4, int wt) throws IOException {
+        if (b4 == null) {
+            return new byte[0];
+        }
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == wt && r4.wt == 2) {
+                return r4.blob();
+            }
+            r4.skip();
+        }
+        return new byte[0];
+    }
+
+    /**
+     * Formats one registration result into the report.
+     * @param b4 the result bytes
+     * @param sb the report under construction
+     * @throws IOException when the body does not decode
+     */
+    static void xone(byte[] b4, StringBuilder sb) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                sb.append("address   ").append(idn(r4.blob())).append('\n');
+            } else if (r4.fld == 3 && r4.wt == 2) {
+                byte[] c4 = r4.blob();
+                sb.append("caps      ");
+                for (byte v4 : c4) {
+                    int n4 = v4 & 255;
+                    sb.append(n4 < DN.length ? DN[n4] : Integer.toString(n4)).append(' ');
+                }
+                sb.append('\n');
+            } else if (r4.fld == 2 && r4.wt == 0) {
+                sb.append("status    ").append(r4.vi()).append('\n');
+            } else if (r4.fld == 8 && r4.wt == 2) {
+                sb.append("key block ").append(r4.blob().length)
+                        .append(" bytes, encrypted rcs ready\n");
+            } else if (r4.fld == 5 && r4.wt == 2) {
+                xins(r4.blob(), sb);
+            } else {
+                r4.skip();
+            }
+        }
+    }
+
+    /**
+     * Formats one instance record, with its key and every feature tag.
+     * @param b4 the instance bytes
+     * @param sb the report under construction
+     * @throws IOException when the body does not decode
+     */
+    static void xins(byte[] b4, StringBuilder sb) throws IOException {
+        sb.append("instance\n");
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                sb.append("  uuid    ").append(new String(r4.blob(), StandardCharsets.UTF_8))
+                        .append('\n');
+            } else if (r4.fld == 3 && r4.wt == 2) {
+                byte[] k4 = r4.blob();
+                byte[] pb = fld(k4, 2);
+                sb.append("  key     type ").append(kty(k4)).append(", ")
+                        .append(pb.length).append(" bytes, ").append(Sip.hex(pb)).append('\n');
+            } else if (r4.fld == 6 && r4.wt == 2) {
+                byte[] g4 = r4.blob();
+                sb.append("  tag     ").append(uon(fld(g4, 1))).append(" = ")
+                        .append(uon(fld(g4, 2))).append('\n');
+            } else {
+                r4.skip();
+            }
+        }
+    }
+
+    /**
+     * Reads the key type enum out of a key message.
+     * @param b4 the key bytes
+     * @return the enum value, or 0 when absent
+     * @throws IOException when the body does not decode
+     */
+    static int kty(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 0) {
+                return (int) r4.vi();
+            }
+            r4.skip();
+        }
+        return 0;
+    }
+
+    /**
+     * Hands one text message to the radio over SMS.
+     * @param cx any context
+     * @param t4 the telephony identity, for the subscription id
+     * @param ad the destination address
+     * @param tx the text body
+     * @return one line naming the part count
+     * @throws IOException when no sms service exists
+     */
+    static String sms(Context cx, Tel t4, String ad, String tx) throws IOException {
+        android.telephony.SmsManager sm =
+                (android.telephony.SmsManager) cx.getSystemService(android.telephony.SmsManager.class);
+        if (sm == null) {
+            throw new IOException("no sms service");
+        }
+        if (t4.sid >= 0) {
+            sm = sm.createForSubscriptionId(t4.sid);
+        }
+        java.util.ArrayList<String> pr = sm.divideMessage(tx);
+        if (pr.size() > 1) {
+            sm.sendMultipartTextMessage(ad, null, pr, null, null);
+        } else {
+            sm.sendTextMessage(ad, null, tx, null, null);
+        }
+        return "sms handed to the radio, " + pr.size() + " part(s)";
+    }
+
+    /**
+     * Builds the Etouffee crypto bound to the local store and the stored identity.
+     * @param cx any context
+     * @param db the local store
+     * @return the crypto, ready for gen, x3dh, enc and dec
+     * @throws IOException when checkin or the identity keys fail
+     */
+    static Etf etf(Context cx, Db db) throws IOException {
+        mrc();
+        Cid c4 = new Cid(cx);
+        c4.ready(new Http());
+        return new Etf(db, c4);
+    }
+
+    /**
+     * Decrypts one inbound Etouffee part and reads the text out of the envelope it holds.
+     * The envelope is the one Etf.env builds, so field 2 is the content type and field 3 is the
+     * body. A body whose type is not a text type reads as empty, because this client stores text.
+     * @param cx any context
+     * @param db the local store
+     * @param ad the msisdn that sent the part, which keys the stored session
+     * @param eb the ciphertext out of the part
+     * @return the text of the envelope, or empty when the envelope holds no text body
+     * @throws IOException when no session exists for the address, the tag fails, or the
+     *     envelope does not decode
+     */
+    static String edc(Context cx, Db db, String ad, byte[] eb) throws IOException {
+        byte[] pe = etf(cx, db).dec(ad, eb);
+        byte[] mt = fld(pe, 2);
+        if (mt.length == 0 || !new String(mt, StandardCharsets.UTF_8).startsWith("text/")) {
+            return "";
+        }
+        return new String(fld(pe, 3), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Publishes our prekeys, fetches the peer bundle and opens an Etouffee session.
+     * It runs SetPreKeys when no prekey batch exists yet.
+     * @param g4 the shared client
+     * @param e4 the crypto
+     * @param tk the verified auth token
+     * @param ad the peer address
+     * @return null when the session opened, else one line naming what refused
+     * @throws IOException when a call fails on the wire or a crypto step fails
+     */
+    static String x3dh(Tgm g4, Etf e4, byte[] tk, String ad) throws IOException {
+        Tgm.WIRE = 2;
+        if (CTX.getSharedPreferences(Cid.PRF, 0).getLong("etf_pub", 0L) == 0L) {
+            e4.gen();
+            Http.Rsp pr = g4.rpc(Tgm.REG, "SetPreKeys", e4.sreq(g4, tk));
+            int ps = Tgm.gst(pr);
+            p("etouffee: SetPreKeys grpc-status " + ps);
+            if (ps != 0) {
+                return "etouffee: SetPreKeys grpc-status " + ps;
+            }
+            CTX.getSharedPreferences(Cid.PRF, 0).edit()
+                    .putLong("etf_pub", System.currentTimeMillis() / 1000L).commit();
+        }
+        Http.Rsp br = g4.rpc(Tgm.REG, "GetPreKeyBatch", e4.greq(g4, tk, ad, new String[0]));
+        int bs = Tgm.gst(br);
+        p("etouffee: GetPreKeyBatch grpc-status " + bs);
+        if (bs != 0 || br.body == null || br.body.length < 6) {
+            return "etouffee: GetPreKeyBatch grpc-status " + bs;
+        }
+        java.util.ArrayList<byte[]> bl = Etf.bndl(Tgm.dfr5(br.body));
+        p("etouffee: peer published " + bl.size() + " prekey bundle(s)");
+        if (bl.isEmpty()) {
+            return "etouffee: the peer published no prekey bundle";
+        }
+        e4.x3dh(ad, bl.get(0));
+        return null;
+    }
+
+    /**
+     * Reads an attachment into memory through the content resolver.
+     * @param cx any context
+     * @param u4 the content uri the picker returned
+     * @return the whole file as bytes
+     * @throws IOException when the uri does not open or the read fails
+     */
+    static byte[] rdu(Context cx, android.net.Uri u4) throws IOException {
+        java.io.InputStream in = cx.getContentResolver().openInputStream(u4);
+        if (in == null) {
+            throw new IOException("the content resolver gave no stream for " + u4);
+        }
+        try {
+            return Http.rest(in);
+        } finally {
+            in.close();
+        }
+    }
+
+    /**
+     * Pulls the queue of every active line and stores each message.
+     * A dual sim phone drains both lines, because each registration holds a separate queue.
+     * @param cx any context
+     * @param db the local store
+     * @return one line per active line, naming what came back
+     */
+    static String pull(Context cx, Db db) {
+        StringBuilder o4 = new StringBuilder();
+        for (Tel t4 : lns(cx)) {
+            if (o4.length() != 0) {
+                o4.append("; ");
+            }
+            o4.append(t4.msis).append(": ").append(pul1(cx, db, t4));
+        }
+        return o4.toString();
+    }
+
+    /**
+     * Pulls the queued inbound RCS messages of one line and stores each one.
+     * It reads the stored RCS-scope token and renews no registration. A message that keeps failing
+     * gets stored as failed and acked.
+     * It holds the RcsClient monitor, because Push.Hub stores stream messages through the same
+     * static scope, line and wire fields.
+     * @param cx any context
+     * @param db the local store
+     * @param t4 the line to drain
+     * @return one line naming what came back
+     */
+    static synchronized String pul1(Context cx, Db db, Tel t4) {
+        String oa = Tgm.RAP;
+        String oi = Tgm.RIP;
+        mrc();
+        try {
+            Tgm g4 = tg(cx, t4);
+            byte[] tk = areg(cx.getSharedPreferences(Cid.PRF, 0), t4.msis);
+            if (tk == null) {
+                tk = rtb(cx, t4);
+            }
+            Tgm.WIRE = 2;
+            int n4 = 0;
+            boolean more = true;
+            while (more) {
+                Http.Rsp r4 = g4.pullMsg(tk);
+                int gs = Tgm.gst(r4);
+                if (gs != 0) {
+                    return "pull grpc-status " + gs;
+                }
+                if (r4.body == null || r4.body.length < 5) {
+                    return "pull grpc-status 0 with a "
+                            + (r4.body == null ? 0 : r4.body.length) + " byte body";
+                }
+                java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+                int held = 0;
+                more = false;
+                Pbr r5 = new Pbr(Tgm.dfr5(r4.body));
+                while (r5.more()) {
+                    r5.next();
+                    if (r5.fld == 2 && r5.wt == 2) {
+                        byte[] m5 = r5.blob();
+                        String id;
+                        try {
+                            id = inb(cx, db, g4, tk, m5, t4.sid);
+                        } catch (IOException | RuntimeException e4) {
+                            id = pfl(db, m5, e4);
+                        }
+                        if (id == null) held++;
+                        else ids.add(id);
+                    } else if (r5.fld == 3 && r5.wt == 0) {
+                        more = r5.vi() != 0;
+                    } else {
+                        r5.skip();
+                    }
+                }
+                n4 += ids.size();
+                if (ids.isEmpty()) {
+                    if (held > 0) return "Messages held for framing or authentication: " + held + ". No delivery receipt";
+                    break;
+                }
+                int as = Tgm.gst(g4.ackMsg(tk, ids));
+                p("pull: acked " + ids.size() + " message(s), grpc-status " + as);
+                if (as != 0) {
+                    return "pull ok, " + n4 + " message(s), ack grpc-status " + as;
+                }
+                if (held > 0) return "Received " + n4 + " messages. Messages held for framing or authentication: " + held;
+            }
+            return "pull ok, " + n4 + " message(s)";
+        } catch (IOException | RuntimeException e4) {
+            err("pull failed", e4);
+            return "pull failed: " + e4;
+        } finally {
+            Tgm.RAP = oa;
+            Tgm.RIP = oi;
+        }
+    }
+
+    static final int PFMAX = 5;
+
+    /**
+     * Counts a failed store of an inbound message, and gives up on it after {@code PFMAX} tries.
+     * @param db the local store
+     * @param b4 the InboxMessage bytes
+     * @param e4 the store error
+     * @return the message id to ack, once the message got stored as failed
+     * @throws IOException when the message holds no id / the message still has tries left
+     */
+    static String pfl(Db db, byte[] b4, Exception e4) throws IOException {
+        String id = wid(b4);
+        if (id.isEmpty()) {
+            throw new IOException("error storing a message with no id: " + e4, e4);
+        }
+        String k4 = "pfn:" + id;
+        int n4 = pi(db.gv(k4), 0) + 1;
+        db.sv(k4, Integer.toString(n4));
+        if (n4 < PFMAX) {
+            throw new IOException("error storing message " + id + ", try " + n4 + " of " + PFMAX + ": " + e4, e4);
+        }
+        db.sv("pfb:" + id, Base64.encodeToString(b4, Base64.NO_WRAP));
+        err("message " + id + " failed " + n4 + " times, stored as failed and acked", e4);
+        return id;
+    }
+
+    /**
+     * Reads the server id of an InboxMessage.
+     * @param b4 the InboxMessage bytes
+     * @return the field 1 id, or an empty string when absent
+     * @throws IOException when the bytes do not decode
+     */
+    static String wid(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                return new String(r4.blob(), StandardCharsets.UTF_8);
+            }
+            r4.skip();
+        }
+        return "";
+    }
+
+    /**
+     * Reads the group id out of the conversation Id an inbound message carries at field 10.
+     * bs9/gqpy.smali declares the Id with field 1 as the type and field 2 as the value, and a
+     * live PullMessages capture reads type 2 with the 32 hex group id beside it.
+     * @param b4 the serialized Id
+     * @return the 32 hex character group id, or an empty string when the Id names one person
+     * @throws IOException when the Id does not decode
+     */
+    static String gid(byte[] b4) throws IOException {
+        long ty = 0;
+        String vl = "";
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 0) {
+                ty = r4.vi();
+            } else if (r4.fld == 2 && r4.wt == 2) {
+                vl = new String(r4.blob(), StandardCharsets.UTF_8);
+            } else {
+                r4.skip();
+            }
+        }
+        return ty == 2 && vl.length() == 32 ? vl : "";
+    }
+
+    /**
+     * Stores one inbound message out of a PullMessages answer.
+     * bs9/gqqx.smali declares field 2 as a repeated Lgqpz, which is the same body type
+     * SendMessage carries in Lgqqb field 2, so an inbound message mirrors an outbound one.
+     * A sender that is neither an E.164 number nor a 32 hex group id takes no receipt, because
+     * a service sender such as prekey_manager answers grpc 3 to one.
+     * A live receipt from Bugle can also arrive as a bare message/imdn+xml part with no type
+     * field. That part updates the receipt state of the row it names and lands no row.
+     * @param cx any context
+     * @param db the local store
+     * @param g4 the transport
+     * @param tk the auth token
+     * @param b4 the serialized Lgqpz
+     * @param sb the subscription that received the message, or a value below zero when none is known
+     * @return the message id, which the caller acks even when no row landed. A group message
+     *     reaches every line of this phone, so a second pull of the same wire id stores no row
+     * @throws IOException when the body does not decode
+     */
+    static String inb(Context cx, Db db, Tgm g4, byte[] tk, byte[] b4, int sb) throws IOException {
+        String id = "";
+        String ad = "";
+        String gi = "";
+        String tx = "";
+        byte[] pb = new byte[0];
+        long ity = 0;
+        int seen = 0;
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 || r4.fld == 8 || r4.fld == 10 || r4.fld == 12) {
+                int bit = 1 << r4.fld;
+                if ((seen & bit) != 0 || r4.wt != 2) return null;
+                seen |= bit;
+            }
+            if (r4.fld == 2 && r4.wt == 0) {
+                ity = r4.vi();
+            } else if (r4.fld == 1 && r4.wt == 2) {
+                id = new String(r4.blob(), StandardCharsets.UTF_8);
+            } else if (r4.fld == 8 && r4.wt == 2) {
+                ad = idn(r4.blob());
+            } else if (r4.fld == 10 && r4.wt == 2) {
+                gi = gid(r4.blob());
+            } else if (r4.fld == 12 && r4.wt == 2) {
+                pb = r4.blob();
+            } else {
+                r4.skip();
+            }
+        }
+        if (!gi.isEmpty() && ad.matches("\\+[1-9][0-9]{1,14}")) db.gadd(gi, false, ad, g4.msis());
+        Smc sm;
+        try {
+            sm = Smc.rd(b4);
+        } catch (IOException ex) {
+            p("pull: invalid inbox framing: " + ex.getMessage());
+            return null;
+        }
+        if (sm != null) return MlsIn.ctl(cx, db, g4, sm, sb);
+        if (ity == GRPN) {
+            p("pull: " + id + " group notification for " + gi + ", not stored");
+            return id;
+        }
+        MlsWire mw;
+        try {
+            mw = MlsWire.read(pb);
+        } catch (IOException ex) {
+            p("pull: invalid message framing: " + ex.getMessage());
+            return null;
+        }
+        if (mw != null) return MlsWire.MT.equals(mw.mime) ? MlsIn.app(cx, db, g4, tk, id, ad, gi, mw, sb) : null;
+        if (!gi.isEmpty() && own(cx, ad)) {
+            p("pull: " + id + " type " + ity + " in group " + gi + " from own line " + ad + ", not stored");
+            return id;
+        }
+        tx = ptx(pb);
+        if (ad.isEmpty()) {
+            p("pull: message " + id + " names no sender, skipped");
+            return id;
+        }
+        if (pty(pb) == 2) {
+            String rm = rcm(pb);
+            int rk = rck(pb);
+            boolean off = rk == Db.RDLV && !Tgm.rcon(cx, 3, ad);
+            boolean hit = !off && db.ust(rm, rk);
+            if (hit && rk >= Db.RDLV) RcsAuto.got(cx, db, rm);
+            p("pull: " + id + " from " + ad + ", " + Db.rnm(rk) + " receipt for " + rm
+                    + (off ? ", receive delivered is off" : hit ? "" : ", which names no local row"));
+            return id;
+        }
+        byte[] im = pbl(pb, Tgm.IMD);
+        if (im.length > 0) {
+            String xm = new String(im, StandardCharsets.UTF_8);
+            String rm = Tgm.xtag(xm, "message-id");
+            java.util.regex.Matcher m4 = java.util.regex.Pattern
+                    .compile("<(?:[\\w.-]+:)?(delivered|displayed)\\s*/?>").matcher(xm);
+            int rk = !m4.find() ? Db.RNONE : "displayed".equals(m4.group(1)) ? Db.RDSP : Db.RDLV;
+            boolean off = rk == Db.RDLV && !Tgm.rcon(cx, 3, ad);
+            boolean hit = rm != null && rk != Db.RNONE && !off && db.ust(rm, rk);
+            if (hit) RcsAuto.got(cx, db, rm);
+            p("pull: " + id + " from " + ad + ", imdn " + (rk == Db.RNONE ? "with no delivered or displayed status" : Db.rnm(rk))
+                    + " for " + rm + (off ? ", receive delivered is off" : hit ? "" : ", which names no local row"));
+            return id;
+        }
+        byte[] ty = pbl(pb, Tgm.TYP);
+        if (ty.length > 0) {
+            if (own(cx, ad)) {
+                p("pull: " + id + " typing state from own line " + ad + ", skipped");
+                return id;
+            }
+            try {
+                Tgm.typingIn(cx, gi.isEmpty() ? db.tid(ad, 0) : db.tid(gi, 1), ad, ty);
+            } catch (IOException e4) {
+                err("typing: invalid isComposing from " + ad, e4);
+            }
+            return id;
+        }
+        String ci = rcid(pb, id);
+        boolean rr = ad.startsWith("+") || ad.length() == 32;
+        if (!db.gv("x:" + id).isEmpty()) {
+            p("pull: " + id + " from " + ad + " already landed, delivered receipt goes again");
+            if (rr) rsnd(cx, g4, tk, ad, Db.RDLV, ci);
+            return id;
+        }
+        if (!rr) {
+            p("pull: " + id + " from service sender " + ad + ", " + tx.length() + " chars, not stored");
+            return id;
+        }
+        String[][] hs = Tgm.headers(pb);
+        String[] rx = Tgm.reaction(hs, tx);
+        if (rx != null) {
+            String rk = db.reactIn(rx[0], new String[]{id, ci}, ad, rx[1], "1".equals(rx[2]),
+                    System.currentTimeMillis());
+            p("pull: " + id + " from " + ad + ", reaction " + ("1".equals(rx[2]) ? "removed" : "added")
+                    + (rk.isEmpty() ? ", which names no local row" : " on " + rk));
+            if (rr) rsnd(cx, g4, tk, ad, Db.RDLV, ci);
+            return id;
+        }
+        int wt = Db.WRCS;
+        if (tx.isEmpty()) {
+            byte[] eb = pbl(pb, Etf.MT);
+            if (eb.length > 0) {
+                wt = Db.WETF;
+                try {
+                    tx = edc(cx, db, ad, eb);
+                } catch (IOException e4) {
+                    err("etouffee: decrypt failed for " + id + " from " + ad, e4);
+                    return id;
+                }
+            }
+        }
+        if (tx.isEmpty()) p("pull: " + id + " type " + ity + " from " + ad + " has no text, part type " + pct(pb));
+        p("pull: " + id + " from " + ad + ", " + tx.length() + " chars"
+                + (wt == Db.WETF ? ", etouffee" : ""));
+        long th = gi.isEmpty() ? db.tid(ad, 0) : db.tid(gi, 1);
+        if (sb >= 0) {
+            db.ssb(th, sb);
+        }
+        long ts = System.currentTimeMillis();
+        String key = db.add(th, 0, tx, ts, wt, 0, null, null, ad);
+        db.lnk(id, key);
+        Notify.message(cx, th, ad, tx.isEmpty() ? Chat.NOSHOW : tx, ts, id);
+        db.lnk(ci, key);
+        String rp = Tgm.replyId(hs);
+        if (!rp.isEmpty()) db.setReplyWire(key, rp);
+        Tgm.typingPut(th, ad, 0L);
+        if (rr) {
+            rsnd(cx, g4, tk, ad, Db.RDLV, ci);
+            String q4 = db.gv("rd:" + ad);
+            db.sv("rd:" + ad, (q4.isEmpty() ? "" : q4 + "\n") + ci);
+        }
+        return id;
+    }
+
+    /**
+     * Sends one receipt for an inbound message when the toggles allow it.
+     * A receipt that the toggles refuse logs one line and sends nothing. A receipt that fails on
+     * the wire logs the fault and leaves the pull loop running, because the message itself landed.
+     * The IMDN datetime is the time of this disposition, not the time of the message it answers,
+     * per RFC 5438 section 4.
+     * The caller must set the app scope to RCS first. A receipt sent under app Bugle names an
+     * entity in the wrong scope and answers grpc 5, proven at #4958 against the same id that the
+     * RCS scope carried to grpc 0 at #4960.
+     * @param cx  any context
+     * @param g4  the transport
+     * @param tk  the verified auth token
+     * @param ad  the msisdn that sent the message
+     * @param knd Db.RDLV for delivered and Db.RDSP for read
+     * @param tgt the client message id the receipt answers
+     */
+    static void rsnd(Context cx, Tgm g4, byte[] tk, String ad, int knd, String tgt) {
+        if (!Tgm.rcon(cx, knd, ad)) {
+            p("receipt: " + Db.rnm(knd) + " is off for " + ad);
+            return;
+        }
+        String ts = Tgm.rfmt(System.currentTimeMillis());
+        try {
+            Http.Rsp r4 = g4.rcpt(ad, knd, tgt, ts, tk);
+            p("receipt: " + Db.rnm(knd) + " for " + tgt + " at " + ts
+                    + " grpc-status " + Tgm.gst(r4));
+        } catch (IOException e4) {
+            err("receipt send failed", e4);
+        }
+    }
+
+    /**
+     * Picks the peer that gets read receipts for a thread.
+     * @param cx any context
+     * @param db the local store
+     * @param t  the system thread id
+     * @return the peer address, or null for a local, encrypted or SMS thread, or a peer with read
+     *         receipts off
+     */
+    static String rdto(Context cx, Db db, long t) {
+        if (db.loc(t) || db.seen(t) || db.mode(t) == Db.E2EE || db.fp(t) != Db.PNONE) return null;
+        String ad = db.addr(t);
+        return Tgm.rcon(cx, 2, ad) ? ad : null;
+    }
+
+    /**
+     * Sends the queued receipts of a peer and clears the queue.
+     * @param cx any context
+     * @param db the app database
+     * @param g4 the transport
+     * @param tk the auth token
+     * @param ad the peer number or group id
+     * @return the count sent
+     */
+    static int rdop(Context cx, Db db, Tgm g4, byte[] tk, String ad) {
+        String q4 = db.gv("rd:" + ad);
+        if (q4.isEmpty()) {
+            return 0;
+        }
+        db.sv("rd:" + ad, "");
+        int n4 = 0;
+        for (String s4 : q4.split("\n")) {
+            rsnd(cx, g4, tk, ad, Db.RDSP, s4);
+            n4++;
+        }
+        return n4;
+    }
+
+    /**
+     * Arms the read receipt dwell for one thread.
+     * The account holder asked for a read receipt just when the chat stays open more than two
+     * seconds, so the thread view calls this when it opens and rdou when it closes. The wait
+     * runs on a separate thread, because the drain speaks to the network. A later call to rdin or
+     * rdou moves the guard, so the earlier wait wakes up, sees a different guard and sends
+     * nothing.
+     * @param cx any context
+     * @param g4 the transport
+     * @param tk the verified auth token
+     * @param ad the peer msisdn or group id
+     */
+    static void rdin(Context cx, Tgm g4, byte[] tk, String ad) {
+        int g5 = ++RDG;
+        new Thread(() -> {
+            try {
+                Thread.sleep(2000L);
+            } catch (InterruptedException e4) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (g5 != RDG) {
+                return;
+            }
+            Db db = new Db(cx);
+            try {
+                synchronized (RcsClient.class) {
+                    String oa = Tgm.RAP;
+                    String oi = Tgm.RIP;
+                    mrc();
+                    try {
+                        rdop(cx, db, g4, tk, ad);
+                    } finally {
+                        Tgm.RAP = oa;
+                        Tgm.RIP = oi;
+                    }
+                }
+            } finally {
+                db.close();
+            }
+        }).start();
+    }
+
+    /**
+     * Drops the armed read receipt dwell, so a chat that closes inside two seconds sends none.
+     */
+    static void rdou() {
+        RDG++;
+    }
+
+    /**
+     * Reads the client message id out of one inbound payload.
+     * The live capture at #4084 holds it in payload field 2, and a receipt names that same value
+     * in field 104 field 2 field 1.
+     * @param pb the serialized payload
+     * @param id the server message id, which answers when the payload names no client id
+     * @return the id a receipt points at
+     * @throws IOException when the payload does not decode
+     */
+    static String rcid(byte[] pb, String id) throws IOException {
+        byte[] d4 = fld(pb, 2);
+        return d4.length == 0 ? id : new String(d4, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads the text body out of one content wrapper.
+     * bs7/grcd.smali declares field 1 as a repeated Lgrcc, and bs9/grcc.smali declares
+     * Lgrcc as field 1 the content type string plus field 2 the payload bytes. A message that
+     * arrives from Bugle nests the same part list one level deeper, under field 101, so this
+     * reads a part list at field 1 and descends into field 101.
+     * @param b4 the serialized payload
+     * @return the first text part, or empty when no part carries text
+     * @throws IOException when the body does not decode
+     */
+    static String ptx(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if ((r4.fld == 1 || r4.fld == 101) && r4.wt == 2) {
+                int f4 = r4.fld;
+                byte[] c4 = r4.blob();
+                String s4 = f4 == 1 ? prt(c4) : ptx(c4);
+                if (!s4.isEmpty()) {
+                    return s4;
+                }
+            } else {
+                r4.skip();
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Reads the text out of one content part.
+     * Our SendMessage carries the bytes in Lgrcc field 2, and a part that arrives from Bugle
+     * carries them in field 3, so this accepts either. A part whose type is not a text type
+     * reads as empty, which lets the caller walk on to the next part.
+     * @param c4 the serialized Lgrcc
+     * @return the text, or empty when the part holds no text
+     * @throws IOException when the part does not decode
+     */
+    static String prt(byte[] c4) throws IOException {
+        byte[] t4 = fld(c4, 1);
+        if (t4.length == 0 || !new String(t4, StandardCharsets.UTF_8).startsWith("text/")) {
+            return "";
+        }
+        byte[] d4 = fld(c4, 2);
+        if (d4.length == 0) {
+            d4 = fld(c4, 3);
+        }
+        return new String(d4, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Finds the body of the first part of one inbound payload whose content type matches.
+     * The walk mirrors ptx, so it reads a part out of field 1 and a nested payload out of
+     * field 101.
+     * @param b4 the serialized payload
+     * @param mt the content type the caller wants
+     * @return the body bytes, or an empty array when no part carries that type
+     * @throws IOException when the payload does not decode
+     */
+    static String pct(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if ((r4.fld == 1 || r4.fld == 101) && r4.wt == 2) {
+                byte[] c4 = r4.blob();
+                String s4 = r4.fld == 1 ? new String(fld(c4, 1), StandardCharsets.UTF_8) : pct(c4);
+                if (!s4.isEmpty()) {
+                    return s4;
+                }
+            } else {
+                r4.skip();
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Finds the body of the first content part of a type, searching nested parts.
+     * @param b4 the serialized message
+     * @param mt the content type
+     * @return the body bytes / an empty array when no part matches
+     * @throws IOException when the message doesn't decode
+     */
+    static byte[] pbl(byte[] b4, String mt) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if ((r4.fld == 1 || r4.fld == 101) && r4.wt == 2) {
+                int f4 = r4.fld;
+                byte[] c4 = r4.blob();
+                byte[] d4 = f4 == 1 ? prw(c4, mt) : pbl(c4, mt);
+                if (d4.length > 0) {
+                    return d4;
+                }
+            } else {
+                r4.skip();
+            }
+        }
+        return new byte[0];
+    }
+
+    /**
+     * Reads the body out of one content part when its type matches.
+     * Our SendMessage carries the bytes in Lgrcc field 2, and a part that arrives from Bugle
+     * carries them in field 3, so this accepts either, the same way prt does.
+     * @param c4 the serialized Lgrcc
+     * @param mt the content type the caller wants
+     * @return the body bytes, or an empty array when the part carries another type
+     * @throws IOException when the part does not decode
+     */
+    static byte[] prw(byte[] c4, String mt) throws IOException {
+        byte[] t4 = fld(c4, 1);
+        if (t4.length == 0 || !new String(t4, StandardCharsets.UTF_8).equals(mt)) {
+            return new byte[0];
+        }
+        byte[] d4 = fld(c4, 2);
+        return d4.length == 0 ? fld(c4, 3) : d4;
+    }
+
+    /**
+     * Reads the message type out of one inbound payload.
+     * A live PullMessages answer from Bugle carries 3 for a chat message and 2 for a receipt.
+     * @param b4 the serialized payload
+     * @return the type number, or 0 when the payload carries none
+     * @throws IOException when the payload does not decode
+     */
+    static int pty(byte[] b4) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 3 && r4.wt == 0) {
+                return (int) r4.vi();
+            }
+            r4.skip();
+        }
+        return 0;
+    }
+
+    /**
+     * Reads the kind of receipt one inbound payload carries.
+     * A live receipt from Bugle holds the kind in field 104 field 1, where 1 reads as
+     * delivered and 2 reads as read. Those two values equal Db.RDLV and Db.RDSP.
+     * @param b4 the serialized payload
+     * @return the kind number, or Db.RNONE when the payload carries no field 104
+     * @throws IOException when the payload does not decode
+     */
+    static int rck(byte[] b4) throws IOException {
+        byte[] d4 = fld(b4, 104);
+        if (d4.length == 0) {
+            return Db.RNONE;
+        }
+        Pbr r4 = new Pbr(d4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 0) {
+                return (int) r4.vi();
+            }
+            r4.skip();
+        }
+        return Db.RNONE;
+    }
+
+    /**
+     * Reads the message id one receipt names.
+     * A live receipt from Bugle holds it in field 104 field 2 field 1, and the value equals
+     * the id the sender put in its request header.
+     * @param b4 the serialized payload
+     * @return the message id, or an empty string when the payload names none
+     * @throws IOException when the payload does not decode
+     */
+    static String rcm(byte[] b4) throws IOException {
+        byte[] d4 = fld(fld(b4, 104), 2);
+        if (d4.length == 0) {
+            return "";
+        }
+        Pbr r4 = new Pbr(d4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                return new String(r4.blob(), StandardCharsets.UTF_8);
+            }
+            r4.skip();
+        }
+        return "";
+    }
+
+    /**
+     * Names the actions that must never enter registration or provisioning.
+     * @param ac the action name
+     * @return true when the action must stay out of registration
+     */
+    static boolean mkds(String ac) {
+        return "mlstat".equals(ac) || "cert".equals(ac) || "mlsup".equals(ac) || "mlscl".equals(ac) || "mlsgo".equals(ac);
+    }
+
+    /**
+     * Picks the RCS-scope credential of one line from one snapshot. Never refreshes it.
+     * KDS and Tachyon RCS calls just accept RCS-scope tokens. A Bugle-scope token gets gRPC 3 from KDS.
+     * The RCS registration token comes first, then the ACS token that rtb stored at the last pull.
+     * @param kv  one snapshot of the rcsc preferences
+     * @param ms  the line in E.164
+     * @param now the current epoch second
+     * @return the raw token bytes for the request header field 6, or null when neither token
+     *         lives 10 more minutes
+     */
+    static byte[] atk(java.util.Map<String, ?> kv, String ms, long now) {
+        String[][] src = {{"reg_tok", "reg_exp"}, {"acs_rtk", "acs_rtx"}};
+        for (String[] s4 : src) {
+            Object xp = kv.get(Tgm.ck(s4[1], ms, Tgm.APP));
+            Object bt = kv.get(Tgm.ck(s4[0], ms, Tgm.APP));
+            if (xp instanceof Long && (Long) xp > now + 600 && bt instanceof String && !((String) bt).isEmpty()) {
+                return java.util.Base64.getDecoder().decode((String) bt);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Reads the RCS-scope credential for a KDS call. Never refreshes it.
+     * @param kv  one snapshot of the rcsc preferences
+     * @param ms  the selected line in E.164
+     * @param now the current epoch second
+     * @return the raw token bytes from atk
+     * @throws IOException when the line has no number or atk finds no live token
+     */
+    static byte[] mreg(java.util.Map<String, ?> kv, String ms, long now) throws IOException {
+        if (ms == null || ms.isEmpty()) throw new IOException("No phone number for the selected line");
+        byte[] tk = atk(kv, ms, now);
+        if (tk == null) throw new IOException("No usable RCS token for this line. No network request");
+        return tk;
+    }
+
+    /**
+     * Runs one explicit KDS action with this subscription's cached credentials.
+     * @param cx  any context
+     * @param ac  the action name
+     * @param arg the action argument
+     * @param sub the subscription id as text, or null
+     * @return the result text
+     */
+    static String mrun(Context cx, String ac, String arg, String sub) {
+        try {
+            android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+            int sb = sub == null || sub.isEmpty() ? Tel.dsub(cx) : pi(sub, -1);
+            if (sb < 0) sb = android.telephony.SubscriptionManager.getDefaultSubscriptionId();
+            android.telephony.SubscriptionManager sm = cx.getSystemService(android.telephony.SubscriptionManager.class);
+            android.telephony.TelephonyManager tm = cx.getSystemService(android.telephony.TelephonyManager.class);
+            if (sb < 0 || sm == null || tm == null || sm.getActiveSubscriptionInfo(sb) == null) {
+                return "Selected line is inactive. No network request";
+            }
+            String ms = Tel.line(cx, sm, tm.createForSubscriptionId(sb), sb);
+            return mact(cx, sp, ms, ac, arg);
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+            return ac + " failed: " + ex;
+        }
+    }
+
+    /**
+     * Reads the selected line's local registration status without printing or changing a credential.
+     * @param sp  the rcsc preferences
+     * @param ms  the line number
+     * @param now the current epoch second
+     * @param kv  one snapshot of the preferences
+     * @return the status text
+     * @throws IOException                            when the line has no number
+     * @throws java.security.GeneralSecurityException when the stored values can't be read
+     */
+    static String mst(android.content.SharedPreferences sp, String ms, long now, java.util.Map<String, ?> kv) throws IOException, java.security.GeneralSecurityException {
+        if (ms == null || ms.isEmpty()) throw new IOException("No number for the selected line");
+        boolean reg = atk(kv, ms, now) != null;
+        String ch = sp.getString(Tgm.ck("mls_chain", ms, Tgm.APP), "").trim();
+        String pf = sp.getString("acs_proof_" + ms, "");
+        String xp = sp.getString("cns_exp:" + ms, "0");
+        boolean ct = !sp.getString("cns_tok:" + ms, "").isEmpty() && pl(xp, 0L) > now + 600;
+        return "MLS local status: RCS registration " + (reg ? "current" : "missing or expired")
+                + ", line Constellation token " + (ct ? "current" : "missing or expired")
+                + ", MLS chain " + (ch.isEmpty() ? "missing" : "present")
+                + ", ACS proof " + (!pf.isEmpty() && Acs.pex(pf) > now ? "current" : "missing or expired") + ". No network request";
+    }
+
+    /**
+     * Makes the KDS client of a line.
+     * @param sp the rcsc prefs
+     * @param ms the line msisdn
+     * @return the client on the line's KDS host (acs_kdh_ pref, else the default), w/ the API key
+     */
+    static Tgm kds(android.content.SharedPreferences sp, String ms) {
+        return new Tgm(sp.getString("acs_kdh_" + ms, Tgm.KDSH), "", ms, true).apik(TGKEY);
+    }
+
+    /**
+     * Checks the KDS certificate chain for a line.
+     * @param ch  the certificate chain
+     * @param ms  the line number
+     * @param ip  the identity public key
+     * @param jp  the device public key
+     * @param now the check time, epoch seconds
+     * @throws IOException when the chain isn't trusted
+     */
+    static void mown(byte[][] ch, String ms, byte[] ip, byte[] jp, long now) throws IOException {
+        RcsTrust.Result rs = RcsTrust.own(ch, new RcsTrust.Peer(ms, ip, new byte[][]{jp}), java.time.Instant.ofEpochSecond(now));
+        if (!rs.trusted) throw new IOException("KDS certificate: " + rs.detail);
+    }
+
+    /**
+     * Checks local prerequisites, then sends at most one KDS request.
+     * The cert action sends CreateCertificate with the RCS-scope token and the stored registration
+     * id. It stores the chain at mls_chain for the line as base64 lines without wrapping and stores
+     * the leaf expiry in epoch seconds at mls_exp. A non-empty arg replaces the line for the cert
+     * action, so the phone field of the Advanced screen picks the number.
+     * @param cx  any context
+     * @param sp  the rcsc preferences
+     * @param ms  the selected line in E.164
+     * @param ac  the action: mlstat, cert, mlsup, mlscl or mlsgo
+     * @param arg the phone field text, the peer number for mlscl and mlsgo, or empty
+     * @return one line for the result box, with the chain length in bytes and the subject common
+     *         name after a cert success
+     * @throws IOException                            when a prerequisite is missing, the KDS call fails, the chain fails the
+     *         trust check or the store fails, and the caller shows the raw text
+     * @throws java.security.GeneralSecurityException when a certificate or a key does not parse
+     */
+    static String mact(Context cx, android.content.SharedPreferences sp, String ms, String ac, String arg)
+            throws IOException, java.security.GeneralSecurityException {
+        long now = System.currentTimeMillis() / 1000;
+        java.util.Map<String, ?> kv = sp.getAll();
+        if ("cert".equals(ac) && arg != null && !arg.trim().isEmpty()) ms = arg.trim();
+        if ("mlstat".equals(ac)) return mst(sp, ms, now, kv);
+        byte[] tk = mreg(kv, ms, now);
+        Tgm g4 = kds(sp, ms);
+        String ck = Tgm.ck("mls_chain", ms, Tgm.APP);
+        if ("mlsup".equals(ac)) {
+            String der = sp.getString(ck, "").trim();
+            if (der.isEmpty()) return "No cached MLS certificate for this line. No upload";
+            String[] ls = der.split("\n");
+            byte[][] ch = new byte[ls.length][];
+            for (int ix = 0; ix < ls.length; ix++) ch[ix] = java.util.Base64.getDecoder().decode(ls[ix]);
+            Cid c4 = new Cid(cx);
+            mown(ch, ms, c4.cpk(), c4.mpk(ms), now);
+            byte[][] kp = MlsStore.batch(cx, ms, ch, c4.msk(ms));
+            g4.krpc("UploadKeyPackages", g4.ukp(tk, new byte[][]{kp[0]}, kp[1]));
+            if (!sp.edit().putBoolean(Tgm.ck("mls_kp", ms, Tgm.APP), true).commit()) throw new IOException("Could not store the upload flag");
+            return "KDS accepted the ordinary and last-resort KeyPackages";
+        }
+        if ("mlscl".equals(ac)) {
+            if (arg == null || arg.trim().isEmpty()) return "A claim needs a peer number. No network request";
+            byte[] rb = g4.krpc("ClaimKeyPackages", g4.ckp(tk, Integer.parseInt(Tgm.MTAG[0][1]), arg.trim()));
+            return "KDS returned " + Tgm.ckps(rb).size() + " package(s). Peer trust unchecked";
+        }
+        if ("mlsgo".equals(ac)) {
+            if (arg == null || arg.trim().isEmpty()) return "An MLS test needs a peer number. No network request";
+            return Mtg.trial(cx, g4, tk, ms, arg.trim());
+        }
+        if (!"cert".equals(ac)) throw new IOException("Unknown MLS action: " + ac);
+        String pf = sp.getString("acs_proof_" + ms, "");
+        if (pf.isEmpty() || Acs.pex(pf) <= now) return "No current cached MLS identity proof for this line. No certificate request";
+        String rd = sp.getString(Tgm.ck("reg_inst", ms, Tgm.APP), "");
+        if (rd.isEmpty()) return "No cached RCS registration instance for this line. No certificate request";
+        for (String nm : new String[]{"cpub1", "cprv1"}) {
+            if (!sp.contains(nm)) return "Missing certificate key material. No certificate request";
+        }
+        Cid c4 = new Cid(cx);
+        byte[] jp = c4.mkey(ms), ip = c4.cpk();
+        long nb = now - 43200, na = now + 6480000;
+        byte[] tb = g4.tbsp(rd, jp, nb, na, 2);
+        byte[] rq = g4.ccert(tk, jp, ip, c4.csg(tb), c4.lsg(ms, tk), nb, na, rd, 2, tb, Acs.prf(pf), Acs.pex(pf));
+        byte[] rb = g4.krpc("CreateCertificate", rq);
+        byte[][] ch = Tgm.ccrt(rb).toArray(new byte[0][]);
+        java.security.cert.X509Certificate lf = Mls.cred(ch, c4.msk(ms));
+        mown(ch, ms, ip, jp, now);
+        StringBuilder buf = new StringBuilder();
+        int len = 0;
+        for (byte[] der : ch) {
+            buf.append(java.util.Base64.getEncoder().encodeToString(der)).append('\n');
+            len += der.length;
+        }
+        java.util.regex.Matcher cm = java.util.regex.Pattern.compile("(?:^|,)CN=([^,]+)").matcher(lf.getSubjectX500Principal().getName());
+        long ex = lf.getNotAfter().getTime() / 1000;
+        if (!sp.edit().putString(ck, buf.toString()).putLong(Tgm.ck("mls_exp", ms, Tgm.APP), ex).commit()) throw new IOException("Could not store the certificate chain");
+        return "Stored the MLS certificate for this line. Chain " + len + " bytes in " + ch.length
+                + " certificate(s), subject CN " + (cm.find() ? cm.group(1) : "absent") + ", expires " + lf.getNotAfter().toInstant() + " (UTC)";
+    }
+
+    /**
+     * Runs one advanced action by name and reports what happened.
+     * Every action drives a path the test harness already proves, so no new protocol
+     * work takes place here.
+     * @param cx any context
+     * @param a4 the action name
+     * @param p4 the parameter the action needs, empty when it needs none
+     * @return one line naming the result, shown in the user interface
+     */
+    static String act(Context cx, String a4, String p4) {
+        return act(cx, a4, p4, -1);
+    }
+
+    /**
+     * Runs an advanced action by name on a named line and reports what happened.
+     * @param cx any context
+     * @param a4 the action name
+     * @param p4 the parameter the action needs, empty when it needs none
+     * @param sb the subscription id of the line, or a value below zero for the chosen line
+     * @return a line naming the result, shown in the user interface
+     */
+    static String act(Context cx, String a4, String p4, int sb) {
+        if (mkds(a4)) return mrun(cx, a4, p4, sb < 0 ? "" : Integer.toString(sb));
+        up(cx);
+        return act1(cx, a4, p4, sb);
+    }
+
+    /**
+     * Runs an advanced action under the RcsClient monitor, starting in app Bugle.
+     * @param cx any context
+     * @param a4 the action name
+     * @param p4 the parameter the action needs, empty when it needs none
+     * @param sb the subscription id of the line, or a value below zero for the chosen line
+     * @return a line naming the result
+     */
+    private static synchronized String act1(Context cx, String a4, String p4, int sb) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String oa = Tgm.RAP;
+        String oi = Tgm.RIP;
+        String om = Tgm.MS;
+        Tgm.RAP = Tgm.BAP;
+        Tgm.RIP = Tgm.BAP;
+        try {
+            Tel t4 = tsb(cx, sb);
+            if (!INST.isEmpty()) {
+                String ik = Tgm.ck("inst", t4.msis, Tgm.BAP);
+                sp.edit().putString(ik, INST).commit();
+                p("regcache: instance id set to " + INST + " at " + ik);
+            }
+            if ("clear".equals(a4)) {
+                sp.edit().remove(Tgm.ck("reg_id", t4.msis, Tgm.BAP)).remove(Tgm.ck("reg_tok", t4.msis, Tgm.BAP))
+                        .remove(Tgm.ck("reg_exp", t4.msis, Tgm.BAP)).remove(Tgm.ck("reg_ats", t4.msis, Tgm.BAP)).commit();
+                TGM.clear();
+                return "registration cache cleared";
+            }
+            if ("cnsclr".equals(a4)) {
+                sp.edit().remove("cns_tok:" + t4.msis).remove("cns_exp:" + t4.msis).commit();
+                return "constellation token cleared";
+            }
+            if ("wipe".equals(a4)) {
+                TGM.clear();
+                return "wiped " + Cid.wipe(cx) + " stored identity keys";
+            }
+            if ("rdoff".equals(a4)) {
+                rdou();
+                return "read receipt dwell dropped";
+            }
+            if ("cns".equals(a4)) {
+                Cns.FRC.add(t4.msis);
+                String c4;
+                try {
+                    c4 = new Cns(cx, new Http(), t4).run(true);
+                } finally {
+                    Cns.FRC.remove(t4.msis);
+                }
+                return c4 == null ? "constellation produced no token"
+                        : "constellation token " + c4.length() + " chars";
+            }
+            if ("seed".equals(a4)) {
+                Tgm.MS = t4.msis;
+                return seed(cx, p4.isEmpty() ? "rpc4_Verify_rsp.bin" : p4);
+            }
+            if ("acsoff".equals(a4)) {
+                return new Acs(new Http(), t4, ahst(t4), cx).off("-4");
+            }
+            if ("prov".equals(a4)) {
+                Cfg c5 = prov(cx, t4, CNSON);
+                if (c5 == null) {
+                    return "autoconfiguration returned no configuration for " + t4.msis;
+                }
+                blk("flattened configuration", c5.dump());
+                String pf = c5.pick(Cfg.MKEY);
+                return "autoconfiguration version " + Cid.nz(c5.pick(Cfg.VKEY))
+                        + ", validity " + Cid.nz(c5.pick(Cfg.WKEY))
+                        + ", " + c5.m.size() + " values for " + t4.msis
+                        + ", kds " + Cid.nz(c5.pick(Cfg.DKEY))
+                        + ", acs identity key " + Cid.nz(c5.pick(Cfg.CKEY))
+                        + ", mls proof " + (pf == null ? "absent" : pf.length() + " chars");
+            }
+            if ("keep".equals(a4)) {
+                RcsKeep.start(cx);
+                StringBuilder kb = new StringBuilder();
+                for (Tel l4 : lns(cx)) {
+                    if (kb.length() != 0) {
+                        kb.append("; ");
+                    }
+                    kb.append(l4.msis).append(": ").append(RcsKeep.status(cx, l4.sid));
+                }
+                return kb.toString();
+            }
+            Tgm g4 = tg(cx, t4);
+            if ("reg".equals(a4)) {
+                Cns.FRC.add(t4.msis);
+                try {
+                    return "register ok, token " + rfo(cx, g4, t4, true).length + " bytes";
+                } finally {
+                    Cns.FRC.remove(t4.msis);
+                }
+            }
+            if ("rreg".equals(a4)) {
+                return "RCS sign-in ok, token " + rrg(cx, g4, t4, Tgm.BAP).length + " bytes";
+            }
+            if ("rregr".equals(a4)) {
+                return "RCS record sign-in ok, token " + rrg(cx, g4, t4, Tgm.APP).length + " bytes";
+            }
+            if ("verify".equals(a4)) {
+                String vr = vall(cx, t4, p4);
+                return vr.isEmpty() ? "no sign-in of " + t4.msis + " waits for a code" : vr;
+            }
+            if ("renew".equals(a4)) {
+                sp.edit().remove(Tgm.ck("reg_tok")).remove(Tgm.ck("reg_exp")).commit();
+                return "renew ok, token " + rfo(cx, g4, t4).length + " bytes";
+            }
+            if ("refresh".equals(a4)) {
+                byte[] nt = rfr(cx, g4, t4);
+                return "refresh ok, token " + nt.length + " bytes";
+            }
+            if ("unrg".equals(a4)) {
+                return unrg(cx, g4, t4);
+            }
+            if ("rcset".equals(a4)) {
+                if (RCL) {
+                    Tgm.rccl(cx, RK, DEST);
+                    return "receipt setting cleared for " + DEST + ", kind " + RK;
+                }
+                Tgm.rcst(cx, RK, DEST, RON);
+                return "receipt kind " + RK + " is now " + (RON ? "on" : "off")
+                        + (DEST.isEmpty() ? " globally" : " for " + DEST);
+            }
+            if ("imset".equals(a4)) {
+                android.content.SharedPreferences ip = cx.getSharedPreferences(Cid.PRF, 0);
+                if (!DID.isEmpty()) {
+                    String dk = DID + ":" + t4.msis;
+                    if (RCL) {
+                        ip.edit().remove(dk).commit();
+                        return "device id " + dk + " cleared, back to the real value";
+                    }
+                    ip.edit().putString(dk, BODY).commit();
+                    return "device id " + dk + " is now " + BODY;
+                }
+                String ky = GLB || t4.msis.isEmpty() ? "cloak" : "cloak:" + t4.msis;
+                if (RCL) {
+                    ip.edit().remove(ky).remove("imei:" + t4.msis).commit();
+                    return "device id spoof cleared for " + ky;
+                }
+                ip.edit().putBoolean(ky, RON).commit();
+                return "device id spoof is now " + (RON ? "on" : "off") + " for " + ky
+                        + ", current value " + t4.imei;
+            }
+            if ("idget".equals(a4)) {
+                android.content.SharedPreferences gp = cx.getSharedPreferences(Cid.PRF, 0);
+                p("  spoof     " + (Tel.cloak(gp, t4.msis) ? "on" : "off"));
+                p("  imei      " + t4.imei);
+                p("  vendor    " + t4.vend());
+                p("  model     " + t4.modl());
+                p("  sw        " + t4.swv());
+                for (String nm : new String[] {"imei", "vend", "modl", "swv"}) {
+                    String st = gp.getString(nm + ":" + t4.msis, null);
+                    if (st != null) {
+                        p("  stored " + nm + " " + st);
+                    }
+                }
+                return "device ids read for " + t4.msis;
+            }
+            if ("send".equals(a4) || "file".equals(a4) || "etf".equals(a4)
+                    || "pull".equals(a4) || "look".equals(a4) || "gnew".equals(a4)
+                    || "react".equals(a4) || "rcpt".equals(a4) || "rdsnd".equals(a4) || "rdnow".equals(a4)
+                    || "spk".equals(a4) || "gpk".equals(a4)) {
+                mrc();
+            }
+            byte[] tk = tok(cx);
+            Tgm.WIRE = 2;
+            if ("kv".equals(a4)) {
+                Db d4 = new Db(cx);
+                try {
+                    String pf = p4.isEmpty() ? "x:" : p4;
+                    String rs = d4.kvd(pf);
+                    for (String ln : rs.split("\n")) {
+                        p("kv: " + ln);
+                    }
+                    return "kv ok, prefix " + pf;
+                } finally {
+                    d4.close();
+                }
+            }
+            if ("send".equals(a4)) {
+                String ad = p4.isEmpty() ? DEST : p4;
+                Http.Rsp r4 = g4.sendTo("SendMessage", ad, BODY, tk);
+                int gs = Tgm.gst(r4);
+                Db d4 = new Db(cx);
+                try {
+                    long th = d4.tid(ad, 0);
+                    if (t4.sid >= 0) {
+                        d4.ssb(th, t4.sid);
+                    }
+                    d4.lnk(g4.mid(), d4.add(th, 1, BODY,
+                            System.currentTimeMillis(), Db.WRCS, gs == 0 ? Db.SSENT : Db.SFAIL, null, null, null));
+                } finally {
+                    d4.close();
+                }
+                return "sendmessage grpc-status " + gs
+                        + ", " + (r4.body == null ? 0 : r4.body.length) + " bytes";
+            }
+            if ("file".equals(a4)) {
+                String ad = p4.isEmpty() ? DEST : p4;
+                Cfg c6 = prov(cx, t4, false);
+                String bs = c6 == null ? "" : pick(c6.pick(Cfg.FKEY), "");
+                if (bs.isEmpty()) {
+                    throw new IOException("no content server for " + t4.msis
+                            + ", autoconfiguration returned no ftHTTPCSURI");
+                }
+                byte[] fb = FPT.isEmpty() ? BODY.getBytes(StandardCharsets.UTF_8)
+                        : java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(FPT));
+                String[] up = g4.upf(bs, FNM, MIM, fb, tk);
+                p("upload: blob " + up[0] + ", until " + up[1]);
+                byte[] xm = Tgm.ftx(FNM, MIM, fb.length, up[0], up[1], DUR);
+                blk("ft-http xml", new String(xm, StandardCharsets.UTF_8));
+                Http.Rsp r4 = g4.sendx(ad, tk, xm);
+                int gs = Tgm.gst(r4);
+                String fu = FPT.isEmpty()
+                        ? null : android.net.Uri.fromFile(new java.io.File(FPT)).toString();
+                Db d4 = new Db(cx);
+                try {
+                    long th = d4.tid(ad, 0);
+                    if (t4.sid >= 0) {
+                        d4.ssb(th, t4.sid);
+                    }
+                    d4.lnk(g4.mid(), d4.add(th, 1, FNM,
+                            System.currentTimeMillis(), Db.WRCS, gs == 0 ? Db.SSENT : Db.SFAIL,
+                            fu, fu == null ? null : MIM, null));
+                } finally {
+                    d4.close();
+                }
+                return "sendfile grpc-status " + gs + ", " + fb.length + " byte file, xml "
+                        + xm.length + " bytes";
+            }
+            if ("etf".equals(a4)) {
+                Db d4 = new Db(cx);
+                try {
+                    Etf e4 = etf(cx, d4);
+                    String ad = p4.isEmpty() ? DEST : p4;
+                    if (!e4.has(ad)) {
+                        String r5 = x3dh(g4, e4, tk, ad);
+                        if (r5 != null) {
+                            return r5;
+                        }
+                    }
+                    byte[] pe = Etf.env(Tgm.ginst(cx), "text/plain",
+                            BODY.getBytes(StandardCharsets.UTF_8));
+                    byte[] ct = e4.enc(ad, pe);
+                    Http.Rsp r4 = g4.sende("SendMessage", ad, tk, Etf.MT, ct);
+                    return "etouffee grpc-status " + Tgm.gst(r4)
+                            + ", envelope " + pe.length + "B, ciphertext " + ct.length + "B";
+                } finally {
+                    d4.close();
+                }
+            }
+            if ("spk".equals(a4)) {
+                Db d4 = new Db(cx);
+                try {
+                    Etf e4 = etf(cx, d4);
+                    e4.gen();
+                    Http.Rsp r4 = g4.rpc(Tgm.REG, "SetPreKeys", e4.sreq(g4, tk));
+                    return "setprekeys grpc-status " + Tgm.gst(r4);
+                } finally {
+                    d4.close();
+                }
+            }
+            if ("gpk".equals(a4)) {
+                Db d4 = new Db(cx);
+                try {
+                    Etf e4 = etf(cx, d4);
+                    Http.Rsp r4 = g4.rpc(Tgm.REG, "GetPreKeyBatch",
+                            e4.greq(g4, tk, p4, DEV.isEmpty() ? new String[0] : DEV.split(",")));
+                    int gs = Tgm.gst(r4);
+                    if (gs != 0 || r4.body == null || r4.body.length < 6) {
+                        return "getprekeybatch grpc-status " + gs;
+                    }
+                    return "getprekeybatch ok, " + Etf.bndl(Tgm.dfr5(r4.body)).size()
+                            + " bundle(s) for " + p4;
+                } finally {
+                    d4.close();
+                }
+            }
+            if ("pull".equals(a4)) {
+                Db d4 = new Db(cx);
+                try {
+                    return pull(cx, d4);
+                } finally {
+                    d4.close();
+                }
+            }
+            if ("look".equals(a4)) {
+                return tinf(cx, DEST.isEmpty() ? t4.msis : DEST, t4.sid);
+            }
+            if ("react".equals(a4)) {
+                if (RTG.isEmpty()) {
+                    return "react needs rtg, the message id the reaction points at";
+                }
+                Http.Rsp r4 = g4.rct(DEST, RTG, BODY, RTX, REM, tk);
+                return "reaction grpc-status " + Tgm.gst(r4) + ", "
+                        + (REM ? "remove" : "add") + " on " + RTG;
+            }
+            if ("rcpt".equals(a4)) {
+                if (RTG.isEmpty()) {
+                    return "rcpt needs rtg, the message id the receipt answers";
+                }
+                if (!Tgm.rcon(cx, RK, DEST)) {
+                    return "receipt kind " + RK + " is off for " + DEST;
+                }
+                String ts = RTX.isEmpty() ? Tgm.rfmt(System.currentTimeMillis()) : RTX;
+                Http.Rsp r4 = g4.rcpt(DEST, RK, RTG, ts, tk);
+                return "receipt grpc-status " + Tgm.gst(r4) + ", kind " + RK + " on " + RTG;
+            }
+            if ("rdsnd".equals(a4)) {
+                String ad = p4.isEmpty() ? DEST : p4;
+                if (RCL) {
+                    rdou();
+                    return "read receipt dwell dropped for " + ad;
+                }
+                rdin(cx, g4, tk, ad);
+                return "read receipt dwell armed for " + ad;
+            }
+            if ("rdnow".equals(a4)) {
+                Db d4 = new Db(cx);
+                try {
+                    return "read receipts sent: " + rdop(cx, d4, g4, tk, p4);
+                } finally {
+                    d4.close();
+                }
+            }
+            if ("gnew".equals(a4)) {
+                String gi = java.util.UUID.randomUUID().toString().replace("-", "");
+                java.util.ArrayList<String> mb = new java.util.ArrayList<>();
+                mb.add(t4.msis);
+                for (String s4 : DEST.split(",")) {
+                    if (!s4.trim().isEmpty()) {
+                        mb.add(s4.trim());
+                    }
+                }
+                Http.Rsp r4 = g4.gnew(gi, mb.toArray(new String[0]), tk);
+                return "creategroup grpc-status " + Tgm.gst(r4) + ", group " + gi
+                        + ", " + mb.size() + " member(s), answer "
+                        + (r4.body == null ? 0 : r4.body.length) + " bytes";
+            }
+            return "unknown action " + a4;
+        } catch (IOException | RuntimeException e4) {
+            err("act " + a4 + " failed", e4);
+            return a4 + " failed: " + e4;
+        } finally {
+            Tgm.RAP = oa;
+            Tgm.RIP = oi;
+            Tgm.MS = om;
+        }
+    }
+
+    /**
+     * Drops the registration of the current line and app scope on the server.
+     * The header carries the stored token of that scope, which names the record, as Bugle
+     * sends it from bs6/dglc.smali c. After a pass the local values of that scope go too.
+     * @param cx the app context
+     * @param g4 the client of the line
+     * @param t4 the line
+     * @return one line that names the record and the answer size
+     * @throws IOException when the scope holds no token, or the call fails, with the raw gRPC text,
+     *         and the local values then stay as they are
+     */
+    static String unrg(Context cx, Tgm g4, Tel t4) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String kn = Tgm.ck("reg_tok");
+        String tk = sp.getString(kn, "");
+        if (tk.isEmpty()) {
+            throw new IOException("No stored token at " + kn + ". No Unregister request");
+        }
+        p("unregister: header token from " + kn);
+        String rd = sp.getString(Tgm.ck("reg_inst"), "");
+        byte[] rb = rchk(rgp(cx, "Unregister", g4.ubody(Base64.decode(tk, Base64.NO_WRAP))), "Unregister");
+        sp.edit().remove(Tgm.ck("reg_id")).remove(Tgm.ck("reg_tok")).remove(Tgm.ck("reg_exp"))
+                .remove(Tgm.ck("reg_ats")).remove(Tgm.ck("reg_inst")).commit();
+        return "Unregister ok for record " + rd + " under app " + Tgm.RAP + ", answer " + rb.length + " bytes";
+    }
+
+    /**
+     * Caches a registration token read from a dumped response body.
+     * Tgm.dmp writes every request and response to the dumps folder, so a token that
+     * arrived on an earlier run stays recoverable with no network call. A Verify answer holds
+     * the record id string in field 8, so just a Register answer gives the auth time.
+     * @param cx any context
+     * @param nm the dump file name in the dumps folder (app files dir)
+     * @return one line naming the result
+     * @throws IOException when the file does not open or does not decode
+     */
+    static String seed(Context cx, String nm) throws IOException {
+        File f4 = new File(new File(cx.getFilesDir(), "dumps"), nm);
+        FileInputStream in = new FileInputStream(f4);
+        byte[] b4;
+        try {
+            b4 = Http.rest(in);
+        } finally {
+            in.close();
+        }
+        if (b4.length > 5 && b4[0] == 0) {
+            int ln = ((b4[1] & 255) << 24) | ((b4[2] & 255) << 16)
+                    | ((b4[3] & 255) << 8) | (b4[4] & 255);
+            if (ln == b4.length - 5) {
+                b4 = java.util.Arrays.copyOfRange(b4, 5, b4.length);
+            }
+        }
+        byte[] gq = Tgm.fld(b4, 4);
+        if (gq == null) {
+            gq = Tgm.fld(b4, 5);
+        }
+        byte[] tk = gq == null ? null : Tgm.fld(gq, 1);
+        if (tk == null) {
+            return "seed found no token in field 4 or field 5 of " + nm;
+        }
+        Tgm.stok(cx, Tgm.rval(b4), tk, Tgm.vexp(gq), Tgm.fld(b4, 4) == null ? Tgm.vats(b4) : Tgm.ATS);
+        Tgm.sinst(cx, b4);
+        return "seeded a " + tk.length + " byte token from " + nm;
+    }
+
+    static final String[] XN = {"Google RCS transport",
+            "Long-lived sign-in token", "24 hour sign-in token",
+            "Receive on several phones",
+            "Standard end-to-end encryption (MLS)"};
+    static final long[] XV = {6L, 15L, 16L, 17L, 18L};
+    static final String[] FN = {"Empty value", "Older end-to-end encryption",
+            "Older group encryption", "MMS group upgrade stats",
+            "Several devices", "Google RCS transport"};
+    static final long[] FV = {0L, 1L, 2L, 3L, 4L, 5L};
+    /**
+     * Formats a second count as hours and minutes.
+     * @param s4 the seconds left, zero or negative when the deadline passed
+     * @return a short duration, or the word expired
+     */
+    static String hms(long s4) {
+        return s4 <= 0 ? "expired" : s4 / 3600 + "h " + s4 % 3600 / 60 + "m";
+    }
+
+    /**
+     * Shortens a stored base64 key to its leading bytes in hex.
+     * @param b4 the stored base64, empty when no key exists
+     * @return eight hex characters, or the word none
+     */
+    static String kfp(String b4) {
+        String s4 = Cid.nz(b4);
+        return s4.isEmpty() ? "none"
+                : Sip.hex(Base64.decode(s4, Base64.NO_WRAP)).substring(0, 8);
+    }
+
+    /**
+     * Joins a capability list for display.
+     * @param v4 the enum numbers
+     * @return the numbers separated by spaces, or the word empty
+     */
+    static String lst(long[] v4) {
+        if (v4.length == 0) {
+            return "empty";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (long x4 : v4) {
+            sb.append(sb.length() == 0 ? "" : " ").append(x4);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Names the registration state of the chosen line in plain words.
+     * It reads the stored token length, because an unverified token is 95 bytes and a verified
+     * one is 114 or 115, and nothing else records the kind. It makes no network call.
+     * @param cx any context
+     * @return none, expired, verified, or waiting for the code
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static String rgs(Context cx) {
+        return rgs(cx, tel(cx).msis);
+    }
+
+    /**
+     * Names the registration state of one named line in plain words.
+     * A dual sim phone shows one card per line, and each card reads its scoped store.
+     * It makes no network call.
+     * @param cx any context
+     * @param ms the msisdn of the line to read
+     * @return none, expired, verified, or waiting for the code
+     */
+    static String rgs(Context cx, String ms) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String tk = Cid.nz(sp.getString(Tgm.ck("reg_tok", ms, Tgm.BAP), ""));
+        int tl = tk.isEmpty() ? 0 : Base64.decode(tk, Base64.NO_WRAP).length;
+        if (tl == 0) {
+            return "none";
+        }
+        if (sp.getLong(Tgm.ck("reg_exp", ms, Tgm.BAP), 0L) <= System.currentTimeMillis() / 1000L) {
+            return "expired";
+        }
+        return tl > 100 ? "verified" : "waiting for the code";
+    }
+
+    /**
+     * States how long the stored registration token of the chosen line still lasts.
+     * @param cx any context
+     * @return the remaining hours and minutes, or an empty string when the store holds no token
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static String rgxp(Context cx) {
+        return rgxp(cx, tel(cx).msis);
+    }
+
+    /**
+     * States how long the stored registration token of one named line still lasts.
+     * @param cx any context
+     * @param ms the msisdn of the line to read
+     * @return the remaining hours and minutes, or an empty string when the store holds no token
+     */
+    static String rgxp(Context cx, String ms) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        long xp = sp.getLong(Tgm.ck("reg_exp", ms, Tgm.BAP), 0L);
+        return xp == 0L ? "" : hms(xp - System.currentTimeMillis() / 1000L);
+    }
+
+    /**
+     * Builds the dense state block the advanced panel shows at the top.
+     * Every line is one label and one value read from the stored settings, so the
+     * reader sees the state itself rather than a description of it.
+     * It makes no network call.
+     * The registration line reads the stored token length, because an unverified token
+     * is 95 bytes and a verified one is 114 or 115, and nothing else records the kind.
+     * @param cx any context
+     * @return one label and value per line
+     */
+    static String sum(Context cx) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String ms = tel(cx).msis;
+        long nw = System.currentTimeMillis() / 1000L;
+        long xp = sp.getLong(Tgm.ck("reg_exp", ms, Tgm.BAP), 0L);
+        String tk = Cid.nz(sp.getString(Tgm.ck("reg_tok", ms, Tgm.BAP), ""));
+        int tl = tk.isEmpty() ? 0 : Base64.decode(tk, Base64.NO_WRAP).length;
+        String ct = Cid.nz(sp.getString("cns_tok:" + ms, ""));
+        String ce = Cid.nz(sp.getString("cns_exp:" + ms, ""));
+        StringBuilder sb = new StringBuilder();
+        sb.append("registration   ").append(rgs(cx, ms));
+        sb.append("\ntoken          ")
+                .append(tl == 0 ? "none" : tl + " B, " + hms(xp - nw));
+        sb.append("\nid             ").append(sp.getLong(Tgm.ck("reg_id", ms, Tgm.BAP), 0L));
+        sb.append("\nissued         ").append(sp.getLong(Tgm.ck("reg_ats", ms, Tgm.BAP), 0L));
+        sb.append("\nandroid id     ").append(Long.toHexString(sp.getLong("aid", 0L)));
+        sb.append("\nx25519         ").append(kfp(sp.getString("xpub", "")));
+        sb.append("\np-256          ").append(kfp(sp.getString("pub", "")));
+        sb.append("\nnumber         ")
+                .append(Cid.nz(sp.getString("vmsis:" + ms, "")).isEmpty() ? "-"
+                        : sp.getString("vmsis:" + ms, ""));
+        sb.append("\nnumber check   ").append(ct.isEmpty() ? "not done"
+                : ct.length() + " chars, " + hms(pl(ce, 0L) - nw));
+        sb.append("\nfield 16       ").append(lst(Tgm.cvals("cap16", Tgm.C16)));
+        sb.append("\nfield 9        ").append(lst(Tgm.cvals("cap09", new long[0])));
+        sb.append("\nfield 30       ").append(lst(Tgm.cvals("cap30", new long[0])));
+        return sb.toString();
+    }
+
+    /**
+     * Builds the advanced page text from the same store the protocol code reads.
+     * It makes no network call, so it is safe to open at any time.
+     * @param cx any context
+     * @return a multi line report, one value per line
+     */
+    static String state(Context cx) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String ms = tel(cx).msis;
+        long now = System.currentTimeMillis() / 1000L;
+        StringBuilder sb = new StringBuilder();
+        sb.append("69616D6E657264\n\n");
+        sb.append("registration\n");
+        sb.append("  line      ").append(ms.isEmpty() ? "unknown" : ms).append('\n');
+        sb.append("  id        ").append(sp.getLong(Tgm.ck("reg_id", ms, Tgm.BAP), 0L)).append('\n');
+        sb.append("  token     ").append(sp.getString(Tgm.ck("reg_tok", ms, Tgm.BAP), "").length()).append(" base64 chars\n");
+        long xp = sp.getLong(Tgm.ck("reg_exp", ms, Tgm.BAP), 0L);
+        sb.append("  expiry    ").append(xp).append(xp == 0 ? "  none\n" : "  " + (xp - now) + "s left\n");
+        sb.append("  issued at ").append(sp.getLong(Tgm.ck("reg_ats", ms, Tgm.BAP), 0L)).append('\n');
+        sb.append("  slop      600s, from tachyon_registration_timeout_slop_ms\n\n");
+        sb.append("constellation\n");
+        String ct = Cid.nz(sp.getString("cns_tok:" + ms, ""));
+        long cx2 = pl(sp.getString("cns_exp:" + ms, ""), 0L);
+        sb.append("  token     ").append(ct.length()).append(" chars\n");
+        sb.append("  expiry    ").append(cx2).append(cx2 == 0 ? "  none\n" : "  " + (cx2 - now) + "s left\n");
+        sb.append("  verified  imsi ").append(Cid.nz(sp.getString("vimsi:" + ms, ""))).append('\n');
+        sb.append("            msisdn ").append(Cid.nz(sp.getString("vmsis:" + ms, ""))).append('\n');
+        sb.append("            session ").append(Cid.nz(sp.getString("vsid:" + ms, ""))).append("\n\n");
+        sb.append("identity\n");
+        sb.append("  android id  ").append(sp.getLong("aid", 0L)).append('\n');
+        sb.append("  instance    ").append(Cid.nz(sp.getString("iid", "")).length()).append(" chars\n");
+        String xpb = Cid.nz(sp.getString("xpub", ""));
+        sb.append("  x25519 key  ").append(xpb.isEmpty() ? "none"
+                : Sip.hex(Base64.decode(xpb, 2)).substring(0, 16) + " ...").append('\n');
+        String spk = Cid.nz(sp.getString("pub", ""));
+        sb.append("  p-256 key   ").append(spk.isEmpty() ? "none"
+                : Sip.hex(Base64.decode(spk, 2)).substring(0, 16) + " ...").append("\n\n");
+        sb.append("capabilities declared at register\n");
+        sb.append("  field 16  ").append(lst(Tgm.cvals("cap16", Tgm.C16))).append('\n');
+        sb.append("  field 9   dropped, no writer in bugle\n");
+        sb.append("  field 30  ").append(lst(Tgm.cvals("cap30", new long[0]))).append('\n');
+        sb.append('\n');
+        sb.append("last grpc-status per method\n");
+        if (Tgm.ST.isEmpty()) {
+            sb.append("  none yet this run\n");
+        } else {
+            for (java.util.Map.Entry<String, String> e4 : Tgm.ST.entrySet()) {
+                sb.append("  ").append(e4.getKey()).append("  ").append(e4.getValue()).append('\n');
+            }
+        }
+        sb.append("\ndefault transport  ").append(Db.xnm(sp.getInt("defmode", Db.AUTO))).append('\n');
+        return sb.toString();
+    }
+
+    /**
+     * Mints registration attestation with the current time.
+     * @param cx the app context
+     * @param t4 the selected line
+     * @param m4 the phone number to bind
+     * @return the URL-safe base64 attestation
+     * @throws IOException when the attestation request or VM fails, with no registration update
+     */
+    static String dgtr(Context cx, Tel t4, String m4) throws IOException {
+        return dgtr(cx, t4, m4, System.currentTimeMillis() * 1000L, false);
+    }
+
+    /**
+     * Mints registration attestation with the supplied signing time.
+     * @param context the app context
+     * @param tel     the selected line
+     * @param m4      the phone number to bind
+     * @param ts      the request time in epoch microseconds
+     * @return the URL-safe base64 attestation
+     * @throws IOException when the attestation request or VM fails, with no registration update
+     */
+    static String dgtr(Context context, Tel tel, String m4, long ts) throws IOException {
+        return dgtr(context, tel, m4, ts, ISSAT);
+    }
+
+    /**
+     * Mints registration attestation and decides the ISSUED_AT binding.
+     * Bugle binds ISSUED_AT on RegisterRefresh and leaves it out of Register, so a Register
+     * leaves it out.
+     * @param context the app context
+     * @param tel     the selected line
+     * @param m4      the phone number to bind
+     * @param ts      the request time in epoch microseconds
+     * @param iss     true to bind ISSUED_AT
+     * @return the URL-safe base64 attestation
+     * @throws IOException when the attestation request or VM fails, with no registration update
+     */
+    private static String dgtr(Context context, Tel tel, String m4, long ts, boolean iss)
+            throws IOException {
+        LinkedHashMap<String, String> bnd = new LinkedHashMap<>();
+        if (iss) {
+            bnd.put("ISSUED_AT", String.valueOf(ts));
+        }
+        bnd.put("APP_NAME", Tgm.APP);
+        if (BINDID) {
+            bnd.put("ID", m4);
+        }
+        Context cx = context;
+        try {
+            context.getPackageManager().getPackageInfo(DGPKG, 0);
+            cx = new ContextWrapper(context) {
+                /**
+                 * Reports the DroidGuard package name.
+                 * @return the package name
+                 */
+                @Override
+                public String getPackageName() {
+                    return DGPKG;
+                }
+            };
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            p("dgtr: " + DGPKG + " absent, the register dg keeps the real package");
+        }
+        byte[] b4 = new Dg(cx).flow("tachyon_registration").bind(bnd).run(null, UUID.randomUUID().toString(), null, tel);
+        return Base64.encodeToString(b4, 11);
+    }
+
+    /**
+     * Tells if autoconfiguration needs a Constellation number token first (no stored acs token yet).
+     * @param cx the app context
+     * @param t4 the selected line
+     * @return true when the line has no stored acs token and Constellation is on
+     */
+    static boolean nacs(Context cx, Tel t4) {
+        return CNSON && cx.getSharedPreferences("rcsc", 0).getString("acs_tok_" + t4.msis, "").isEmpty();
+    }
+
+    /**
+     * Runs the autoconfiguration route for a line.
+     * @param context any context
+     * @param tel     the line
+     * @param z       true to verify the number w/ Constellation first
+     * @return the configuration
+     * @throws IOException when autoconfiguration fails
+     */
+    static Cfg prov(Context context, Tel tel, boolean z) throws IOException {
+        String strRun;
+        Http http = new Http();
+        String strTmpTok = null;
+        if (!z) {
+            strRun = null;
+            try {
+                new Cid(context).ready(http);
+                p("instance id ready for the ts43 path");
+            } catch (IOException | RuntimeException e) {
+                err("instance id mint stopped", e);
+            }
+        } else {
+            p("=== constellation number verification ===");
+            try {
+                strRun = new Cns(context, new Http(), tel).run();
+            } catch (IOException | RuntimeException e) {
+                err("constellation route stopped", e);
+                strRun = null;
+            }
+            if (strRun != null) {
+                p("constellation verified number token " + strRun.length() + " chars");
+                blk("constellation verified number token", strRun);
+            } else {
+                p("constellation produced no verified number token");
+            }
+        }
+        if (TSON) {
+            p("=== ts43 entitlement, embedded eap-aka ===");
+            try {
+                strTmpTok = new Ts43(http, tel, ES, ERLM).tmpTok();
+            } catch (Throwable th) {
+                err("ts43 route stopped", th);
+            }
+            if (strTmpTok != null) {
+                p("ts43 temporary token: " + strTmpTok);
+            } else {
+                p("ts43 produced no temporary token");
+            }
+        }
+        p("=== rcc.14 autoconfiguration ===");
+        String strHost = ahst(tel);
+        p("acs host " + strHost);
+        return new Acs(http, tel, strHost, context).run(strTmpTok, strRun, DGON);
+    }
+
+    /**
+     * Builds the ACS host name of one line from the ACS template and the line MCC.
+     * @param tel the line
+     * @return the host name
+     */
+    static String ahst(Tel tel) {
+        String m4 = tel.mnc.length() >= 3 ? tel.mnc.substring(0, 3) : tel.mnc;
+        return ACS.indexOf("%s") >= 0 ? ACS.replace("%s", m4) : ACS;
+    }
+}

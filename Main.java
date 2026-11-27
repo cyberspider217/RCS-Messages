@@ -1,0 +1,3358 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.app.Activity;
+import android.app.Application;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.app.role.RoleManager;
+import android.companion.AssociationInfo;
+import android.companion.AssociationRequest;
+import android.companion.CompanionDeviceManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentSender;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.provider.ContactsContract;
+import android.provider.Settings;
+import android.telephony.PhoneNumberUtils;
+import android.telephony.SubscriptionInfo;
+import android.telephony.TelephonyManager;
+import android.telephony.SubscriptionManager;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.text.format.DateFormat;
+import android.text.format.DateUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.LongConsumer;
+
+/**
+ * The app activity. It routes between onboarding, the inbox, search, new chat, settings, chat folders,
+ * advanced options, chat details, and sticker packs, and it gives the chat screen its data.
+ */
+public final class Main extends Activity implements Chat.Host {
+    static final int INBOX = 0, CHAT = 1, SETTINGS = 2, ADV = 3, FOLD = 4, NEW = 5, DETAILS = 6, STICKERS = 7, PERSON = 8, FEDIT = 9;
+    static final int WELCOME = 10, RCS = 11, DCL = 12, BUBBLES = 13, INFO = 14;
+    private static final int ROLE = 30, PAIR = 31, PERMS = 32, STICK = 48, FONT = 50, DUMP = 51;
+    private static final int RCS_FILL = 0xff6c3295, RCS_LIGHT = 0xff8a48b6;
+    private static final String CODE =
+            "adb shell appops set dev.oddbyte.jivingjibe USE_ICC_AUTH_WITH_DEVICE_IDENTIFIER allow";
+    private static final String[] RT = {
+            "RCS requires your SIM card to perform a verification step. Android only allows apps built into "
+                    + "Android to do this, because the verification requires sensitive device identifiers and could "
+                    + "be abused by bad actors to track you or impersonate you. However, 3rd party apps can get access "
+                    + "to SIM verification if they are \"paired\" with a companion device.",
+            "When you tap \"Pair a device\", Messages will open a system dialog that will allow you to pick any BLE "
+                    + "(Bluetooth) device or Wi-Fi AP (Wi-Fi network).",
+            "This \"companion device\" access is only used to perform the SIM verification required to register you "
+                    + "with the RCS network. You do not need to remain in range of this device or network, and Messages "
+                    + "will not collect, share, or process the information given to us when you pair a device for any "
+                    + "other purpose beyond the SIM verification required to register."};
+    private static final String DCLT = "RCS registration requires running Google's Droidguard verification binary. "
+            + "Messages uses a custom sandbox to run Droidguard, which requires DCL (to download and run the Droidbard "
+            + "binary in the sandbox). To enable DCL:";
+    private static final String[] LOGO = {
+            "   ##########   ",
+            "   #WWWWWWWW#   ",
+            "   #WddddddW#   ",
+            "   #WWWWWWWW#   ",
+            "   #WdddddWW#   ",
+            "   #WWWWWWWW#   ",
+            "   #######WW#   ",
+            "          #W#   ",
+            "           ##   "};
+    private static final String[] AN = {"Sound", "Silent", "No notifications"};
+    private static final String[] AD = {"Pop up and play a sound", "Show in the shade, no sound", "Show in the folder only"};
+    private static final String[] MO = {"Off", "1 hour", "8 hours", "1 day", "Until I turn it back on"};
+    private static final long[] MS = {0, 3600000L, 28800000L, 86400000L};
+    static final String EXTRA_SIG = "sig";
+
+    private final Handler hd = new Handler(Looper.getMainLooper());
+    private final ExecutorService work = Executors.newCachedThreadPool();
+    private boolean rsd;
+    private Db db;
+    private int vw = -1;
+    private long tid;
+    private Chat chat;
+    private FrameLayout notes;
+    private OnBackInvokedCallback bkc;
+    private boolean srch;
+    private String ft = "";
+    private LinearLayout box;
+    private TextView none;
+    private UiHelper.Pull pl;
+    private boolean pulling;
+    private String perr = "";
+    private int gen;
+    private int sgn;
+    private int dgn;
+    private int fgn;
+    private final ArrayList<String> to = new ArrayList<>();
+    private EditText toField;
+    private TextView toErr;
+    private int nsub = -1;
+    private String fwdText;
+    private String fwdUri;
+    private String sect = "";
+    private TextView res;
+    private String pnum;
+    private int pfr = CHAT;
+    private long tab;
+    private int efr = INBOX;
+    private Db.Fol fcp;
+    private EditText fnm;
+    private TextView ferr;
+    private ArrayList<Db.Fol> fls = new ArrayList<>();
+    private final HashMap<Long, Integer> tct = new HashMap<>();
+    private long[] tids;
+    private LinearLayout tbx;
+    private LinearLayout tbr;
+    private LinearLayout nfold;
+    private View cwarn;
+    private boolean lok;
+
+    /**
+     * Sets up the fonts, the store and the first screen.
+     * @param st the saved state, or null on a fresh start
+     */
+    @Override
+    protected void onCreate(Bundle st) {
+        super.onCreate(st);
+        UiHelper.window(this);
+        String fe = fonts();
+        db = Db.one(this);
+        Later.rearm(this);
+        if (st != null) {
+            vw = st.getInt("vw", -1);
+            tid = st.getLong("tid");
+            srch = st.getBoolean("srch");
+            ft = st.getString("ft", "");
+            String[] pe = st.getStringArray("to");
+            if (pe != null) to.addAll(Arrays.asList(pe));
+            nsub = st.getInt("nsub", -1);
+            sect = st.getString("sect", "");
+            fwdText = st.getString("fwdt");
+            fwdUri = st.getString("fwdu");
+            pnum = st.getString("pnum");
+            pfr = st.getInt("pfr", CHAT);
+            tab = st.getLong("tab");
+            efr = st.getInt("efr", INBOX);
+            if (st.containsKey("fid")) {
+                fcp = new Db.Fol();
+                fcp.id = st.getLong("fid");
+                fcp.nm = st.getString("fnm", "");
+                fcp.pos = st.getInt("fps");
+                fcp.ty = st.getInt("fty");
+                fcp.unr = st.getBoolean("fun");
+                fcp.al = st.getInt("fal");
+                fcp.qs = st.getInt("fqs");
+                fcp.qe = st.getInt("fqe");
+                fcp.qon = st.getBoolean("fqo");
+                fcp.wd = st.getString("fwd", "");
+                fcp.mu = st.getLong("fmu");
+                fcp.gen = st.getInt("fgn");
+                for (long x : st.getLongArray("fin")) fcp.inc.add(x);
+                for (long x : st.getLongArray("fex")) fcp.exc.add(x);
+            }
+        }
+        if (st != null || !take(getIntent())) restore();
+        if (fe != null) notice(fe);
+    }
+
+    /**
+     * Loads the saved font choice into UiHelper.
+     * @return  the error text when the custom font doesn't load (the pixel font gets used), else null
+     */
+    private String fonts() {
+        Typeface m = face("pixel_operator_mono.ttf");
+        String k = prefs().getString("font", "px");
+        if (k.equals("sys")) {
+            UiHelper.init(Typeface.DEFAULT, Typeface.DEFAULT_BOLD, m, false);
+            return null;
+        }
+        String er = null;
+        if (k.equals("file")) {
+            try {
+                Typeface r = cfont(new java.io.File(getFilesDir(), "font"));
+                UiHelper.init(r, Typeface.create(r, 700, false), m, false);
+                return null;
+            } catch (IOException | IllegalArgumentException ex) {
+                er = "error loading custom font: " + ex;
+            }
+        }
+        UiHelper.init(face("pixel_operator.ttf"), face("pixel_operator_bold.ttf"), m, true);
+        return er;
+    }
+
+    /**
+     * Builds a typeface from a font file, w/ the system sans-serif as fallback for missing glyphs.
+     * @param f the font file
+     * @return   the typeface
+     * @throws IOException              when the file doesn't read
+     * @throws IllegalArgumentException when the file doesn't parse as a font
+     */
+    private static Typeface cfont(java.io.File f) throws IOException {
+        android.graphics.fonts.Font ft = new android.graphics.fonts.Font.Builder(f).build();
+        return new Typeface.CustomFallbackBuilder(new android.graphics.fonts.FontFamily.Builder(ft).build())
+                .setSystemFallback("sans-serif").build();
+    }
+
+    /**
+     * Loads one font from the assets.
+     * @param f the file name under assets/fonts
+     * @return the typeface
+     * @throws RuntimeException when the asset is missing
+     */
+    private Typeface face(String f) {
+        return Typeface.createFromAsset(getAssets(), "fonts/" + f);
+    }
+
+    /**
+     * Keeps the screen and its inputs over a restart.
+     * @param out the state bundle
+     */
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("vw", vw);
+        out.putLong("tid", tid);
+        out.putBoolean("srch", srch);
+        out.putString("ft", ft);
+        out.putStringArray("to", to.toArray(new String[0]));
+        out.putInt("nsub", nsub);
+        out.putString("sect", sect);
+        out.putString("fwdt", fwdText);
+        out.putString("fwdu", fwdUri);
+        out.putString("pnum", pnum);
+        out.putInt("pfr", pfr);
+        out.putLong("tab", tab);
+        out.putInt("efr", efr);
+        if (fcp != null) {
+            if (fnm != null) fcp.nm = fnm.getText().toString();
+            out.putLong("fid", fcp.id);
+            out.putString("fnm", fcp.nm);
+            out.putInt("fps", fcp.pos);
+            out.putInt("fty", fcp.ty);
+            out.putBoolean("fun", fcp.unr);
+            out.putInt("fal", fcp.al);
+            out.putInt("fqs", fcp.qs);
+            out.putInt("fqe", fcp.qe);
+            out.putBoolean("fqo", fcp.qon);
+            out.putString("fwd", fcp.wd);
+            out.putLong("fmu", fcp.mu);
+            out.putInt("fgn", fcp.gen);
+            out.putLongArray("fin", fcp.inc.stream().mapToLong(Long::longValue).toArray());
+            out.putLongArray("fex", fcp.exc.stream().mapToLong(Long::longValue).toArray());
+        }
+    }
+
+    /**
+     * Takes a new start intent, such as a notification tap or a share.
+     * @param it the intent
+     */
+    @Override
+    protected void onNewIntent(Intent it) {
+        super.onNewIntent(it);
+        setIntent(it);
+        take(it);
+    }
+
+    /** Starts the RCS keepalive, sets the store listener and checks onboarding again. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Context apcx = getApplicationContext();
+        work.execute(() -> {
+            try {
+                RcsKeep.start(apcx);
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                hd.post(() -> notice("error starting RCS keepalive: " + ex));
+            }
+        });
+        Db.watch(() -> hd.post(this::reload));
+        if (!rsd && smsOwned()) {
+            rsd = true;
+            work.execute(() -> {
+                try {
+                    db.seed();
+                } catch (IllegalStateException | SecurityException | android.database.SQLException ex) {
+                    hd.post(() -> notice("error seeding contact colors: " + ex));
+                }
+                try {
+                    db.rst();
+                } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                    hd.post(() -> notice("error restoring RCS rows: " + ex));
+                }
+                try {
+                    db.lmv();
+                } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                    hd.post(() -> notice("error moving MLS rows: " + ex));
+                }
+                try {
+                    db.vcs();
+                    hd.post(this::reload);
+                } catch (IllegalStateException | SecurityException | android.database.SQLException ex) {
+                    hd.post(() -> notice("error tagging code chats: " + ex));
+                }
+            });
+        }
+        if (vw >= WELCOME) route();
+        else if (vw == INBOX) lrows();
+        else if (vw == CHAT && chat != null) chat.refresh();
+        else if (vw == SETTINGS) settings();
+    }
+
+    /** Stops the store listener while the app is away. */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Db.watch(null);
+    }
+
+    /** Saves the chat draft and stops the worker. */
+    @Override
+    protected void onDestroy() {
+        if (chat != null) chat.close();
+        chat = null;
+        work.shutdown();
+        super.onDestroy();
+    }
+
+    /** Opens the saved screen, or routes when there is none. */
+    private void restore() {
+        if (vw < 0 || vw >= WELCOME && vw != INFO || !smsOwned()) {
+            route();
+            return;
+        }
+        switch (vw) {
+            case CHAT: chat(tid); break;
+            case SETTINGS: settings(); break;
+            case ADV: advanced(sect); break;
+            case INFO: info(); break;
+            case NEW: newChat(); break;
+            case DETAILS: details(tid); break;
+            case STICKERS: stickers(); break;
+            case PERSON: person(pnum); break;
+            case FOLD: flist(); break;
+            case FEDIT: fdraw(); break;
+            default: inbox();
+        }
+    }
+
+    /** Draws the screen again after a store change, when the screen shows store data. */
+    private void reload() {
+        if (isDestroyed()) return;
+        if (vw == INBOX) lrows();
+        else if (vw == CHAT && chat != null) chat.refresh();
+    }
+
+    /**
+     * Handles a start intent: a signed notification thread, an sms, smsto, mms, or mmsto link, or a share.
+     * @param it the intent, or null
+     * @return true when the intent opened a screen
+     */
+    private boolean take(Intent it) {
+        if (it == null || !smsOwned()) return false;
+        long th = it.getLongExtra(Notify.EXTRA_THREAD, 0);
+        if (th != 0) {
+            if (tsok(th, it.getStringExtra(EXTRA_SIG))) {
+                chat(th);
+            } else {
+                inbox();
+                notice("error opening chat " + th + ": the start intent has an invalid thread signature");
+            }
+            return true;
+        }
+        if (it.getBooleanExtra(Notify.EXTRA_LIST, false)) {
+            inbox();
+            return true;
+        }
+        Uri d = it.getData();
+        if (d != null && d.getScheme() != null && d.getScheme().matches("sms|smsto|mms|mmsto")) {
+            String bd = it.getStringExtra("sms_body");
+            if (bd == null) bd = it.getStringExtra(Intent.EXTRA_TEXT);
+            String sp = d.getSchemeSpecificPart().replaceFirst("^//", "").replaceFirst("\\?.*$", "");
+            ArrayList<String> nums = new ArrayList<>();
+            for (String p : sp.split("[,;]")) {
+                String n = a4num(p);
+                if (n != null) nums.add(n);
+            }
+            if (nums.isEmpty()) {
+                fwdText = bd;
+                fwdUri = null;
+                newChat();
+                return true;
+            }
+            if (vw < 0) inbox();
+            String bdy4 = bd;
+            work.execute(() -> {
+                try {
+                    long nt = db.lnew(String.join(", ", nums), nums.toArray(new String[0]), false);
+                    if (bdy4 != null) db.draft(nt, bdy4, null);
+                    hd.post(() -> {
+                        if (!isDestroyed()) chat(nt);
+                    });
+                } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                    hd.post(() -> notice("error opening chat with " + String.join(", ", nums) + ": " + ex));
+                }
+            });
+            return true;
+        }
+        if (Intent.ACTION_SEND.equals(it.getAction())) {
+            String mt = it.getType();
+            Uri u = it.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+            String tx = it.getStringExtra(Intent.EXTRA_TEXT);
+            if (u != null && mt != null && Stickers.accepts(mt)) {
+                inbox();
+                share(u, mt);
+                return true;
+            }
+            if (u == null) {
+                forward(tx == null ? "" : tx, null);
+                return true;
+            }
+            if (vw < 0) inbox();
+            shcp(u, tx == null ? "" : tx);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Asks what to do with a shared sticker file: send it in a chat or add it to the sticker packs.
+     * @param u  the shared file
+     * @param mt its mime type
+     */
+    private void share(Uri u, String mt) {
+        UiHelper.choose(this, "Shared file", new String[]{"Send in a chat", "Add to stickers"}, -1, ix -> {
+            if (ix == 0) {
+                shcp(u, "");
+                return;
+            }
+            work.execute(() -> {
+                try {
+                    Stickers.add(this, u, mt);
+                    hd.post(this::stickers);
+                } catch (IOException | RuntimeException ex) {
+                    hd.post(() -> notice(ex.toString()));
+                }
+            });
+        });
+    }
+
+    /**
+     * Copies a shared file into files/shared on a worker, then opens the new chat screen w/ it.
+     * @param u  the shared file
+     * @param tx the shared text, or empty
+     */
+    private void shcp(Uri u, String tx) {
+        Context ap = getApplicationContext();
+        work.execute(() -> {
+            String out = null, er = null;
+            java.io.File f = null;
+            try {
+                String dn = Shared.displayName(ap, u);
+                int dt = dn.lastIndexOf('.');
+                String ext = dt > 0 ? dn.substring(dt + 1) : "";
+                if (!ext.matches("[A-Za-z0-9]{1,10}")) ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(ap.getContentResolver().getType(u));
+                f = Shared.make(ap, "share", ext == null ? "bin" : ext);
+                try (java.io.InputStream in = ap.getContentResolver().openInputStream(u)) {
+                    if (in == null) throw new IOException("no stream for " + u);
+                    java.nio.file.Files.copy(in, f.toPath());
+                }
+                out = Shared.uri(ap, f).toString();
+            } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException ex) {
+                if (f != null && f.exists() && !f.delete()) RcsClient.p("error deleting partial share copy " + f);
+                er = "error copying shared file: " + ex;
+            }
+            String o2 = out, e2 = er;
+            hd.post(() -> {
+                if (isDestroyed()) return;
+                if (e2 != null) notice(e2);
+                else forward(tx, o2);
+            });
+        });
+    }
+
+    /**
+     * Signs a thread id for a start intent of Main.
+     * @param cx any context
+     * @param th the thread id
+     * @return the signature for the {@code EXTRA_SIG} extra
+     * @throws IllegalStateException when HmacSHA256 isn't there / the key doesn't load
+     */
+    static synchronized String tsig(Context cx, long th) {
+        SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String k4 = sp.getString("tsk", "");
+        if (k4.isEmpty()) {
+            byte[] r4 = new byte[32];
+            new java.security.SecureRandom().nextBytes(r4);
+            k4 = android.util.Base64.encodeToString(r4, android.util.Base64.NO_WRAP);
+            sp.edit().putString("tsk", k4).commit();
+        }
+        try {
+            javax.crypto.Mac m4 = javax.crypto.Mac.getInstance("HmacSHA256");
+            m4.init(new javax.crypto.spec.SecretKeySpec(android.util.Base64.decode(k4, android.util.Base64.NO_WRAP), "HmacSHA256"));
+            byte[] h4 = m4.doFinal(Long.toString(th).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return android.util.Base64.encodeToString(h4, android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
+        } catch (java.security.GeneralSecurityException ex) {
+            throw new IllegalStateException("error signing thread " + th + ": " + ex, ex);
+        }
+    }
+
+    /**
+     * Checks the thread signature of a start intent.
+     * @param th the thread id
+     * @param sg the signature from the intent, or null
+     * @return true when the signature matches the thread
+     * @throws IllegalStateException when HmacSHA256 isn't there / the key doesn't load
+     */
+    private boolean tsok(long th, String sg) {
+        return sg != null && java.security.MessageDigest.isEqual(
+                sg.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                tsig(this, th).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Tells if Messages holds the SMS role.
+     * @return true when Messages is the default SMS app
+     */
+    private boolean smsOwned() {
+        return getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_SMS);
+    }
+
+    /**
+     * Gives the app settings store.
+     * @return the shared preferences that RcsClient also reads
+     */
+    private SharedPreferences prefs() {
+        return getSharedPreferences(Cid.PRF, 0);
+    }
+
+    /**
+     * Shows one screen with the notice host on top and system bar and keyboard insets as padding.
+     * @param v       the screen id
+     * @param content the screen view
+     */
+    private void show(int v, View content) {
+        if (chat != null && v != CHAT) {
+            chat.close();
+            chat = null;
+        }
+        vw = v;
+        int u = UiHelper.unit(this);
+        FrameLayout fr = new FrameLayout(this);
+        fr.setBackgroundColor(UiHelper.DEEP);
+        fr.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        notes = new FrameLayout(this);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        lp.setMargins(12 * u, 8 * u, 12 * u, 0);
+        fr.addView(notes, lp);
+        fr.setOnApplyWindowInsetsListener((x, in) -> {
+            Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+            x.setPadding(b.left, b.top, b.right, b.bottom);
+            return in;
+        });
+        setContentView(fr);
+        backs();
+    }
+
+    /** Sets the back callback on each screen that has a screen behind it. */
+    private void backs() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        OnBackInvokedDispatcher d = getOnBackInvokedDispatcher();
+        if (bkc != null) d.unregisterOnBackInvokedCallback(bkc);
+        bkc = null;
+        if (root()) return;
+        bkc = this::back;
+        d.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, bkc);
+    }
+
+    /**
+     * Tells if Back leaves the app from this screen.
+     * @return true on the inbox without search and on onboarding pages
+     */
+    private boolean root() {
+        return vw == INBOX && !srch || vw >= WELCOME && vw != INFO;
+    }
+
+    /** Goes one step back: closes a chat layer, ends search or opens the parent screen. */
+    private void back() {
+        switch (vw) {
+            case CHAT:
+                if (!chat.back()) inbox();
+                break;
+            case INBOX:
+                srch = false;
+                ft = "";
+                inbox();
+                break;
+            case DETAILS: chat(tid); break;
+            case PERSON:
+                if (pfr == DETAILS) details(tid);
+                else chat(tid);
+                break;
+            case INFO: advanced(sect); break;
+            case ADV:
+            case FOLD:
+            case STICKERS: settings(); break;
+            case FEDIT: fdone(); break;
+            case NEW: nback(); break;
+            default: inbox();
+        }
+    }
+
+    /** Handles Back on Android 12L and older, where no back callback exists. */
+    @Override
+    public void onBackPressed() {
+        if (root()) super.onBackPressed();
+        else back();
+    }
+
+    /** Opens the first onboarding page that still needs the person, or the inbox. */
+    private void route() {
+        SharedPreferences sp = prefs();
+        boolean off = sp.getBoolean("norcs", false);
+        if (!smsOwned()) welcome();
+        else if (!off && RcsKeep.need(this)) rcsPage();
+        else if (!off && Dcl.blocked(this)) dclPage();
+        else if (!sp.getBoolean("bubseen", false)
+                && getSystemService(NotificationManager.class).getBubblePreference()
+                == NotificationManager.BUBBLE_PREFERENCE_NONE) bubblePage();
+        else {
+            asks();
+            inbox();
+        }
+    }
+
+    /** Asks once for the notification, contacts, and phone number perms that the SMS role didn't grant. */
+    private void asks() {
+        if (prefs().getBoolean("asked", false)) return;
+        ArrayList<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33 && !has("android.permission.POST_NOTIFICATIONS")) {
+            need.add("android.permission.POST_NOTIFICATIONS");
+        }
+        if (!has(android.Manifest.permission.READ_CONTACTS)) need.add(android.Manifest.permission.READ_CONTACTS);
+        if (!has(android.Manifest.permission.READ_PHONE_NUMBERS)) need.add(android.Manifest.permission.READ_PHONE_NUMBERS);
+        prefs().edit().putBoolean("asked", true).apply();
+        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), PERMS);
+    }
+
+    /**
+     * Tells if Messages holds one runtime permission.
+     * @param p the permission name
+     * @return true when Messages holds it
+     */
+    private boolean has(String p) {
+        return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Builds an onboarding page column.
+     * @return the column, centered, with page padding
+     */
+    private LinearLayout page() {
+        int u = UiHelper.unit(this);
+        LinearLayout cl = UiHelper.column(this);
+        cl.setGravity(Gravity.CENTER_HORIZONTAL);
+        cl.setPadding(24 * u, 48 * u, 24 * u, 24 * u);
+        return cl;
+    }
+
+    /**
+     * Adds a view to a column with a gap above it.
+     * @param cl   the column
+     * @param v    the view
+     * @param gap  the gap in style pixels
+     * @param wide true to fill the column width
+     */
+    private void put(LinearLayout cl, View v, int gap, boolean wide) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(wide ? -1 : -2, -2);
+        lp.topMargin = gap * UiHelper.unit(this);
+        cl.addView(v, lp);
+    }
+
+    /**
+     * Builds one paragraph of body text.
+     * @param s the text
+     * @return the view
+     */
+    private TextView para(String s) {
+        return UiHelper.text(this, s, UiHelper.TEXT, false);
+    }
+
+    /**
+     * Draws the app logo from its 16 cell mask.
+     * @param sc the cell size in style pixels
+     * @return the logo view, hidden from screen readers
+     */
+    private View logo(int sc) {
+        int c = sc * UiHelper.unit(this);
+        View v = new View(this) {
+            private final Paint pt = new Paint();
+
+            /**
+             * Draws each lit cell of the logo mask.
+             * @param cv the canvas
+             */
+            @Override
+            protected void onDraw(Canvas cv) {
+                for (int y = 0; y < LOGO.length; y++) {
+                    for (int x = 0; x < 16; x++) {
+                        char ch = LOGO[y].charAt(x);
+                        if (ch == ' ') continue;
+                        pt.setColor(ch == 'W' ? 0xffffffff : 0xff000000);
+                        cv.drawRect(x * c, y * c, (x + 1) * c, (y + 1) * c, pt);
+                    }
+                }
+            }
+        };
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        v.setLayoutParams(new LinearLayout.LayoutParams(16 * c, LOGO.length * c));
+        return v;
+    }
+
+    /** Shows the welcome page, which asks for the SMS role. */
+    private void welcome() {
+        LinearLayout cl = page();
+        cl.addView(logo(6));
+        put(cl, UiHelper.title(this, "Messages"), 24, false);
+        TextView tx = UiHelper.text(this, "Messages must be your default SMS app to work.", UiHelper.DIM, false);
+        tx.setGravity(Gravity.CENTER_HORIZONTAL);
+        put(cl, tx, 8, true);
+        put(cl, UiHelper.button(this, "Set as default SMS app", null, UiHelper.PRIMARY, UiHelper.LINK,
+                () -> startActivityForResult(getSystemService(RoleManager.class)
+                        .createRequestRoleIntent(RoleManager.ROLE_SMS), ROLE)), 24, false);
+        show(WELCOME, UiHelper.scroll(this, cl));
+    }
+
+    /** Shows the RCS page, which pairs a companion device to unlock the SIM check. */
+    private void rcsPage() {
+        LinearLayout cl = page();
+        cl.addView(logo(4));
+        put(cl, UiHelper.title(this, "Turn on RCS"), 24, false);
+        for (String s : RT) put(cl, para(s), 16, true);
+        TextView lm = para("Learn more");
+        lm.setTextColor(UiHelper.LINK);
+        put(cl, lm, 16, true);
+        put(cl, UiHelper.button(this, "Pair a device", null, RCS_FILL, RCS_LIGHT, this::pair), 24, false);
+        LinearLayout fb = UiHelper.column(this);
+        fb.addView(para("Skip the pairing. Plug in a computer with adb and run:"));
+        put(fb, UiHelper.code(this, CODE), 8, true);
+        put(fb, para("Then come back here."), 8, true);
+        put(cl, UiHelper.fold(this, "Advanced user?", fb), 24, true);
+        put(cl, UiHelper.link(this, "Don't set up RCS", this::noRcs), 16, false);
+        show(RCS, UiHelper.scroll(this, cl));
+    }
+
+    /** Turns RCS off and moves on. */
+    private void noRcs() {
+        prefs().edit().putBoolean("norcs", true).apply();
+        RcsKeep.start(getApplicationContext());
+        route();
+    }
+
+    /** Opens the system companion device picker with the watch profile. */
+    private void pair() {
+        AssociationRequest rq = new AssociationRequest.Builder()
+                .setDeviceProfile(AssociationRequest.DEVICE_PROFILE_WATCH).build();
+        getSystemService(CompanionDeviceManager.class).associate(rq, getMainExecutor(),
+                new CompanionDeviceManager.Callback() {
+                    /**
+                     * Starts the pairing picker when the system asks for it.
+                     * @param is the intent sender of the picker
+                     */
+                    @Override
+                    public void onAssociationPending(IntentSender is) {
+                        try {
+                            startIntentSenderForResult(is, PAIR, null, 0, 0, 0);
+                        } catch (IntentSender.SendIntentException ex) {
+                            notice(ex.toString());
+                        }
+                    }
+
+                    /**
+                     * Moves on once the device pairs.
+                     * @param ai the new association
+                     */
+                    @Override
+                    public void onAssociationCreated(AssociationInfo ai) {
+                        paired();
+                    }
+
+                    /**
+                     * Shows the pairing error.
+                     * @param er the error text
+                     */
+                    @Override
+                    public void onFailure(CharSequence er) {
+                        notice("Pairing failed: " + er);
+                    }
+                });
+    }
+
+    /** Marks the RCS page done, starts registration and moves on. Runs once per pairing. */
+    private void paired() {
+        if (vw != RCS) return;
+        prefs().edit().putBoolean("rcsseen", true).putBoolean("norcs", false).apply();
+        RcsKeep.register(this);
+        route();
+    }
+
+    /** Shows the DCL page with the state of both GrapheneOS switches. */
+    private void dclPage() {
+        LinearLayout cl = page();
+        cl.setGravity(Gravity.START);
+        put(cl, UiHelper.title(this, "Allow DCL"), 0, false);
+        put(cl, para(DCLT), 16, true);
+        put(cl, para("1. Tap Open."), 8, true);
+        put(cl, para("2. Pick Allowed."), 4, true);
+        put(cl, para("3. Messages closes. Open it again."), 4, true);
+        put(cl, dclRow("DCL via memory", Dcl.MEMORY), 24, true);
+        put(cl, dclRow("DCL via storage", Dcl.STORAGE), 8, true);
+        put(cl, UiHelper.link(this, "Don't set up RCS", this::noRcs), 24, false);
+        show(DCL, UiHelper.scroll(this, cl));
+    }
+
+    /**
+     * Builds one DCL switch row: the name, the state and an Open chip while blocked.
+     * @param name the switch name
+     * @param act  Dcl.MEMORY or Dcl.STORAGE
+     * @return the row. A probe that fails with an IOException shows its raw text as the state.
+     */
+    private View dclRow(String name, String act) {
+        int u = UiHelper.unit(this);
+        String st;
+        boolean ok = false;
+        try {
+            ok = Dcl.MEMORY.equals(act) ? Dcl.memoryAllowed(this) : Dcl.storageAllowed(this);
+            st = ok ? "Allowed" : "Blocked";
+        } catch (UncheckedIOException ex) {
+            st = ex.toString();
+        }
+        LinearLayout rw = UiHelper.across(this);
+        rw.setBackground(UiHelper.box(this, UiHelper.RAISED, UiHelper.DIVIDER, false));
+        rw.setMinimumHeight(60 * u);
+        rw.setPadding(16 * u, 0, 12 * u, 0);
+        rw.addView(UiHelper.text(this, name, UiHelper.TEXT, true), new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, -2, 1f);
+        sl.setMarginStart(12 * u);
+        rw.addView(UiHelper.text(this, st, ok ? UiHelper.SUCCESS : UiHelper.ERROR, false), sl);
+        if (!ok) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginStart(12 * u);
+            rw.addView(UiHelper.chip(this, "Open", RCS_FILL, RCS_LIGHT,
+                    () -> startActivity(Dcl.page(this, act))), lp);
+        }
+        return rw;
+    }
+
+    /** Shows the one-time chat bubbles page. */
+    private void bubblePage() {
+        LinearLayout cl = page();
+        cl.addView(logo(4));
+        put(cl, UiHelper.title(this, "Chat bubbles"), 24, false);
+        put(cl, para("A bubble keeps a chat on top of any app on screen. Tap the bubble to open the chat. "
+                + "Drag it to the bottom of the screen to close it."), 16, true);
+        put(cl, UiHelper.button(this, "Turn on bubbles", null, UiHelper.PRIMARY, UiHelper.LINK, () -> {
+            prefs().edit().putBoolean("bubseen", true).apply();
+            startActivity(bubbles());
+        }), 24, false);
+        put(cl, UiHelper.link(this, "Not now", () -> {
+            prefs().edit().putBoolean("bubseen", true).apply();
+            route();
+        }), 16, false);
+        show(BUBBLES, UiHelper.scroll(this, cl));
+    }
+
+    /**
+     * Builds the intent for the system bubble settings of this app.
+     * @return the intent
+     */
+    private Intent bubbles() {
+        return new Intent(Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+    }
+
+    /**
+     * Takes the result of the role request, the pairing dialog, a chat picker or the sticker file picker.
+     * @param rq   the request code
+     * @param code the result code
+     * @param data the result data, or null
+     */
+    @Override
+    protected void onActivityResult(int rq, int code, Intent data) {
+        super.onActivityResult(rq, code, data);
+        if (rq == ROLE) route();
+        else if (rq == PAIR && code == RESULT_OK) paired();
+        else if (rq >= 40 && rq <= 47 && chat != null) chat.result(rq, code, data);
+        else if (rq == STICK) Stickers.result(this, code, data);
+        else if (rq == FONT && code == RESULT_OK && data != null && data.getData() != null) fset(data.getData());
+        else if (rq == DUMP && code == RESULT_OK && data != null && data.getData() != null) dsave(data.getData());
+    }
+
+    /**
+     * Writes the debug dump zip into a picked document.
+     * @param u the picked document
+     */
+    private void dsave(Uri u) {
+        Context ap = getApplicationContext();
+        run("Generate dump", () -> {
+            try (java.io.OutputStream os = getContentResolver().openOutputStream(u)) {
+                if (os == null) throw new IOException("no stream for " + u);
+                Info.dump(ap, os, Info.text(ap));
+                return "saved to " + u.getLastPathSegment();
+            } catch (IOException ex) {
+                return "error writing the dump: " + ex;
+            }
+        });
+    }
+
+    /** Shows the Advanced info screen: raw lines in the mono face and a Copy all button. */
+    private void info() {
+        int u = UiHelper.unit(this);
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, "Advanced info"));
+        LinearLayout bd = UiHelper.column(this);
+        bd.setPadding(0, 0, 0, 16 * u);
+        TextView tx = UiHelper.code(this, "Reading");
+        tx.setTextColor(UiHelper.DIM);
+        LinearLayout tp = UiHelper.across(this);
+        tp.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        tp.addView(UiHelper.text(this, "Copy all", UiHelper.TEXT, false));
+        UiHelper.Press cp = UiHelper.copy(this, "");
+        cp.setEnabled(false);
+        tp.addView(cp);
+        side(bd, tp, 8);
+        side(bd, tx, 8);
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(INFO, cl);
+        Context ap = getApplicationContext();
+        work.execute(() -> {
+            String s4;
+            try {
+                s4 = Info.text(ap);
+            } catch (RuntimeException ex) {
+                s4 = "error reading the info: " + ex;
+            }
+            String r4 = s4;
+            hd.post(() -> {
+                if (vw != INFO || isDestroyed()) return;
+                tx.setText(r4);
+                tx.setTextColor(UiHelper.TEXT);
+                UiHelper.Press c2 = UiHelper.copy(this, r4);
+                tp.removeView(cp);
+                tp.addView(c2);
+            });
+        });
+    }
+
+    /**
+     * Runs the carrier TS.43 sign-in once on one SIM and shows the raw result.
+     * @param sub the subscription id
+     */
+    private void ts43(int sub) {
+        Context ap = getApplicationContext();
+        run("TS.43 on sub " + sub, () -> {
+            Tel tl = new Tel(ap, String.valueOf(sub));
+            SharedPreferences sp = prefs();
+            String fk = Tel.ICCN + tl.msis;
+            boolean had = sp.getBoolean(fk, false);
+            Ts43 t4 = new Ts43(new Http(), tl, RcsClient.ES, RcsClient.ERLM);
+            try {
+                return "token " + t4.tmpTok() + ", steps " + t4.hist;
+            } catch (IOException | SecurityException ex) {
+                return "error running TS.43: " + ex + ", steps " + t4.hist;
+            } finally {
+                if (!had) sp.edit().remove(fk).commit();
+            }
+        });
+    }
+
+    /**
+     * Copies a picked font file into app storage and switches to it.
+     * @param u the picked document
+     */
+    private void fset(Uri u) {
+        work.execute(() -> {
+            String nm = "font";
+            java.io.File tf = new java.io.File(getFilesDir(), "font.new");
+            String er = null;
+            try (Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+                 java.io.InputStream in = getContentResolver().openInputStream(u)) {
+                if (c != null && c.moveToFirst() && c.getString(0) != null) nm = c.getString(0);
+                int dt = nm.lastIndexOf('.');
+                String fn = dt > 0 ? nm.substring(0, dt) : nm;
+                if (in == null) throw new IOException("no stream for " + u);
+                java.nio.file.Files.copy(in, tf.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                cfont(tf);
+                java.nio.file.Files.move(tf.toPath(), new java.io.File(getFilesDir(), "font").toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                prefs().edit().putString("font", "file").putString("fontn", fn).apply();
+            } catch (IOException | RuntimeException ex) {
+                tf.delete();
+                er = "error loading " + nm + ": " + ex;
+            }
+            String e2 = er;
+            hd.post(() -> {
+                if (e2 != null) notice(e2);
+                else recreate();
+            });
+        });
+    }
+
+    /** Shows the font list: Pixel Operator, System font, and Custom font. */
+    private void fpick() {
+        SharedPreferences sp = prefs();
+        String k = sp.getString("font", "px");
+        int u = UiHelper.unit(this);
+        LinearLayout ls = UiHelper.column(this);
+        final android.app.Dialog[] dl = new android.app.Dialog[1];
+        String[][] ops = {{"px", "Pixel Operator", null}, {"sys", "System font", null},
+                {"file", "Custom font", k.equals("file") ? sp.getString("fontn", "") : null}};
+        for (String[] op : ops) {
+            LinearLayout it = UiHelper.column(this);
+            it.setPadding(16 * u, 8 * u, 16 * u, 8 * u);
+            it.setMinimumHeight(44 * u);
+            it.setGravity(Gravity.CENTER_VERTICAL);
+            boolean on = op[0].equals(k);
+            it.addView(UiHelper.text(this, op[1], on ? UiHelper.LINK : UiHelper.TEXT, on));
+            if (op[2] != null && !op[2].isEmpty()) it.addView(UiHelper.line(this, op[2], UiHelper.DIM, false));
+            it.setContentDescription(op[2] == null ? op[1] : op[1] + ", " + op[2]);
+            if (on) it.setStateDescription("Chosen");
+            it.setOnClickListener(v -> {
+                dl[0].dismiss();
+                if (op[0].equals("file")) {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"font/ttf", "font/otf",
+                                    "font/sfnt", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream"}), FONT);
+                } else if (!op[0].equals(k)) {
+                    sp.edit().putString("font", op[0]).apply();
+                    recreate();
+                }
+            });
+            ls.addView(it, new LinearLayout.LayoutParams(-1, -2));
+        }
+        dl[0] = UiHelper.panel(this, "Font", ls, new String[0], n -> true);
+    }
+
+    /**
+     * Shows a notice at the top right.
+     * @param text the notice text, shown in full
+     */
+    @Override
+    public void notice(String text) {
+        UiHelper.notice(notes, text, null, null, "Close");
+    }
+
+    /**
+     * Shows the inbox: the folder tabs, the chat list w/ pull to check, search, and the new chat box.
+     * In search mode the bar holds the search field.
+     */
+    private void inbox() {
+        int u = UiHelper.unit(this);
+        LinearLayout cl = UiHelper.column(this);
+        if (srch) {
+            EditText sf = UiHelper.field(this, "Search chats");
+            sf.setText(ft);
+            sf.setSingleLine(true);
+            sf.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+            sf.setContentDescription("Search chats");
+            sf.addTextChangedListener(new TextWatcher() {
+                /**
+                 * Does nothing.
+                 * @param s the text
+                 * @param a the start
+                 * @param b the count of old chars
+                 * @param c the count of new chars
+                 */
+                @Override
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+                }
+
+                /**
+                 * Does nothing.
+                 * @param s the text
+                 * @param a the start
+                 * @param b the count of old chars
+                 * @param c the count of new chars
+                 */
+                @Override
+                public void onTextChanged(CharSequence s, int a, int b, int c) {
+                }
+
+                /**
+                 * Saves the search text and filters the chat list.
+                 * @param s the edited text
+                 */
+                @Override
+                public void afterTextChanged(Editable s) {
+                    ft = s.toString();
+                    filt();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMarginEnd(12 * u);
+            LinearLayout br = UiHelper.across(this);
+            br.setMinimumHeight(56 * u);
+            br.addView(UiHelper.iconButton(this, "back", "Close search", 0, UiHelper.TEXT, this::back));
+            br.addView(sf, lp);
+            cl.addView(br);
+            sf.requestFocus();
+            hd.post(() -> getSystemService(InputMethodManager.class).showSoftInput(sf, 0));
+        } else {
+            cl.addView(UiHelper.bar(this, null, null, null, "Messages",
+                    UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
+                        srch = true;
+                        inbox();
+                    }),
+                    UiHelper.iconButton(this, "cog", "Settings", 0, UiHelper.TEXT, this::settings)));
+        }
+        tbx = UiHelper.column(this);
+        cl.addView(tbx);
+        fls = db.fols();
+        tbr = null;
+        tset();
+        box = UiHelper.column(this);
+        box.setPadding(0, 0, 0, 72 * u);
+        none = UiHelper.text(this, "", UiHelper.DIM, false);
+        none.setPadding(16 * u, 16 * u, 16 * u, 16 * u);
+        nfold = UiHelper.column(this);
+        nfold.setPadding(16 * u, 16 * u, 16 * u, 16 * u);
+        nfold.addView(UiHelper.text(this, "No chats match this folder", UiHelper.DIM, false));
+        put(nfold, UiHelper.button(this, "Edit folder", null, UiHelper.PRIMARY, UiHelper.LINK, () -> fedit(tab, INBOX)), 12, false);
+        cwarn = null;
+        pl = new UiHelper.Pull(this, "Check for new messages", "Checking for new messages", this::pull);
+        pl.addView(box, new FrameLayout.LayoutParams(-1, -2));
+        pl.state(pulling);
+        FrameLayout fr = new FrameLayout(this);
+        fr.addView(pl, new FrameLayout.LayoutParams(-1, -1));
+        UiHelper.Press add = UiHelper.iconButton(this, "plus", "New chat", UiHelper.PRIMARY, UiHelper.TEXT,
+                () -> {
+                    to.clear();
+                    newChat();
+                });
+        add.setMinWidth(48 * u);
+        add.setMinHeight(48 * u);
+        FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        ap.setMargins(0, 0, 16 * u, 16 * u);
+        if (!srch) fr.addView(add, ap);
+        cl.addView(fr, new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(INBOX, cl);
+        lrows();
+    }
+
+    /** Reads the chat list and the folders on a worker and builds the rows. A late result never replaces another screen. */
+    private void lrows() {
+        final LinearLayout dest = box;
+        final int g = ++gen;
+        final int side = 44 * UiHelper.unit(this);
+        work.execute(() -> {
+            ArrayList<Object[]> rows = new ArrayList<>();
+            ArrayList<String> bad = new ArrayList<>();
+            String er;
+            Db.Fs fs = null;
+            try (Cursor rs = db.thrs()) {
+                er = Cid.nz(rs.getExtras().getString("error"));
+                fs = new Db.Fs(db);
+                boolean ck = fs.ctc() && has(android.Manifest.permission.READ_CONTACTS);
+                while (rs.moveToNext()) {
+                    String ms = Cid.nz(rs.getString(10));
+                    String[] pe = ms.isEmpty() ? new String[0] : ms.split("\u001f", -1);
+                    long t = rs.getLong(0);
+                    boolean gp = !rs.isNull(6) && rs.getInt(6) == 1;
+                    String nm = ttl(t, rs.getString(1), pe, gp);
+                    String pv = Cid.nz(rs.getString(8));
+                    if (rs.getInt(7) == 1) pv = "Draft: " + pv;
+                    else if (!rs.isNull(5) && rs.getInt(5) == 1 && !pv.isEmpty()) pv = "You: " + pv;
+                    int uc = rs.isNull(11) ? 0 : rs.getInt(11);
+                    if (uc == 0 && !rs.isNull(4) && rs.getInt(4) == 1) uc = 1;
+                    Bitmap ph = null;
+                    Uri pu = !gp && pe.length == 1 ? photo(pe[0]) : null;
+                    if (pu != null) {
+                        try {
+                            ph = Chat.decode(this, pu, side);
+                        } catch (IOException ex) {
+                            bad.add(nm + ": " + ex.getMessage());
+                        }
+                    }
+                    int fc = !gp && pe.length == 1 ? db.colr(pe[0], nm) : Chat.fill(nm);
+                    int kn = !ck || gp || pe.length != 1 ? -1 : Contacts.name(this, pe[0]) != null ? 1 : 0;
+                    rows.add(new Object[]{t, nm, pv, rs.getLong(3), uc, pe, ph, fc, fs.kind(t, gp, pe, kn)});
+                }
+            } catch (RuntimeException ex) {
+                er = ex.toString();
+            }
+            final String err = er;
+            final Db.Fs fz = fs;
+            hd.post(() -> {
+                if (vw != INBOX || box != dest || g != gen || isDestroyed()) return;
+                fill(dest, rows, err, fz);
+                if (!bad.isEmpty()) notice("Contact photo not loaded. " + String.join("; ", bad));
+            });
+        });
+    }
+
+    /**
+     * Builds the inbox rows and the folder tabs from the read data.
+     * @param dest the row column
+     * @param rows each {tid, title, preview, ts, unread count, members, photo or null, avatar fill, folder type bits}
+     * @param err  the read error, or empty
+     * @param fz   the folder snapshot, or null when the read failed before it
+     */
+    private void fill(LinearLayout dest, List<Object[]> rows, String err, Db.Fs fz) {
+        dest.removeAllViews();
+        if (!perr.isEmpty()) dest.addView(warn(perr));
+        if (!err.isEmpty()) dest.addView(warn("Phone message history did not load: " + err));
+        cwarn = null;
+        if (fz != null) {
+            fls = fz.fs;
+            if (fz.ctc() && !has(android.Manifest.permission.READ_CONTACTS)) {
+                cwarn = warn("Saved contacts and Unknown senders need the contacts permission.");
+                dest.addView(cwarn);
+            }
+        }
+        tct.clear();
+        for (Object[] r : rows) {
+            long t = (Long) r[0];
+            String nm = (String) r[1], pv = ((String) r[2]).replaceAll("[\u200a\u200b]", "");
+            int uc = (Integer) r[4], kd = (Integer) r[8];
+            tct.merge(0L, uc, Integer::sum);
+            for (Db.Fol f : fls) if (f.has(kd, t, uc)) tct.merge(f.id, uc, Integer::sum);
+            View lead = r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
+                    : UiHelper.avatar(this, nm, (Integer) r[7], 44);
+            String tm = udate((Long) r[3]);
+            LinearLayout rw = UiHelper.listRow(this, lead, nm, pv, null, tm, uc, UiHelper.PRIMARY,
+                    () -> chat(t), null);
+            rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : ""));
+            rw.setTag(new Object[]{(nm + " " + pv).toLowerCase(Locale.ROOT), r[5], t, kd, uc});
+            dest.addView(rw);
+        }
+        lok = err.isEmpty();
+        dest.addView(none);
+        dest.addView(nfold);
+        tset();
+        filt();
+    }
+
+    /**
+     * Builds a warning line in the error color, w/ a copy button.
+     * @param s the raw text
+     * @return the view
+     */
+    private View warn(String s) {
+        int u = UiHelper.unit(this);
+        TextView tv = UiHelper.text(this, s, UiHelper.ERROR, false);
+        tv.setTextIsSelectable(true);
+        LinearLayout rw = UiHelper.across(this);
+        rw.setPadding(16 * u, 4 * u, 4 * u, 4 * u);
+        rw.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+        rw.addView(UiHelper.copy(this, s));
+        return rw;
+    }
+
+    /**
+     * Gives the title of a chat: the saved name, the group name, or the contact name of the one member.
+     * @param t  the thread id
+     * @param dn the stored display name
+     * @param pe the member addresses
+     * @param gp true for a group
+     * @return the title
+     */
+    private String ttl(long t, String dn, String[] pe, boolean gp) {
+        String nm = db.gv("nm:" + t);
+        if (!nm.isEmpty()) return nm;
+        if (pe.length == 0) return Cid.nz(dn);
+        if (!gp && pe.length == 1) return name(pe[0]);
+        String[] ns = new String[pe.length];
+        for (int k = 0; k < pe.length; k++) ns[k] = name(pe[k]);
+        return String.join(", ", ns);
+    }
+
+    /** Hides the rows outside the picked folder / the search text, and shows the empty line that fits. */
+    private void filt() {
+        if (box == null) return;
+        Db.Fol f = ffind(tab);
+        String q = ft.trim().toLowerCase(Locale.ROOT);
+        int n = 0, all = 0, tot = 0;
+        for (int k = 0; k < box.getChildCount(); k++) {
+            View v = box.getChildAt(k);
+            if (!(v.getTag() instanceof Object[])) continue;
+            tot++;
+            Object[] tg = (Object[]) v.getTag();
+            boolean in = f == null || f.has((Integer) tg[3], (Long) tg[2], (Integer) tg[4]);
+            if (in) all++;
+            boolean ok = in && (!srch || q.isEmpty() || ((String) tg[0]).contains(q) || mnum(ft.trim(), (String[]) tg[1]) != null);
+            v.setVisibility(ok ? View.VISIBLE : View.GONE);
+            if (ok) n++;
+        }
+        if (cwarn != null) cwarn.setVisibility(f != null && (f.ty & 12) != 0 ? View.VISIBLE : View.GONE);
+        nfold.setVisibility(f != null && all == 0 ? View.VISIBLE : View.GONE);
+        none.setText(f == null && tot == 0 && lok ? "Texts and RCS chats on this phone show here."
+                : srch && all > 0 && n == 0 && !q.isEmpty() ? "No chat matches \"" + ft.trim() + "\"." : "");
+        none.setVisibility(none.length() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    /** Draws the folder tabs w/ their unread counts. */
+    private void tset() {
+        if (ffind(tab) == null) tab = 0;
+        String[] ls = new String[fls.size() + 1];
+        long[] ids = new long[ls.length];
+        int sel = 0;
+        for (int k = 0; k < ls.length; k++) {
+            ids[k] = k == 0 ? 0 : fls.get(k - 1).id;
+            String nm = k == 0 ? "All" : fls.get(k - 1).nm;
+            Integer n = tct.get(ids[k]);
+            ls[k] = n == null || n == 0 ? nm : nm + " " + n;
+            if (ids[k] == tab) sel = k;
+        }
+        if (tbr != null && Arrays.equals(ids, tids) && UiHelper.retab(tbr, ls)) return;
+        tids = ids;
+        tbx.removeAllViews();
+        tbr = UiHelper.tabs(this, ls, sel, k -> {
+            tab = ids[k];
+            tbr = null;
+            tset();
+            filt();
+        }, k -> {
+            if (k == 0 || ids[k] == Db.FCODE) return false;
+            fedit(ids[k], INBOX);
+            return true;
+        });
+        tbx.addView(tbr);
+    }
+
+    /**
+     * Finds a folder in the last read list.
+     * @param id the folder id
+     * @return the folder, or null for All / a folder that's gone
+     */
+    private Db.Fol ffind(long id) {
+        for (Db.Fol f : fls) if (f.id == id) return f;
+        return null;
+    }
+
+    /**
+     * Finds one member that matches digits or a number prefix with a plus.
+     * @param q  the search text
+     * @param pe the member addresses
+     * @return the matched address, or null
+     */
+    private static String mnum(String q, String[] pe) {
+        String qn = q.replaceAll("[\\s().-]", "");
+        if (!qn.matches("[+]?[0-9]+")) return null;
+        boolean plus = qn.startsWith("+");
+        String dig = qn.replace("+", "");
+        for (String p : pe) {
+            String pn = p.replaceAll("[\\s().-]", "");
+            if (!pn.matches("[+]?[0-9]+")) continue;
+            if (plus ? pn.startsWith(qn) : pn.replace("+", "").contains(dig)) return p;
+        }
+        return null;
+    }
+
+    /**
+     * Formats a message date in the phone time zone: the time for today, else the date.
+     * @param ts the time in ms
+     * @return the text, empty for no date
+     */
+    private String udate(long ts) {
+        if (ts <= 0) return "";
+        if (DateUtils.isToday(ts)) return DateFormat.getTimeFormat(this).format(new java.util.Date(ts));
+        return DateUtils.formatDateTime(this, ts, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH);
+    }
+
+    /** Checks each line for new RCS messages on a worker, then reads the list again. */
+    private void pull() {
+        if (pulling) return;
+        pulling = true;
+        pl.state(true);
+        work.execute(() -> {
+            String out;
+            try {
+                out = RcsClient.pull(getApplicationContext(), db);
+            } catch (RuntimeException ex) {
+                out = ex.toString();
+            }
+            final String r = out;
+            hd.post(() -> {
+                pulling = false;
+                boolean ok = !r.isEmpty() && Arrays.stream(r.split("; "))
+                        .allMatch(s -> s.matches(".*: pull ok, [0-9]+ message\\(s\\)"));
+                perr = ok ? "" : r.isEmpty() ? "No active SIM to check for messages." : r;
+                if (vw != INBOX || isDestroyed()) return;
+                pl.state(false);
+                lrows();
+            });
+        });
+    }
+
+    /**
+     * Opens one chat.
+     * @param t the thread id
+     */
+    private void chat(long t) {
+        if (chat != null) chat.close();
+        tid = t;
+        chat = new Chat(this, this, t);
+        View v = chat.view();
+        show(CHAT, v);
+        work.execute(() -> {
+            try {
+                Notify.clear(getApplicationContext(), t);
+                RcsClient.gfill(getApplicationContext(), db, t);
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                hd.post(() -> notice("error opening chat " + t + ": " + ex));
+            }
+        });
+    }
+
+    /**
+     * Shows the new chat screen: the To field, the picked numbers, the SIM choice and contact suggestions.
+     * A forward or a share keeps its text and file in fwdText and fwdUri until the chat opens.
+     */
+    private void newChat() {
+        int u = UiHelper.unit(this);
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, fwdText != null || fwdUri != null ? "Send to" : "New chat"));
+        LinearLayout bd = UiHelper.column(this);
+        bd.setPadding(0, 0, 0, 16 * u);
+        EditText f = UiHelper.field(this, "Name or number");
+        toField = f;
+        f.setSingleLine(true);
+        f.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        f.setContentDescription("To");
+        side(bd, UiHelper.label(this, "To", f), 8);
+        side(bd, f, 4);
+        toErr = UiHelper.text(this, "", UiHelper.ERROR, false);
+        toErr.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        toErr.setVisibility(View.GONE);
+        side(bd, toErr, 4);
+        LinearLayout pk = UiHelper.column(this);
+        side(bd, pk, 8);
+        trows(pk);
+        put(bd, sims(NEW, 0, "With", this::newChat), 8, true);
+        UiHelper.Press go = UiHelper.button(this, "Start chat", null, UiHelper.PRIMARY, UiHelper.LINK, this::start);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
+        gp.topMargin = 16 * u;
+        gp.setMarginStart(16 * u);
+        bd.addView(go, gp);
+        bd.addView(UiHelper.header(this, "Suggestions"));
+        LinearLayout sg = UiHelper.column(this);
+        side(bd, sg, 0);
+        f.setOnEditorActionListener((v, a, e) -> {
+            if (a != EditorInfo.IME_ACTION_DONE) return false;
+            if (a4ck(true) != null) trows(pk);
+            return true;
+        });
+        f.addTextChangedListener(new TextWatcher() {
+            /**
+             * Does nothing.
+             * @param s the text
+             * @param a the start
+             * @param b the count of old chars
+             * @param c the count of new chars
+             */
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            /**
+             * Does nothing.
+             * @param s the text
+             * @param a the start
+             * @param b the count of old chars
+             * @param c the count of new chars
+             */
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            /**
+             * Clears the recipient error and refreshes the suggestions for the typed text.
+             * @param s the edited text
+             */
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (toErr.getVisibility() == View.VISIBLE) terr("");
+                sugq(sg, pk, s.toString().trim());
+            }
+        });
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(NEW, cl);
+        sugq(sg, pk, "");
+        f.requestFocus();
+        hd.post(() -> getSystemService(InputMethodManager.class).showSoftInput(f, 0));
+    }
+
+    /**
+     * Shows or hides the recipient error under the To field.
+     * @param s the error, or empty to hide it
+     */
+    private void terr(String s) {
+        toErr.setText(s);
+        toErr.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /**
+     * Builds one row for each picked number with a remove control.
+     * @param pk the column that holds the rows
+     */
+    private void trows(LinearLayout pk) {
+        pk.removeAllViews();
+        int u = UiHelper.unit(this);
+        for (String n : new ArrayList<>(to)) {
+            String nm = name(n);
+            LinearLayout rw = UiHelper.across(this);
+            rw.setMinimumHeight(44 * u);
+            rw.setBackground(UiHelper.box(this, UiHelper.RAISED, UiHelper.BORDER, false));
+            rw.setPadding(12 * u, 0, 0, 0);
+            String nf = Contacts.fmt(n);
+            String lb = nm.equals(nf) ? nf : nm + " " + nf;
+            rw.addView(UiHelper.line(this, lb, UiHelper.TEXT, false), new LinearLayout.LayoutParams(0, -2, 1f));
+            rw.addView(UiHelper.iconButton(this, "close", "Remove " + lb, 0, UiHelper.TEXT, () -> {
+                to.remove(n);
+                trows(pk);
+            }));
+            put(pk, rw, 4, true);
+        }
+    }
+
+    /**
+     * Normalizes one typed number.
+     * @param raw the typed text
+     * @return the number with just digits and a lead plus, or null when it is not a number of 7 to 15 digits
+     */
+    private static String a4num(String raw) {
+        String s = raw.trim();
+        String n = PhoneNumberUtils.normalizeNumber(s);
+        return s.matches("[+]?[0-9() .-]+") && n.matches("[+]?[0-9]{7,15}") ? n : null;
+    }
+
+    /**
+     * Checks the picked numbers plus the typed text, and shows the first fault under the field.
+     * @param add true to move the typed numbers into the picked list when all pass
+     * @return all numbers in order, or null on a fault
+     */
+    private ArrayList<String> a4ck(boolean add) {
+        String raw = toField.getText().toString().trim();
+        ArrayList<String> tok = new ArrayList<>();
+        for (String p : raw.split("[,;\\n]+")) if (!p.trim().isEmpty()) tok.add(p.trim());
+        if (!raw.isEmpty() && tok.isEmpty()) {
+            terr("Enter a phone number.");
+            return null;
+        }
+        ArrayList<String> all = new ArrayList<>(to);
+        all.addAll(tok);
+        if (all.isEmpty()) {
+            terr("Enter one or more phone numbers.");
+            return null;
+        }
+        ArrayList<String> out = new ArrayList<>();
+        for (String v : all) {
+            String n = a4num(v);
+            if (n == null) {
+                terr("Check " + v + ". Use 7 to 15 digits.");
+                return null;
+            }
+            if (out.contains(n)) {
+                terr("Remove or edit the duplicate number " + v + ".");
+                return null;
+            }
+            out.add(n);
+        }
+        terr("");
+        if (add && !tok.isEmpty()) {
+            to.clear();
+            to.addAll(out);
+            toField.setText("");
+        }
+        return out;
+    }
+
+    /** Opens a chat with the picked numbers and puts a forward or share in its draft. */
+    private void start() {
+        ArrayList<String> ns = a4ck(true);
+        if (ns == null) return;
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(toField.getWindowToken(), 0);
+        int sub4 = nsub;
+        String fwt4 = fwdText, fwu4 = fwdUri;
+        work.execute(() -> {
+            try {
+                long t = db.lnew(String.join(", ", ns), ns.toArray(new String[0]), false);
+                if (sub4 >= 0) db.ssb(t, sub4);
+                if (fwt4 != null || fwu4 != null) db.draft(t, fwt4 == null ? "" : fwt4, fwu4);
+                hd.post(() -> {
+                    if (vw != NEW || isDestroyed()) return;
+                    to.clear();
+                    nsub = -1;
+                    fwdText = null;
+                    fwdUri = null;
+                    chat(t);
+                });
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                hd.post(() -> notice("error starting chat with " + String.join(", ", ns) + ": " + ex));
+            }
+        });
+    }
+
+    /** Leaves the new chat screen. A non-empty list gets an Undo notice on the inbox. */
+    private void nback() {
+        if (toField != null) {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(toField.getWindowToken(), 0);
+            String tx = toField.getText().toString().trim();
+            if (!tx.isEmpty()) to.add(tx);
+        }
+        ArrayList<String> kept = new ArrayList<>(to);
+        String ft2 = fwdText, fu2 = fwdUri;
+        to.clear();
+        fwdText = null;
+        fwdUri = null;
+        inbox();
+        if (kept.isEmpty() && ft2 == null && fu2 == null) return;
+        Chat.undo(notes, "Recipient list cleared.", () -> {
+            to.addAll(kept);
+            fwdText = ft2;
+            fwdUri = fu2;
+            newChat();
+        }, () -> { });
+    }
+
+    /**
+     * Lists contact numbers that match the typed text, or all contacts when it is empty.
+     * @param sg the suggestion column
+     * @param pk the picked number column
+     * @param q  the typed text
+     */
+    private void sugq(LinearLayout sg, LinearLayout pk, String q) {
+        final int g = ++sgn;
+        if (!has(android.Manifest.permission.READ_CONTACTS)) {
+            sg.removeAllViews();
+            sg.addView(UiHelper.text(this, "Contact suggestions need the contacts permission.", UiHelper.DIM, false));
+            sg.addView(UiHelper.link(this, "Allow contacts", () ->
+                    requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS}, PERMS)));
+            return;
+        }
+        work.execute(() -> {
+            ArrayList<String[]> rs = new ArrayList<>();
+            String er = "";
+            Uri cu = q.isEmpty() ? ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                    : Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(q));
+            try (Cursor c = getContentResolver().query(cu, new String[]{
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER},
+                    null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " COLLATE LOCALIZED ASC")) {
+                if (c == null) throw new IllegalStateException("The contacts provider returned no cursor.");
+                while (c.moveToNext() && rs.size() < 60) rs.add(new String[]{Cid.nz(c.getString(0)), Cid.nz(c.getString(1))});
+            } catch (RuntimeException ex) {
+                er = ex.toString();
+            }
+            final String err = er;
+            hd.post(() -> {
+                if (g != sgn || vw != NEW || isDestroyed()) return;
+                sugs(sg, pk, rs, err, q);
+            });
+        });
+    }
+
+    /**
+     * Builds the suggestion rows. A tap adds the number to the picked list.
+     * @param sg  the suggestion column
+     * @param pk  the picked number column
+     * @param rs  each {name, number}
+     * @param err the read error, or empty
+     * @param q   the typed text
+     */
+    private void sugs(LinearLayout sg, LinearLayout pk, List<String[]> rs, String err, String q) {
+        sg.removeAllViews();
+        int u = UiHelper.unit(this);
+        if (!err.isEmpty()) {
+            sg.addView(warn("Contacts did not load: " + err));
+            return;
+        }
+        if (rs.isEmpty()) {
+            String n = a4num(q);
+            sg.addView(UiHelper.text(this, q.isEmpty() ? "Contacts with a phone number show here."
+                    : n != null ? "No contact has this number. Tap Start chat to text it."
+                    : "No contact matches \"" + q + "\".", UiHelper.DIM, false));
+            return;
+        }
+        for (String[] r : rs) {
+            String nm = r[0].isEmpty() ? r[1] : r[0];
+            LinearLayout rw = UiHelper.across(this);
+            rw.setMinimumHeight(52 * u);
+            rw.addView(UiHelper.avatar(this, nm, db.colr(r[1], nm), 40));
+            LinearLayout tx = UiHelper.column(this, UiHelper.line(this, nm, UiHelper.TEXT, false),
+                    UiHelper.line(this, r[1], UiHelper.DIM, false));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMarginStart(12 * u);
+            rw.addView(tx, lp);
+            rw.setContentDescription(nm + ", " + r[1]);
+            rw.setOnClickListener(v -> {
+                String n = a4num(r[1]);
+                if (n == null) {
+                    terr("Check " + r[1] + ". Use 7 to 15 digits.");
+                    return;
+                }
+                if (!to.contains(n)) to.add(n);
+                toField.setText("");
+                trows(pk);
+            });
+            sg.addView(rw);
+        }
+    }
+
+    /**
+     * Opens the new chat screen to send a text or a file to a picked chat.
+     * @param text the text, or empty
+     * @param uri  the file uri, or null
+     */
+    public void forward(String text, String uri) {
+        fwdText = text;
+        fwdUri = uri;
+        to.clear();
+        newChat();
+    }
+
+    /**
+     * Gives the app default SIM for new chats.
+     * @return the subscription id from Settings, else the phone default, or -1
+     */
+    private int adef() {
+        int sb = Tel.dsub(this);
+        return sb < 0 ? SubscriptionManager.getDefaultSmsSubscriptionId() : sb;
+    }
+
+    /**
+     * Gives the SIM that sends: the pinned SIM, else the app default.
+     * @param pin the pinned subscription id, or -1
+     * @return the subscription id
+     * @throws IOException when that SIM is not active
+     */
+    private int usub(int pin) throws IOException {
+        int sb = pin >= 0 ? pin : adef();
+        if (sb < 0 || getSystemService(SubscriptionManager.class).getActiveSubscriptionInfo(sb) == null) {
+            throw new IOException("Choose an active sending line.");
+        }
+        return sb;
+    }
+
+    /**
+     * Names a SIM by its phone number, or by its slot while no source gave the number yet.
+     * @param sb the subscription id
+     * @return the number, or "Unavailable SIM" when the SIM is not active
+     */
+    private String uline(int sb) {
+        SubscriptionManager sm = getSystemService(SubscriptionManager.class);
+        SubscriptionInfo in = sm.getActiveSubscriptionInfo(sb);
+        if (in == null) return "Unavailable SIM";
+        String ms = Tel.line(this, sm, getSystemService(TelephonyManager.class).createForSubscriptionId(sb), sb);
+        return ms.isEmpty() ? "Slot " + (in.getSimSlotIndex() + 1) + ", number not known yet" : ms;
+    }
+
+    /**
+     * Builds a SIM choice row.
+     * @param kind  CHAT for one chat, NEW for the new chat screen, SETTINGS for the app default
+     * @param th    the thread id for CHAT
+     * @param title the row title
+     * @param redo  draws the screen again after a change
+     * @return the row
+     */
+    private View sims(int kind, long th, String title, Runnable redo) {
+        List<SubscriptionInfo> ls;
+        try {
+            ls = getSystemService(SubscriptionManager.class).getActiveSubscriptionInfoList();
+        } catch (SecurityException ex) {
+            return UiHelper.row(this, title, "Phone access required: " + ex.getMessage(), null, null);
+        }
+        if (ls == null || ls.isEmpty()) return UiHelper.row(this, title, "No active SIM", null, null);
+        int cur = kind == CHAT ? db.sbi(th) : kind == NEW ? nsub : Tel.dsub(this);
+        ArrayList<Integer> ids = new ArrayList<>();
+        ArrayList<String> nms = new ArrayList<>();
+        ids.add(-1);
+        String def = kind == SETTINGS ? "Phone default" : "App default";
+        int ds = kind == SETTINGS ? SubscriptionManager.getDefaultSmsSubscriptionId() : adef();
+        def += ds >= 0 ? ": " + uline(ds) : " (no SIM)";
+        nms.add(def);
+        for (SubscriptionInfo in : ls) {
+            ids.add(in.getSubscriptionId());
+            nms.add(uline(in.getSubscriptionId()));
+        }
+        int ix = ids.indexOf(cur);
+        if (ix < 0) {
+            ix = ids.size();
+            ids.add(cur);
+            nms.add("Removed SIM");
+        }
+        return UiHelper.choiceRow(this, title, nms.toArray(new String[0]), ix, k -> {
+            int sb = ids.get(k);
+            if (kind == CHAT) db.ssb(th, sb);
+            else if (kind == NEW) nsub = sb;
+            else prefs().edit().putString("sub", sb < 0 ? "" : Integer.toString(sb)).apply();
+            redo.run();
+        });
+    }
+
+    /**
+     * Gives a copy of a choice list with the client wording "automagic" in place of "automatic".
+     * @param src the list
+     * @return the copy
+     */
+    private static String[] magic(String[] src) {
+        String[] out = src.clone();
+        for (int k = 0; k < out.length; k++) out[k] = magic(out[k]);
+        return out;
+    }
+
+    /**
+     * Swaps "automatic" for "automagic" in client text, in each form.
+     * @param s the text
+     * @return the text with the client wording
+     */
+    private static String magic(String s) {
+        return "Auto".equals(s) ? "Automagic" : s.replace("utomatic", "utomagic");
+    }
+
+    /** Shows Settings. */
+    private void settings() {
+        SharedPreferences sp = prefs();
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, "Settings"));
+        LinearLayout bd = UiHelper.column(this);
+        bd.addView(UiHelper.switchRow(this, "Send read receipts", Tgm.rcon(this, 2, ""), v -> Tgm.rcst(this, 2, "", v)));
+        bd.addView(UiHelper.switchRow(this, "Send typing indicators", Tgm.typingGlobal(this, true), v -> Tgm.typingSet(this, true, v)));
+        bd.addView(UiHelper.switchRow(this, "Receive typing indicators", Tgm.typingGlobal(this, false), v -> Tgm.typingSet(this, false, v)));
+        bd.addView(UiHelper.header(this, "SIM cards"));
+        LinearLayout sims = UiHelper.column(this);
+        sims.addView(UiHelper.row(this, "Checking SIM cards", null, null, null));
+        bd.addView(sims);
+        bd.addView(sims(SETTINGS, 0, "New chats use", this::settings));
+        int bp = getSystemService(NotificationManager.class).getBubblePreference();
+        bd.addView(UiHelper.row(this, "Chat bubbles", bp == NotificationManager.BUBBLE_PREFERENCE_ALL ? "All chats"
+                : bp == NotificationManager.BUBBLE_PREFERENCE_SELECTED ? "Selected chats" : "Off",
+                UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), () -> startActivity(bubbles())));
+        bd.addView(UiHelper.row(this, "Sticker packs", null, UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), this::stickers));
+        bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false), v -> {
+            sp.edit().putBoolean("norcs", !v).apply();
+            RcsKeep.start(getApplicationContext());
+            if (v && RcsKeep.need(this)) rcsPage();
+            else settings();
+        }));
+        bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)", sp.getBoolean(RcsAuto.AFB, false), v -> {
+            sp.edit().putBoolean(RcsAuto.AFB, v).apply();
+            RcsAuto.plan(getApplicationContext(), db);
+        }));
+        side(bd, UiHelper.text(this, "Text messages (SMS) aren't end-to-end encrypted and don't preserve media clarity. "
+                + "Carrier charges may apply.", UiHelper.WARNING, false), 0);
+        bd.addView(UiHelper.row(this, "Folders", null, chev(), this::flist));
+        bd.addView(UiHelper.header(this, "Privacy"));
+        bd.addView(UiHelper.switchRow(this, "Spoof device identifiers", Tel.spoofOn(this), v -> Tel.setSpoof(this, v)));
+        bd.addView(UiHelper.header(this, "Look"));
+        String fk = sp.getString("font", "px");
+        bd.addView(UiHelper.row(this, "Font", fk.equals("sys") ? "System font" : fk.equals("file") ? sp.getString("fontn", "Custom font") : "Pixel Operator",
+                UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), this::fpick));
+        bd.addView(UiHelper.divider(this));
+        bd.addView(UiHelper.header(this, "Advanced"));
+        boolean adv = sp.getBoolean("adv", false);
+        bd.addView(UiHelper.switchRow(this, "Show advanced options", adv, v -> {
+            sp.edit().putBoolean("adv", v).apply();
+            settings();
+        }));
+        if (adv) bd.addView(UiHelper.row(this, "Advanced options", null,
+                UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), () -> advanced(sect)));
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(SETTINGS, cl);
+        lines(sims);
+    }
+
+    /**
+     * Builds the dim chevron for the end of a row.
+     * @return the glyph view
+     */
+    private View chev() {
+        return UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1);
+    }
+
+    /**
+     * Sets the value text on a row from {@link UiHelper#row} that has a value.
+     * @param rw the row
+     * @param s  the new value
+     */
+    private static void rv(LinearLayout rw, String s) {
+        ((TextView) rw.getChildAt(1)).setText(s);
+    }
+
+    /** Shows the folder list w/ move controls and the add button. */
+    private void flist() {
+        int u = UiHelper.unit(this);
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, "Folders"));
+        LinearLayout bd = UiHelper.column(this);
+        ArrayList<Db.Fol> ls = db.fols();
+        int nu = (int) ls.stream().filter(x -> x.id != Db.FCODE).count();
+        for (int k = 0; k < ls.size(); k++) {
+            Db.Fol f = ls.get(k);
+            if (f.id == Db.FCODE) {
+                bd.addView(UiHelper.row(this, f.nm, null, chev(), () -> fedit(Db.FCODE, FOLD)));
+                continue;
+            }
+            LinearLayout rw = UiHelper.across(this);
+            rw.setMinimumHeight(52 * u);
+            rw.setPadding(16 * u, 0, 4 * u, 0);
+            rw.setOnClickListener(v -> fedit(f.id, FOLD));
+            rw.setContentDescription(f.nm + ", edit folder");
+            rw.addView(UiHelper.line(this, f.nm, UiHelper.TEXT, true), new LinearLayout.LayoutParams(0, -2, 1f));
+            UiHelper.Press up = UiHelper.iconButton(this, "up", "Move up", 0, UiHelper.TEXT, () -> fmove(f.id, -1));
+            up.setEnabled(k > 0);
+            UiHelper.Press dn = UiHelper.iconButton(this, "down", "Move down", 0, UiHelper.TEXT, () -> fmove(f.id, 1));
+            dn.setEnabled(k < nu - 1);
+            rw.addView(up);
+            rw.addView(dn);
+            bd.addView(rw);
+        }
+        LinearLayout ab = UiHelper.column(this);
+        ab.setPadding(16 * u, 16 * u, 16 * u, 16 * u);
+        put(ab, UiHelper.button(this, "Add folder", null, UiHelper.PRIMARY, UiHelper.LINK, () -> fedit(0, FOLD)), 0, false);
+        bd.addView(ab);
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(FOLD, cl);
+    }
+
+    /**
+     * Moves a user folder a spot in the bar, then draws the list again.
+     * @param id the folder id
+     * @param dr -1 for up, 1 for down
+     */
+    private void fmove(long id, int dr) {
+        try {
+            db.fmov(id, dr);
+        } catch (IndexOutOfBoundsException | android.database.SQLException ex) {
+            notice("error moving folder: " + ex);
+            return;
+        }
+        flist();
+    }
+
+    /**
+     * Opens the folder editor on a working copy.
+     * @param id the folder id, 0 for a new folder
+     * @param fr the screen Back returns to, {@code INBOX} or {@code FOLD}
+     */
+    private void fedit(long id, int fr) {
+        Db.Fol f = id == 0 ? new Db.Fol() : db.fol(id);
+        if (f == null) {
+            notice("error opening folder: folder " + id + " is gone");
+            return;
+        }
+        efr = fr;
+        fcp = f;
+        fnm = null;
+        fdraw();
+    }
+
+    /** Draws the folder editor from the working copy. */
+    private void fdraw() {
+        int u = UiHelper.unit(this);
+        Db.Fol f = fcp;
+        boolean cd = f.id == Db.FCODE;
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, f.id == 0 ? "New folder" : "Edit folder"));
+        LinearLayout bd = UiHelper.column(this);
+        bd.setPadding(0, 0, 0, 24 * u);
+        if (cd) {
+            fnm = null;
+            bd.addView(UiHelper.row(this, "Name", f.nm, null, null));
+        } else {
+            fnm = UiHelper.field(this, "Folder name");
+            fnm.setSingleLine(true);
+            fnm.setText(f.nm);
+            side(bd, UiHelper.label(this, "Name", fnm), 8);
+            side(bd, fnm, 4);
+        }
+        ferr = UiHelper.text(this, "", UiHelper.ERROR, false);
+        ferr.setVisibility(View.GONE);
+        side(bd, ferr, 4);
+        bd.addView(UiHelper.header(this, "Chat types"));
+        for (int k = 0; k < Db.FTN.length; k++) {
+            int b = 1 << k;
+            bd.addView(UiHelper.switchRow(this, Db.FTN[k], (f.ty & b) != 0, v -> f.ty = v ? f.ty | b : f.ty & ~b));
+        }
+        bd.addView(UiHelper.header(this, "Chats"));
+        LinearLayout[] cr = new LinearLayout[2];
+        cr[0] = UiHelper.row(this, "Add chats", cnt(f.inc), chev(), () -> cpick(true, cr[0], cr[1]));
+        cr[1] = UiHelper.row(this, "Leave out chats", cnt(f.exc), chev(), () -> cpick(false, cr[0], cr[1]));
+        bd.addView(cr[0]);
+        bd.addView(cr[1]);
+        bd.addView(UiHelper.header(this, "Notifications"));
+        LinearLayout[] nr = new LinearLayout[3];
+        nr[0] = UiHelper.row(this, "Alert", AN[f.al], chev(), () -> opick(nr[0]));
+        nr[1] = UiHelper.row(this, "Quiet hours", qtx(f), chev(), () -> qpick(nr[1]));
+        nr[2] = UiHelper.row(this, "Always alert for words", wtx(f), chev(), () -> wpick(nr[2]));
+        bd.addView(nr[0]);
+        bd.addView(UiHelper.row(this, "Sound and vibration", "Phone settings", chev(), this::fsnd));
+        bd.addView(nr[1]);
+        bd.addView(nr[2]);
+        bd.addView(mrow("Mute for a time", f.mu, v -> f.mu = v));
+        bd.addView(UiHelper.switchRow(this, "Only unread chats", f.unr, v -> f.unr = v));
+        LinearLayout ac = UiHelper.across(this);
+        ac.setPadding(16 * u, 16 * u, 16 * u, 0);
+        ac.addView(UiHelper.button(this, "Save", null, UiHelper.PRIMARY, UiHelper.LINK, () -> {
+            if (fsave()) fdone();
+        }));
+        if (!cd && f.id != 0) {
+            UiHelper.Press dl = UiHelper.link(this, "Delete folder", this::fdelx);
+            dl.setTextColor(new android.content.res.ColorStateList(new int[][]{
+                    {android.R.attr.state_pressed}, {}}, new int[]{UiHelper.TEXT, UiHelper.ERROR}));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginStart(16 * u);
+            ac.addView(dl, lp);
+        }
+        bd.addView(ac);
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(FEDIT, cl);
+    }
+
+    /**
+     * Writes the working copy and its notification channels.
+     * @return true when the folder got saved, false on a missing name / a write error
+     */
+    private boolean fsave() {
+        if (fnm != null) fcp.nm = fnm.getText().toString().trim();
+        if (fcp.nm.isEmpty()) {
+            ferr.setText("Give the folder a name.");
+            ferr.setVisibility(View.VISIBLE);
+            return false;
+        }
+        ferr.setVisibility(View.GONE);
+        try {
+            db.fput(fcp);
+        } catch (android.database.SQLException ex) {
+            notice("error saving folder: " + ex);
+            return false;
+        }
+        Notify.fch(this, fcp, false);
+        return true;
+    }
+
+    /** Opens the phone sound and vibration settings for the folder channel, w/ a new folder saved first. */
+    private void fsnd() {
+        boolean nw = fcp.id == 0;
+        if (nw && !fsave()) return;
+        String ch = Notify.fch(this, db.fol(fcp.id), false);
+        if (nw) fdraw();
+        try {
+            startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, ch));
+        } catch (android.content.ActivityNotFoundException ex) {
+            notice("error opening sound settings: " + ex);
+        }
+    }
+
+    /** Leaves the folder editor w/o saving and opens the screen it came from. */
+    private void fdone() {
+        fcp = null;
+        fnm = null;
+        ferr = null;
+        if (efr == INBOX) inbox();
+        else flist();
+    }
+
+    /** Deletes the edited folder and its channels at once, w/ an Undo notice for 10 secs. */
+    private void fdelx() {
+        Db.Fol bk = db.fol(fcp.id);
+        if (bk == null) {
+            notice("error deleting folder: folder " + fcp.id + " is gone");
+            return;
+        }
+        try {
+            db.fdel(bk.id);
+        } catch (android.database.SQLException ex) {
+            notice("error deleting folder: " + ex);
+            return;
+        }
+        Notify.fdrop(this, bk);
+        boolean pk = tab == bk.id;
+        fdone();
+        UiHelper.notice(notes, "Deleted the " + bk.nm + " folder", "Undo", () -> {
+            try {
+                db.fput(bk);
+            } catch (android.database.SQLException ex) {
+                notice("error restoring folder: " + ex);
+                return;
+            }
+            Notify.fch(this, bk, false);
+            if (pk) tab = bk.id;
+            if (vw == INBOX) lrows();
+            else if (vw == FOLD) flist();
+        }, "Close", 10000);
+    }
+
+    /**
+     * Gives the row value for a chat list.
+     * @param st the thread ids
+     * @return "None", "1 chat", or the count of chats
+     */
+    private static String cnt(HashSet<Long> st) {
+        return st.isEmpty() ? "None" : st.size() == 1 ? "1 chat" : st.size() + " chats";
+    }
+
+    /**
+     * Formats a time of day in the phone format.
+     * @param m the minutes after midnight
+     * @return the time, for example 10:00 PM
+     */
+    private String hm(int m) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.clear();
+        c.set(java.util.Calendar.HOUR_OF_DAY, m / 60);
+        c.set(java.util.Calendar.MINUTE, m % 60);
+        return DateFormat.getTimeFormat(this).format(c.getTime());
+    }
+
+    /**
+     * Gives the row value for the quiet hours of a folder.
+     * @param f the folder
+     * @return "Off", or the start and end times
+     */
+    private String qtx(Db.Fol f) {
+        return f.qon ? hm(f.qs) + " to " + hm(f.qe) : "Off";
+    }
+
+    /**
+     * Gives the row value for the alert words of a folder.
+     * @param f the folder
+     * @return "None", or the comma list
+     */
+    private static String wtx(Db.Fol f) {
+        return f.wd.isEmpty() ? "None" : f.wd;
+    }
+
+    /**
+     * Gives the row value for a mute.
+     * @param v 0 for none, -1 for until it's turned back on, else the end time in ms
+     * @return "Off", "Until I turn it back on", or the end time
+     */
+    private String mtx(long v) {
+        if (v == -1) return MO[4];
+        if (!Db.muo(v, System.currentTimeMillis())) return MO[0];
+        return "Until " + DateUtils.formatDateTime(this, v, DateUtils.FORMAT_SHOW_TIME
+                | (DateUtils.isToday(v) ? 0 : DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_ABBREV_WEEKDAY));
+    }
+
+    /**
+     * Builds a mute row w/ its choice list.
+     * @param title the row title, also the list title
+     * @param cur   the stored mute, 0 for none, -1 for until it's turned back on, else the end time in ms
+     * @param set   runs with the new mute value
+     * @return the row
+     */
+    private LinearLayout mrow(String title, long cur, LongConsumer set) {
+        long[] cv = {cur};
+        LinearLayout[] rw = new LinearLayout[1];
+        rw[0] = UiHelper.row(this, title, mtx(cur), chev(), () -> UiHelper.choose(this, title, MO,
+                cv[0] == -1 ? 4 : Db.muo(cv[0], System.currentTimeMillis()) ? -1 : 0, k -> {
+                    cv[0] = k == 0 ? 0 : k == 4 ? -1 : System.currentTimeMillis() + MS[k];
+                    set.accept(cv[0]);
+                    rv(rw[0], mtx(cv[0]));
+                }));
+        return rw[0];
+    }
+
+    /**
+     * Shows the alert choices for the edited folder: Sound, Silent, and No notifications.
+     * @param rw the Alert row, which gets the new value
+     */
+    private void opick(LinearLayout rw) {
+        Db.Fol f = fcp;
+        int u = UiHelper.unit(this);
+        LinearLayout ls = UiHelper.column(this);
+        final android.app.Dialog[] dl = new android.app.Dialog[1];
+        for (int k = 0; k < AN.length; k++) {
+            final int ix = k;
+            LinearLayout it = UiHelper.column(this);
+            it.setPadding(16 * u, 8 * u, 16 * u, 8 * u);
+            it.setMinimumHeight(44 * u);
+            it.setGravity(Gravity.CENTER_VERTICAL);
+            boolean on = k == f.al;
+            it.addView(UiHelper.text(this, AN[k], on ? UiHelper.LINK : UiHelper.TEXT, on));
+            it.addView(UiHelper.line(this, AD[k], UiHelper.DIM, false));
+            it.setContentDescription(AN[k] + ", " + AD[k]);
+            if (on) it.setStateDescription("Chosen");
+            it.setOnClickListener(v -> {
+                dl[0].dismiss();
+                f.al = ix;
+                rv(rw, AN[ix]);
+            });
+            ls.addView(it, new LinearLayout.LayoutParams(-1, -2));
+        }
+        dl[0] = UiHelper.panel(this, "Alert", ls, new String[0], n -> true);
+    }
+
+    /**
+     * Shows the quiet hours panel for the edited folder.
+     * @param rw the Quiet hours row, which gets the new value when the panel closes
+     */
+    private void qpick(LinearLayout rw) {
+        Db.Fol f = fcp;
+        String[] hs = new String[24];
+        for (int k = 0; k < 24; k++) hs[k] = hm(k * 60);
+        LinearLayout bx = UiHelper.column(this);
+        LinearLayout sw = UiHelper.switchRow(this, "Silent between these times", f.qon, v -> f.qon = v);
+        LinearLayout[] se = new LinearLayout[2];
+        se[0] = UiHelper.row(this, "Start", hm(f.qs), chev(), () -> UiHelper.choose(this, "Start", hs,
+                f.qs % 60 == 0 ? f.qs / 60 : -1, k -> {
+                    f.qs = k * 60;
+                    rv(se[0], hm(f.qs));
+                }));
+        se[1] = UiHelper.row(this, "End", hm(f.qe), chev(), () -> UiHelper.choose(this, "End", hs,
+                f.qe % 60 == 0 ? f.qe / 60 : -1, k -> {
+                    f.qe = k * 60;
+                    rv(se[1], hm(f.qe));
+                }));
+        for (LinearLayout r : new LinearLayout[]{sw, se[0], se[1]}) {
+            r.setPadding(0, 0, 0, 0);
+            bx.addView(r);
+        }
+        UiHelper.panel(this, "Quiet hours", bx, new String[]{"Done"}, k -> true)
+                .setOnDismissListener(d -> rv(rw, qtx(f)));
+    }
+
+    /**
+     * Opens the alert words panel for the edited folder.
+     * @param rw the Always alert for words row, which gets the new value
+     */
+    private void wpick(LinearLayout rw) {
+        Db.Fol f = fcp;
+        EditText ed = UiHelper.field(this, "urgent, help");
+        ed.setSingleLine(true);
+        ed.setText(f.wd);
+        ed.setSelection(ed.length());
+        LinearLayout bx = UiHelper.column(this, UiHelper.label(this, "Words, split by commas", ed), ed);
+        UiHelper.panel(this, "Always alert for words", bx, new String[]{"Save", "Cancel"}, k -> {
+            if (k == 0) {
+                StringBuilder sb = new StringBuilder();
+                for (String w : ed.getText().toString().split(",")) {
+                    if (!w.trim().isEmpty()) sb.append(sb.length() == 0 ? "" : ", ").append(w.trim());
+                }
+                f.wd = sb.toString();
+                rv(rw, wtx(f));
+            }
+            return true;
+        });
+        ed.requestFocus();
+    }
+
+    /**
+     * Reads the chat list on a worker, then opens the pick list for the added / left-out chats.
+     * @param in true for the added chats, false for the left-out chats
+     * @param ra the Add chats row
+     * @param rx the Leave out chats row
+     */
+    private void cpick(boolean in, LinearLayout ra, LinearLayout rx) {
+        Db.Fol f = fcp;
+        work.execute(() -> {
+            ArrayList<Object[]> ls = new ArrayList<>();
+            String er;
+            boolean ok = true;
+            try (Cursor rs = db.thrs()) {
+                er = Cid.nz(rs.getExtras().getString("error"));
+                if (!er.isEmpty()) er = "Phone message history did not load: " + er;
+                while (rs.moveToNext()) {
+                    String ms = Cid.nz(rs.getString(10));
+                    String[] pe = ms.isEmpty() ? new String[0] : ms.split("\u001f", -1);
+                    long t = rs.getLong(0);
+                    ls.add(new Object[]{t, ttl(t, rs.getString(1), pe, !rs.isNull(6) && rs.getInt(6) == 1)});
+                }
+            } catch (RuntimeException ex) {
+                er = "error reading chats: " + ex;
+                ok = false;
+            }
+            String e2 = er;
+            boolean o2 = ok;
+            hd.post(() -> {
+                if (vw != FEDIT || fcp != f || isDestroyed()) return;
+                if (!e2.isEmpty()) notice(e2);
+                if (o2) cpanel(f, in, ls, ra, rx);
+            });
+        });
+    }
+
+    /**
+     * Shows the pick list of chats w/ a check mark on each chosen chat.
+     * @param f  the edited folder
+     * @param in true for the added chats, false for the left-out chats
+     * @param ls each {tid, title}
+     * @param ra the Add chats row, which gets the new count when the list closes
+     * @param rx the Leave out chats row, which gets the new count when the list closes
+     */
+    private void cpanel(Db.Fol f, boolean in, List<Object[]> ls, LinearLayout ra, LinearLayout rx) {
+        int u = UiHelper.unit(this);
+        HashSet<Long> st = in ? f.inc : f.exc, ot = in ? f.exc : f.inc;
+        LinearLayout bx = UiHelper.column(this);
+        for (Object[] c : ls) {
+            long t = (Long) c[0];
+            String nm = (String) c[1];
+            LinearLayout it = UiHelper.across(this);
+            it.setMinimumHeight(44 * u);
+            it.addView(UiHelper.line(this, nm, UiHelper.TEXT, false), new LinearLayout.LayoutParams(0, -2, 1f));
+            View ck = UiHelper.glyphView(this, "done", UiHelper.LINK, 1);
+            ((LinearLayout.LayoutParams) ck.getLayoutParams()).setMarginStart(8 * u);
+            ck.setVisibility(st.contains(t) ? View.VISIBLE : View.INVISIBLE);
+            it.addView(ck);
+            it.setContentDescription(nm);
+            it.setStateDescription(st.contains(t) ? "Chosen" : "Not chosen");
+            it.setOnClickListener(v -> {
+                boolean on = !st.contains(t);
+                if (on) {
+                    st.add(t);
+                    ot.remove(t);
+                } else {
+                    st.remove(t);
+                }
+                ck.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+                it.setStateDescription(on ? "Chosen" : "Not chosen");
+            });
+            bx.addView(it, new LinearLayout.LayoutParams(-1, -2));
+        }
+        if (ls.isEmpty()) bx.addView(UiHelper.text(this, "Texts and RCS chats on this phone show here.", UiHelper.DIM, false));
+        UiHelper.panel(this, in ? "Add chats" : "Leave out chats", bx, new String[]{"Done"}, k -> true)
+                .setOnDismissListener(d -> {
+                    rv(ra, cnt(f.inc));
+                    rv(rx, cnt(f.exc));
+                });
+    }
+
+    /**
+     * Reads each SIM and its RCS state on a worker, then builds one row per SIM.
+     * A SIM that is not registered gets a Register chip.
+     * @param dest the SIM column
+     */
+    private void lines(LinearLayout dest) {
+        Context ap = getApplicationContext();
+        work.execute(() -> {
+            ArrayList<String[]> rs = new ArrayList<>();
+            String er = "";
+            try {
+                List<SubscriptionInfo> ls = getSystemService(SubscriptionManager.class).getActiveSubscriptionInfoList();
+                if (ls != null) for (SubscriptionInfo in : ls) {
+                    int sb = in.getSubscriptionId();
+                    rs.add(new String[]{uline(sb), RcsKeep.status(ap, sb), Integer.toString(sb)});
+                }
+            } catch (RuntimeException ex) {
+                er = ex.toString();
+            }
+            final String err = er;
+            hd.post(() -> {
+                if (vw != SETTINGS || isDestroyed()) return;
+                dest.removeAllViews();
+                if (!err.isEmpty()) dest.addView(warn("SIM cards did not load: " + err));
+                else if (rs.isEmpty()) dest.addView(UiHelper.row(this, "No active SIM", null, null, null));
+                boolean off = prefs().getBoolean("norcs", false);
+                for (String[] r : rs) {
+                    String st = off ? "RCS is off" : r[1];
+                    boolean reg = st.startsWith("Registered") || st.startsWith("Registering")
+                            || st.equals(RcsKeep.NONUM) || off;
+                    int sb = Integer.parseInt(r[2]);
+                    View end = reg ? null : UiHelper.chip(this, "Register", RCS_FILL, RCS_LIGHT, () -> {
+                        if (RcsKeep.blk(this, RcsClient.tsb(this, sb).msis)) {
+                            rcsPage();
+                            return;
+                        }
+                        if (Dcl.blocked(this)) {
+                            dclPage();
+                            return;
+                        }
+                        Context ac = getApplicationContext();
+                        work.execute(() -> {
+                            try {
+                                RcsKeep.register(ac, sb);
+                            } catch (RuntimeException ex) {
+                                hd.post(() -> notice("error registering sub " + sb + ": " + ex));
+                                return;
+                            }
+                            hd.post(() -> {
+                                if (vw == SETTINGS && !isDestroyed()) settings();
+                            });
+                        });
+                    });
+                    boolean fl = st.startsWith(RcsKeep.FAIL);
+                    dest.addView(UiHelper.row(this, r[0], fl ? RcsKeep.FAIL.substring(0, RcsKeep.FAIL.length() - 2) : st, end, null));
+                    if (fl) dest.addView(warn(st.substring(RcsKeep.FAIL.length())));
+                }
+            });
+        });
+    }
+
+    /** Shows the sticker pack screen. */
+    private void stickers() {
+        show(STICKERS, Stickers.screen(this, this::back));
+    }
+
+    /**
+     * Shows the advanced options.
+     * @param last the last result text, or empty
+     */
+    private void advanced(String last) {
+        int u = UiHelper.unit(this);
+        SharedPreferences sp = prefs();
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, "Advanced"));
+        LinearLayout bd = UiHelper.column(this);
+        bd.setPadding(0, 0, 0, 16 * u);
+        res = UiHelper.text(this, last, UiHelper.TEXT, false);
+        res.setTextIsSelectable(true);
+        res.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        res.setBackground(UiHelper.box(this, UiHelper.RAISED, UiHelper.DIVIDER, false));
+        res.setPadding(12 * u, 8 * u, 12 * u, 8 * u);
+        res.setVisibility(last.isEmpty() ? View.GONE : View.VISIBLE);
+        bd.addView(UiHelper.header(this, "Receipts"));
+        bd.addView(UiHelper.switchRow(this, "Send delivered receipts", Tgm.rcon(this, 1, ""), v -> Tgm.rcst(this, 1, "", v)));
+        side(bd, UiHelper.text(this, "Off: a message from Google Messages can show twice. The sender sees it as not "
+                + "delivered, and their app can send it again by SMS.", UiHelper.WARNING, false), 0);
+        bd.addView(UiHelper.switchRow(this, "Receive delivered receipts", Tgm.rcon(this, 3, ""), v -> Tgm.rcst(this, 3, "", v)));
+        side(bd, UiHelper.text(this, "Off: your sent messages stay at Sent.", UiHelper.WARNING, false), 0);
+        bd.addView(UiHelper.switchRow(this, "Per chat delivered receipts", sp.getBoolean(Tgm.RCPC, false),
+                v -> sp.edit().putBoolean(Tgm.RCPC, v).apply()));
+        bd.addView(UiHelper.divider(this));
+        side(bd, res, 8);
+        side(bd, UiHelper.text(this, "Register sends an SMS code. Number check sends one SMS to a short "
+                + "code and refuses a third run in a short window.", UiHelper.WARNING, false), 8);
+        EditText cd = UiHelper.field(this, "Six digit code");
+        cd.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        EditText pn = UiHelper.field(this, "Phone number");
+        pn.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        grp(bd, "Registration", chip("Register", "reg", null), chip("Renew", "refresh", null));
+        bd.addView(UiHelper.switchRow(this, "Skip the Google instance ID", sp.getBoolean("noiid", false),
+                v -> sp.edit().putBoolean("noiid", v).apply()));
+        bd.addView(UiHelper.switchRow(this, "Send the RCS feature tags", sp.getBoolean("ftags", true),
+                v -> sp.edit().putBoolean("ftags", v).apply()));
+        side(bd, UiHelper.label(this, "Code from SMS", cd), 16);
+        side(bd, cd, 4);
+        grp(bd, null, chip("Verify code", "verify", cd));
+        side(bd, UiHelper.label(this, "Any phone number", pn), 16);
+        side(bd, pn, 4);
+        grp(bd, null, UiHelper.chip(this, "Look up", UiHelper.RAISED, UiHelper.BORDER, () -> {
+            String ad = pn.getText().toString().trim();
+            run("Look up", () -> RcsClient.tinf(getApplicationContext(), ad));
+        }), chip("Fetch their keys", "gpk", pn));
+        grp(bd, "Keys and messages", chip("Publish my keys", "spk", null), chip("Check for new", "pull", null));
+        grp(bd, "Number check", chip("Number check", "cns", null), chip("Drop number check", "cnsclr", null));
+        grp(bd, "Reset", chip("Drop registration", "clear", null),
+                chip("Delete keys", "wipe", null), chip("Turn off RCS on server", "acsoff", null));
+        grp(bd, "Group encryption", chip("RCS sign-in", "rreg", null),
+                chip("RCS record sign-in", "rregr", null), chip("Refresh RCS config", "prov", null),
+                chip("Get certificate", "cert", pn),
+                chip("Publish packages", "mlsup", null), chip("Claim packages", "mlscl", pn),
+                chip("Send MLS test", "mlsgo", pn));
+        grp(bd, "Details", UiHelper.chip(this, "Advanced info", UiHelper.RAISED, UiHelper.BORDER, this::info),
+                UiHelper.chip(this, "Generate dump", UiHelper.RAISED, UiHelper.BORDER, () -> {
+                    Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/zip")
+                            .putExtra(Intent.EXTRA_TITLE, "messages-dump-" + System.currentTimeMillis() / 1000L + ".zip");
+                    startActivityForResult(it, DUMP);
+                }),
+                UiHelper.chip(this, "Technical details", UiHelper.RAISED, UiHelper.BORDER,
+                () -> run("Technical details", () -> RcsClient.state(getApplicationContext()))), chip("Restore a token", "seed", null));
+        java.util.List<android.telephony.SubscriptionInfo> sl = getSystemService(SubscriptionManager.class).getActiveSubscriptionInfoList();
+        if (sl != null && !sl.isEmpty()) {
+            View[] tv = new View[sl.size()];
+            for (int k = 0; k < tv.length; k++) {
+                int sub = sl.get(k).getSubscriptionId();
+                tv[k] = UiHelper.chip(this, "SIM " + (sl.get(k).getSimSlotIndex() + 1), UiHelper.RAISED, UiHelper.BORDER, () -> ts43(sub));
+            }
+            grp(bd, "Carrier sign-in test (TS.43)", tv);
+        }
+        bd.addView(UiHelper.switchRow(this, "Debug logs", sp.getBoolean("logs", false), v -> {
+            sp.edit().putBoolean("logs", v).apply();
+            RcsClient.LOGS = v;
+            UiHelper.LOGS = v;
+            Push.poke(this);
+        }));
+        put(bd, UiHelper.choiceRow(this, "Default transport", magic(Db.XN), sp.getInt("defmode", Db.AUTO),
+                k -> sp.edit().putInt("defmode", k).apply()), 16, true);
+        caps(bd, "Sign-in features, fixed after Register", "cap16", RcsClient.XV, RcsClient.XN, Tgm.C16);
+        caps(bd, "Device features, first list", "cap09", RcsClient.FV, RcsClient.FN, new long[0]);
+        caps(bd, "Device features, second list", "cap30", RcsClient.FV, RcsClient.FN, new long[0]);
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(ADV, cl);
+    }
+
+    /**
+     * Adds a full width view to a column with a gap above it and the row inset on both sides.
+     * @param cl  the column
+     * @param v   the view
+     * @param gap the gap in style pixels
+     */
+    private void side(LinearLayout cl, View v, int gap) {
+        int u = UiHelper.unit(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = gap * u;
+        lp.setMarginStart(16 * u);
+        lp.setMarginEnd(16 * u);
+        cl.addView(v, lp);
+    }
+
+    /**
+     * Adds an optional header and the action chips, which wrap onto more lines when needed.
+     * @param bd   the column
+     * @param head the header, or null
+     * @param cs   the chips
+     */
+    private void grp(LinearLayout bd, String head, View... cs) {
+        if (head != null) bd.addView(UiHelper.header(this, head));
+        UiHelper.Flow fw = new UiHelper.Flow(this, 8);
+        for (View c : cs) fw.addView(c);
+        side(bd, fw, head == null ? 8 : 4);
+    }
+
+    /**
+     * Builds a chip that runs one RcsClient action and shows the result in the result box.
+     * @param label the chip text
+     * @param a     the action name
+     * @param arg   the field that holds the argument, or null
+     * @return the chip
+     */
+    private View chip(String label, String a, EditText arg) {
+        return UiHelper.chip(this, label, UiHelper.RAISED, UiHelper.BORDER, () -> {
+            String p = arg == null ? "" : arg.getText().toString().trim();
+            Context ap = getApplicationContext();
+            run(label, () -> {
+                if (RcsClient.mkds(a)) return RcsClient.mrun(ap, a, p, "");
+                RcsClient.SUB = "";
+                return RcsClient.act(ap, a, p);
+            });
+        });
+    }
+
+    /**
+     * Runs one advanced task on a worker and puts its raw result in the result box.
+     * @param label the task name
+     * @param job   the task
+     */
+    private void run(String label, java.util.function.Supplier<String> job) {
+        res.setVisibility(View.VISIBLE);
+        res.setText(label + ": running");
+        res.setTextColor(UiHelper.DIM);
+        work.execute(() -> {
+            String out;
+            try {
+                out = job.get();
+            } catch (RuntimeException ex) {
+                out = ex.toString();
+            }
+            final String r = label + ": " + out;
+            hd.post(() -> {
+                sect = r;
+                if (vw != ADV || isDestroyed()) return;
+                res.setText(r);
+                res.setTextColor(UiHelper.TEXT);
+            });
+        });
+    }
+
+    /**
+     * Adds one switch per capability value. Each switch edits a stored comma list.
+     * @param bd   the column
+     * @param head the header
+     * @param key  the setting key
+     * @param vs   the values
+     * @param ns   the names
+     * @param def  the list while the setting is absent
+     */
+    private void caps(LinearLayout bd, String head, String key, long[] vs, String[] ns, long[] def) {
+        bd.addView(UiHelper.header(this, head));
+        for (int k = 0; k < vs.length; k++) {
+            long v = vs[k];
+            boolean on = Arrays.stream(Tgm.cvals(key, def)).anyMatch(x -> x == v);
+            bd.addView(UiHelper.switchRow(this, ns[k], on, set -> {
+                StringBuilder sb = new StringBuilder();
+                for (long x : Tgm.cvals(key, def)) if (x != v) sb.append(sb.length() == 0 ? "" : ",").append(x);
+                if (set) sb.append(sb.length() == 0 ? "" : ",").append(v);
+                prefs().edit().putString(key, sb.toString()).apply();
+            }));
+        }
+    }
+
+    /**
+     * Shows the chat details.
+     * @param t the thread id
+     */
+    public void details(long t) {
+        if (chat != null) chat.close();
+        chat = null;
+        tid = t;
+        final int g = ++dgn;
+        int side = 64 * UiHelper.unit(this);
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, "Details"));
+        LinearLayout bd = UiHelper.column(this);
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(DETAILS, cl);
+        work.execute(() -> {
+            Dv dv = new Dv();
+            String er = null;
+            try {
+                dv.ad = Cid.nz(db.addr(t));
+                dv.pe = db.drec(t);
+                dv.gp = db.grp(t);
+                dv.nm = title(t);
+                boolean one = !dv.gp && dv.pe.length == 1;
+                dv.fc = one ? db.colr(dv.pe[0], dv.nm) : Chat.fill(dv.nm);
+                Uri pu = one ? photo(dv.pe[0]) : null;
+                if (pu != null) {
+                    try {
+                        dv.ph = Chat.decode(this, pu, side);
+                    } catch (IOException ex) {
+                        dv.perr = "Contact photo not loaded: " + ex.getMessage();
+                    }
+                }
+                dv.tys = Tgm.typingOn(this, true, t);
+                dv.tyr = Tgm.typingOn(this, false, t);
+                dv.mu = db.cmu(t);
+                dv.md = db.mode(t);
+                dv.fp = db.fp(t);
+                dv.pns = new String[dv.pe.length];
+                dv.pcs = new int[dv.pe.length];
+                for (int k = 0; k < dv.pe.length; k++) {
+                    dv.pns[k] = name(dv.pe[k]);
+                    dv.pcs[k] = db.colr(dv.pe[k], dv.pns[k]);
+                }
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                er = "error loading chat details: " + ex;
+            }
+            String e2 = er;
+            hd.post(() -> {
+                if (g != dgn || vw != DETAILS || tid != t || isDestroyed()) return;
+                if (e2 != null) {
+                    bd.addView(warn(e2));
+                    return;
+                }
+                dshow(t, bd, dv);
+                if (dv.perr != null) notice(dv.perr);
+            });
+        });
+    }
+
+    /** Holds the chat details that {@link #details} reads on a worker. */
+    private static final class Dv {
+        String ad, nm, perr;
+        String[] pe, pns;
+        int[] pcs;
+        boolean gp, tys, tyr;
+        int fc, md, fp;
+        long mu;
+        Bitmap ph;
+    }
+
+    /**
+     * Draws the chat details from the read data.
+     * @param t  the thread id
+     * @param bd the screen column
+     * @param dv the read data
+     */
+    private void dshow(long t, LinearLayout bd, Dv dv) {
+        int u = UiHelper.unit(this);
+        String ad = dv.ad, nm = dv.nm;
+        String[] pe = dv.pe;
+        boolean gp = dv.gp;
+        LinearLayout who = UiHelper.column(this);
+        who.setGravity(Gravity.CENTER_HORIZONTAL);
+        who.setPadding(16 * u, 8 * u, 16 * u, 16 * u);
+        View av = dv.ph != null ? UiHelper.photo(this, dv.ph, 64) : UiHelper.avatar(this, nm, dv.fc, 64);
+        who.addView(av);
+        TextView tn = UiHelper.text(this, nm, UiHelper.TEXT, true);
+        UiHelper.size(tn, 24);
+        tn.setGravity(Gravity.CENTER);
+        put(who, tn, 8, false);
+        if (!gp && pe.length == 1 && !nm.equals(Contacts.fmt(pe[0]))) put(who, UiHelper.text(this, Contacts.fmt(pe[0]), UiHelper.DIM, false), 4, false);
+        put(who, UiHelper.link(this, "Edit name", () -> rename(t)), 8, false);
+        bd.addView(who);
+        bd.addView(sims(CHAT, t, "Send from", () -> details(t)));
+        if (prefs().getBoolean(Tgm.RCPC, false)) {
+            bd.addView(UiHelper.switchRow(this, "Send delivered receipts", Tgm.rcon(this, 1, ad), v -> Tgm.rcst(this, 1, ad, v)));
+            bd.addView(UiHelper.switchRow(this, "Receive delivered receipts", Tgm.rcon(this, 3, ad), v -> Tgm.rcst(this, 3, ad, v)));
+        }
+        bd.addView(UiHelper.switchRow(this, "Send read receipts", Tgm.rcon(this, 2, ad), v -> Tgm.rcst(this, 2, ad, v)));
+        bd.addView(UiHelper.switchRow(this, "Send typing indicators", dv.tys,
+                v -> db.setTypingChat(t, true, v ? "1" : "0")));
+        bd.addView(UiHelper.switchRow(this, "Receive typing indicators", dv.tyr,
+                v -> db.setTypingChat(t, false, v ? "1" : "0")));
+        bd.addView(mrow("Mute", dv.mu, v -> db.scmu(t, v)));
+        LinearLayout sec = UiHelper.across(this);
+        sec.setPadding(16 * u, 12 * u, 16 * u, 12 * u);
+        if (prefs().getBoolean("adv", false)) {
+            bd.addView(UiHelper.choiceRow(this, "Transport", magic(Db.XN), dv.md, k -> {
+                db.smod(t, k);
+                foot(sec, t);
+            }));
+            bd.addView(UiHelper.choiceRow(this, "Encryption pathway", magic(Db.PN), dv.fp, k -> {
+                db.sfp(t, k);
+                foot(sec, t);
+            }));
+        } else {
+            bd.addView(UiHelper.switchRow(this, "Texts only (SMS and MMS)", dv.md == Db.SMSMMS, v -> {
+                db.smod(t, v ? Db.SMSMMS : Db.AUTO);
+                foot(sec, t);
+            }));
+        }
+        foot(sec, t);
+        bd.addView(sec);
+        bd.addView(UiHelper.header(this, pe.length == 1 ? "1 other person" : pe.length + " other people"));
+        for (int k = 0; k < pe.length; k++) {
+            String p = pe[k], pn = dv.pns[k];
+            LinearLayout rw = UiHelper.across(this);
+            rw.setMinimumHeight(52 * u);
+            rw.setPadding(16 * u, 0, 16 * u, 0);
+            rw.setOnClickListener(x -> person(p));
+            rw.setContentDescription(pn + ", open profile");
+            rw.addView(UiHelper.avatar(this, pn, dv.pcs[k], 40));
+            LinearLayout tx = UiHelper.column(this, UiHelper.line(this, pn, UiHelper.TEXT, false));
+            String pf = Contacts.fmt(p);
+            if (!pn.equals(pf)) tx.addView(UiHelper.line(this, pf, UiHelper.DIM, false));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMarginStart(12 * u);
+            rw.addView(tx, lp);
+            bd.addView(rw);
+        }
+    }
+
+    /**
+     * Fills the Details footer with the send path of a chat: a lock line for MLS, else the
+     * path in plain words. A change of the transport or the path calls it again.
+     * @param sec the footer row, emptied first
+     * @param t   the thread id
+     */
+    private void foot(LinearLayout sec, long t) {
+        final int g = ++fgn;
+        work.execute(() -> {
+            String h = "", er = null;
+            try {
+                h = RcsClient.hint(this, db, t);
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                er = "error reading the send path: " + ex;
+            }
+            String h2 = h, e2 = er;
+            hd.post(() -> {
+                if (g != fgn || vw != DETAILS || isDestroyed()) return;
+                if (e2 == null) {
+                    fpth(sec, h2);
+                } else {
+                    sec.removeAllViews();
+                    sec.addView(warn(e2), new LinearLayout.LayoutParams(0, -2, 1f));
+                }
+            });
+        });
+    }
+
+    /**
+     * Draws the Details footer from a send path hint.
+     * @param sec the footer row, emptied first
+     * @param h   the hint from {@link RcsClient#hint}
+     */
+    private void fpth(LinearLayout sec, String h) {
+        sec.removeAllViews();
+        if (h.startsWith("MLS encrypted RCS")) {
+            sec.addView(UiHelper.glyphView(this, "lock", UiHelper.SUCCESS, 1));
+            TextView st = UiHelper.text(this, "End-to-end encrypted", UiHelper.SUCCESS, false);
+            st.setPadding(8 * UiHelper.unit(this), 0, 0, 0);
+            sec.addView(st);
+        } else {
+            sec.addView(UiHelper.text(this, "Not end-to-end encrypted. " + magic(h), UiHelper.DIM, false));
+        }
+    }
+
+    /**
+     * Opens the name panel for a chat. Save stores the name just on this phone.
+     * @param t the thread id
+     */
+    private void rename(long t) {
+        EditText ed = UiHelper.field(this, "Conversation name");
+        ed.setSingleLine(true);
+        ed.setText(db.gv("nm:" + t));
+        ed.setSelection(ed.length());
+        LinearLayout bx = UiHelper.column(this, UiHelper.label(this, "Name on this phone", ed), ed);
+        UiHelper.panel(this, "Edit name", bx, new String[]{"Save", "Cancel"}, k -> {
+            if (k == 0) {
+                db.sv("nm:" + t, ed.getText().toString().trim());
+                if (vw == DETAILS && tid == t) details(t);
+            }
+            return true;
+        });
+        ed.requestFocus();
+    }
+
+    /**
+     * Passes a permission answer to the screen that asked.
+     * @param rq the request code
+     * @param ps the permissions
+     * @param gr the grant results
+     */
+    @Override
+    public void onRequestPermissionsResult(int rq, String[] ps, int[] gr) {
+        super.onRequestPermissionsResult(rq, ps, gr);
+        boolean ok = gr.length > 0 && Arrays.stream(gr).allMatch(x -> x == PackageManager.PERMISSION_GRANTED);
+        if (rq == 44 && chat != null) chat.result(44, ok ? RESULT_OK : RESULT_CANCELED, null);
+        else if (rq == PERMS && vw == NEW) newChat();
+        else if (rq == PERMS && vw == INBOX) lrows();
+    }
+
+    /**
+     * Reads the messages of a thread from the store.
+     * @param t the thread id
+     * @return the message rows
+     */
+    @Override
+    public Cursor messages(long t) {
+        return db.msgs(t);
+    }
+
+    /**
+     * Sends a message over the line that fits the thread.
+     * @param t    the thread id
+     * @param text the text, or empty
+     * @param uri  the attachment uri, or null
+     * @return the raw send result
+     */
+    @Override
+    public String send(long t, String text, String uri) {
+        return RcsClient.send(getApplicationContext(), db, t, text, uri);
+    }
+
+    /**
+     * Sends a failed RCS message again under its saved wire id.
+     * @param t   the thread id
+     * @param key the row key
+     * @return the raw send result
+     */
+    @Override
+    public String resend(long t, String key) {
+        return RcsAuto.again(getApplicationContext(), db, t, key, true);
+    }
+
+    /**
+     * Sends a sent RCS message as SMS / MMS.
+     * @param t   the thread id
+     * @param key the row key
+     * @return the raw send result
+     */
+    @Override
+    public String text(long t, String key) {
+        return RcsAuto.text(getApplicationContext(), db, t, key);
+    }
+
+    /**
+     * Tells if the not delivered tracker waits on a message.
+     * @param key the row key
+     * @return true while the tracker holds an entry for the row
+     */
+    @Override
+    public boolean late(String key) {
+        return !db.gv("nd:" + key).isEmpty();
+    }
+
+    /**
+     * Sends or removes a reaction over RCS.
+     * @param t      the thread id
+     * @param key    the row key
+     * @param wire   the wire id
+     * @param emoji  the emoji
+     * @param body   the text of the target message
+     * @param remove true to remove the reaction
+     * @return the raw result
+     */
+    @Override
+    public String react(long t, String key, String wire, String emoji, String body, boolean remove) {
+        return RcsClient.rea(getApplicationContext(), db, t, wire, body, emoji, remove);
+    }
+
+    /**
+     * Gives the line hint for a thread in the words the screen shows.
+     * @param t the thread id
+     * @return the hint
+     */
+    @Override
+    public String hint(long t) {
+        return magic(RcsClient.hint(this, db, t));
+    }
+
+    /**
+     * Checks whether a thread sends as SMS or MMS.
+     * @param t the thread id
+     * @return true for SMS or MMS
+     */
+    @Override
+    public boolean texting(long t) {
+        String h = RcsClient.hint(this, db, t);
+        return db.mode(t) == Db.SMSMMS || h.startsWith("SMS") || h.startsWith("MMS");
+    }
+
+    /**
+     * Checks whether a thread is a group.
+     * @param t the thread id
+     * @return true for a group
+     */
+    @Override
+    public boolean group(long t) {
+        return db.grp(t);
+    }
+
+    /**
+     * Gives the title of a thread.
+     * @param t the thread id
+     * @return the title
+     */
+    @Override
+    public String title(long t) {
+        return ttl(t, db.dname(t), db.drec(t), db.grp(t));
+    }
+
+    /**
+     * Names a number: the contact name, else the number in the phone's format.
+     * Without the contacts permission it gives the formatted number.
+     * @param n the number
+     * @return the name
+     */
+    @Override
+    public String name(String n) {
+        String c = has(android.Manifest.permission.READ_CONTACTS) ? Contacts.name(this, n) : null;
+        if (c != null) return c;
+        return Contacts.fmt(n);
+    }
+
+    /**
+     * Gives the contact photo of a number.
+     * @param n the number
+     * @return the photo uri, or null w/o the contacts perm / a photo
+     */
+    @Override
+    public Uri photo(String n) {
+        return has(android.Manifest.permission.READ_CONTACTS) ? Contacts.photo(this, n) : null;
+    }
+
+    /**
+     * Gets the avatar color of a number from the store.
+     * @param n  the number
+     * @param nm the display name
+     * @return the fill color
+     */
+    @Override
+    public int color(String n, String nm) {
+        return db.colr(n, nm);
+    }
+
+    /**
+     * Opens the profile page of a person.
+     * @param n the person's number
+     */
+    @Override
+    public void person(String n) {
+        if (vw != PERSON) pfr = vw;
+        if (chat != null) chat.close();
+        chat = null;
+        pnum = n;
+        int u = UiHelper.unit(this);
+        String nm = name(n), nf = Contacts.fmt(n), e = Db.ckey(n);
+        boolean kn = has(android.Manifest.permission.READ_CONTACTS) && Contacts.name(this, n) != null;
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, ""));
+        LinearLayout bd = UiHelper.column(this);
+        LinearLayout who = UiHelper.column(this);
+        who.setGravity(Gravity.CENTER_HORIZONTAL);
+        who.setPadding(16 * u, 8 * u, 16 * u, 16 * u);
+        View av = UiHelper.avatar(this, nm, db.colr(n, nm), 64);
+        Uri pu = photo(n);
+        if (pu != null) {
+            try {
+                av = UiHelper.photo(this, Chat.decode(this, pu, 64 * u), 64);
+            } catch (IOException ex) {
+                notice("Contact photo not loaded: " + ex.getMessage());
+            }
+        }
+        who.addView(av);
+        TextView tn = UiHelper.text(this, nm, UiHelper.TEXT, true);
+        UiHelper.size(tn, 24);
+        tn.setGravity(Gravity.CENTER);
+        put(who, tn, 8, false);
+        if (!nm.equals(nf)) put(who, UiHelper.text(this, nf, UiHelper.DIM, false), 4, false);
+        bd.addView(who);
+        LinearLayout acts = UiHelper.across(this);
+        acts.setGravity(Gravity.TOP);
+        acts.setPadding(16 * u, 0, 16 * u, 16 * u);
+        pact(acts, "call", "Call", () -> startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", n, null))));
+        pact(acts, "send", "Message", () -> work.execute(() -> {
+            try {
+                long t = db.tid(n, 0);
+                hd.post(() -> {
+                    if (!isDestroyed()) chat(t);
+                });
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                hd.post(() -> notice("error opening chat with " + n + ": " + ex));
+            }
+        }));
+        if (!kn) pact(acts, "contact", "Add contact", () -> {
+            Intent in = new Intent(ContactsContract.Intents.Insert.ACTION);
+            in.setType(ContactsContract.RawContacts.CONTENT_TYPE);
+            in.putExtra(ContactsContract.Intents.Insert.PHONE, n);
+            startActivity(in);
+        });
+        bd.addView(acts);
+        LinearLayout rr = UiHelper.row(this, "RCS chats", "Checking", null, null);
+        TextView rv = (TextView) rr.getChildAt(1);
+        bd.addView(rr);
+        boolean ml = db.mlsw(e);
+        bd.addView(UiHelper.row(this, "End-to-end encryption", ml ? "On" : "Off", null, null));
+        bd.addView(UiHelper.row(this, "In your contacts", kn ? "Yes" : "No", null, null));
+        int gw = db.gwith(e);
+        bd.addView(UiHelper.row(this, "Group chats with you", gw == 0 ? "None" : Integer.toString(gw), null, null));
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(PERSON, cl);
+        work.execute(() -> {
+            String rs;
+            try {
+                int cp = RcsClient.rcap(getApplicationContext(), n);
+                rs = cp < 0 ? "Unknown, RCS isn't set up on this phone" : (cp & 1) != 0 ? "Yes" : "No";
+            } catch (IOException ex) {
+                rs = "error checking RCS: " + ex.getMessage();
+            }
+            String r2 = rs;
+            hd.post(() -> {
+                if (vw == PERSON && n.equals(pnum)) rv.setText(r2);
+            });
+        });
+    }
+
+    /**
+     * Adds a profile action to a row: an icon button with its name under it.
+     * @param row the action row
+     * @param g   the glyph name
+     * @param nm  the action name, for the label and the tooltip
+     * @param go  the action
+     */
+    private void pact(LinearLayout row, String g, String nm, Runnable go) {
+        int u = UiHelper.unit(this);
+        LinearLayout c = UiHelper.column(this);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        c.addView(UiHelper.iconButton(this, g, nm, UiHelper.RAISED, UiHelper.BORDER, go), new LinearLayout.LayoutParams(-2, -2));
+        TextView tl = UiHelper.text(this, nm, UiHelper.DIM, false);
+        tl.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
+        tp.topMargin = 8 * u;
+        c.addView(tl, tp);
+        row.addView(c, new LinearLayout.LayoutParams(0, -2, 1f));
+    }
+
+    /**
+     * Gives the addresses of the thread members.
+     * @param t the thread id
+     * @return the addresses
+     */
+    @Override
+    public String[] members(long t) {
+        return db.drec(t);
+    }
+
+    /**
+     * Gives the subscription that sends in a thread.
+     * @param t the thread id
+     * @return the line, or -1 when no line can send
+     */
+    @Override
+    public int line(long t) {
+        try {
+            return usub(db.sbi(t));
+        } catch (IOException ex) {
+            return -1;
+        }
+    }
+
+    /**
+     * Reads the saved draft of a thread.
+     * @param t the thread id
+     * @return the text and the attachment uri (null when there's none)
+     */
+    @Override
+    public String[] draft(long t) {
+        return db.draft(t);
+    }
+
+    /**
+     * Saves the draft of a thread.
+     * @param t    the thread id
+     * @param text the text
+     * @param uri  the attachment uri, or null
+     */
+    @Override
+    public void draft(long t, String text, String uri) {
+        db.draft(t, text, uri);
+    }
+
+    /**
+     * Reads the saved reply target of a thread.
+     * @param t the thread id
+     * @return the row key, or an empty string
+     */
+    @Override
+    public String replyDraft(long t) {
+        return db.replyDraft(t);
+    }
+
+    /**
+     * Saves the reply target of a thread.
+     * @param t   the thread id
+     * @param key the row key, or an empty string for none
+     */
+    @Override
+    public void replyDraft(long t, String key) {
+        db.setReplyDraft(t, key);
+    }
+
+    /**
+     * Counts the reactions on a message.
+     * @param key the row key
+     * @return the emoji w/ their counts
+     */
+    @Override
+    public Map<String, Integer> reactions(String key) {
+        return db.reactions(key);
+    }
+
+    /**
+     * Gives my reaction on a message.
+     * @param key the row key
+     * @return the emoji, or an empty string for none
+     */
+    @Override
+    public String myReaction(String key) {
+        return db.myReaction(key);
+    }
+
+    /**
+     * Gives the members that are typing in a thread.
+     * @param t the thread id
+     * @return the addresses
+     */
+    @Override
+    public String[] typing(long t) {
+        return Tgm.typing(t);
+    }
+
+    /**
+     * Tells the other side that I'm typing.
+     * @param t the thread id
+     */
+    @Override
+    public void typed(long t) {
+        Tgm.typed(this, t);
+    }
+
+    /**
+     * Tells the other side that I stopped typing.
+     * @param t the thread id
+     */
+    @Override
+    public void typingStop(long t) {
+        Tgm.typingStop(this, t);
+    }
+
+    /**
+     * Sets the typing listener, which runs on the main thread.
+     * @param on the listener that gets the thread id, or null to clear it
+     */
+    @Override
+    public void typingListen(LongConsumer on) {
+        Tgm.onTyping(on == null ? null : id -> hd.post(() -> on.accept(id)));
+    }
+
+    /**
+     * Clears the notification of a thread and marks it read.
+     * @param t the thread id
+     */
+    @Override
+    public void markRead(long t) {
+        Notify.clear(getApplicationContext(), t);
+        db.markRead(t);
+    }
+
+    /**
+     * Sends the read receipt of a thread in the background (when the thread has a receipt target).
+     * @param t the thread id
+     */
+    @Override
+    public void readReceipt(long t) {
+        String ad = RcsClient.rdto(this, db, t);
+        if (ad == null) return;
+        Context ap = getApplicationContext();
+        work.execute(() -> RcsClient.p("read receipt " + ad + ": " + RcsClient.act(ap, "rdsnd", ad, db.sbi(t))));
+    }
+
+    /**
+     * Deletes a message.
+     * @param key the row key
+     * @return the row count
+     */
+    @Override
+    public int delete(String key) {
+        return db.delete(key);
+    }
+
+    /**
+     * Finds a one time code in a message.
+     * @param body the message text
+     * @return the code, or null
+     */
+    @Override
+    public String otp(String body) {
+        return Notify.otp(body);
+    }
+
+    /**
+     * Goes back to the inbox.
+     */
+    @Override
+    public void close() {
+        inbox();
+    }
+
+    /** Sets the shared context and the debug log switch in each process of the app. */
+    public static final class App extends Application {
+        /** Reads the debug log switch from the settings before any component starts. */
+        @Override
+        public void onCreate() {
+            super.onCreate();
+            RcsClient.CTX = this;
+            boolean lg = getSharedPreferences(Cid.PRF, 0).getBoolean("logs", false);
+            RcsClient.LOGS = lg;
+            UiHelper.LOGS = lg;
+        }
+    }
+
+    /** Takes an SMS_DELIVER broadcast. Android sends it to the default SMS app. */
+    public static final class SmsRx extends BroadcastReceiver {
+        /**
+         * Passes the SMS to the SMS handler.
+         * @param cx the context
+         * @param it the broadcast intent
+         */
+        @Override
+        public void onReceive(Context cx, Intent it) {
+            SmsIn.receive(cx, it);
+        }
+    }
+
+    /** Takes a WAP_PUSH_DELIVER broadcast for MMS. Android sends it to the default SMS app. */
+    public static final class MmsRx extends BroadcastReceiver {
+        /**
+         * Passes the MMS push to the MMS handler.
+         * @param cx the context
+         * @param it the broadcast intent
+         */
+        @Override
+        public void onReceive(Context cx, Intent it) {
+            MmsIn.receive(cx, it);
+        }
+    }
+
+    /**
+     * Sends a quick reply for the phone app when a call gets declined with a message.
+     * The intent holds an sms, smsto, mms or mmsto uri and EXTRA_TEXT.
+     */
+    public static final class Rvm extends Service {
+        private final ExecutorService ex = Executors.newSingleThreadExecutor();
+
+        /**
+         * Sends the quick reply to each number in the intent.
+         * @param it the intent w/ the uri and the text
+         * @param fl the start flags
+         * @param id the start id
+         * @return {@code START_NOT_STICKY}
+         */
+        @Override
+        public int onStartCommand(Intent it, int fl, int id) {
+            Uri d = it == null ? null : it.getData();
+            String tx = it == null ? null : it.getStringExtra(Intent.EXTRA_TEXT);
+            if (d == null || tx == null || tx.isEmpty()) {
+                RcsClient.p("respond via message without a number or text: " + it);
+                stopSelf(id);
+                return START_NOT_STICKY;
+            }
+            ArrayList<String> ns = new ArrayList<>();
+            for (String p : d.getSchemeSpecificPart().replaceFirst("^//", "").replaceFirst("\\?.*$", "").split("[,;]")) {
+                String n = a4num(p);
+                if (n != null) ns.add(n);
+            }
+            if (ns.isEmpty()) {
+                RcsClient.p("respond via message with no valid number: " + d);
+                stopSelf(id);
+                return START_NOT_STICKY;
+            }
+            Context cx = getApplicationContext();
+            ex.execute(() -> {
+                Db db = Db.one(cx);
+                try {
+                    long t = db.lnew(String.join(", ", ns), ns.toArray(new String[0]), false);
+                    String r = RcsClient.send(cx, db, t, tx, null);
+                    if (!Later.sent(r)) Notify.failed(cx, t, r);
+                } finally {
+                    stopSelf(id);
+                }
+            });
+            return START_NOT_STICKY;
+        }
+
+        /**
+         * Stops the send executor.
+         */
+        @Override
+        public void onDestroy() {
+            ex.shutdown();
+            super.onDestroy();
+        }
+
+        /**
+         * Gives no binding.
+         * @param it the intent
+         * @return null
+         */
+        @Override
+        public IBinder onBind(Intent it) {
+            return null;
+        }
+    }
+}

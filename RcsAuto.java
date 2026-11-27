@@ -1,0 +1,833 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.content.Context;
+import android.telephony.PhoneNumberUtils;
+import android.telephony.TelephonyManager;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.UUID;
+
+/** Picks a message transport, and sends, retries, and tracks RCS messages. */
+final class RcsAuto {
+    /**
+     * The transports {@link #pick} can choose.
+     */
+    enum Way { MLS, ETF, WAIT, RCS, SMS, MMS, LOOK }
+    static final String AFB = "afb";
+    static final String ESAV = ", error saving the send state: ";
+    private static final String HOST = "instantmessaging-pa-jms-us.googleapis.com";
+    private static final long CAP = 3600000L;
+    private static final long DAY = 86400000L;
+    private static final long FB = 300000L;
+    private static final long LATE = 3600000L;
+    private static final long AGE = 3L * DAY;
+    private static final Object[] GATES = new Object[32];
+    private static final java.util.concurrent.atomic.AtomicInteger RUNS = new java.util.concurrent.atomic.AtomicInteger();
+    static { java.util.Arrays.setAll(GATES,n -> new Object()); }
+    /**
+     * Not instantiable.
+     */
+    private RcsAuto() {}
+
+    /**
+     * Picks the lock object for a thread.
+     * @param th the thread id
+     * @return a shared lock, the same one for the same thread
+     */
+    static Object gate(long th) { return GATES[Long.hashCode(th) & (GATES.length - 1)]; }
+
+    /**
+     * Selects the route from the chat settings, current MLS channel and line registration.
+     * @param mode the chat transport mode
+     * @param fp   the chat encryption pick
+     * @param used true when the thread has local history
+     * @param live true when an accepted MLS channel exists
+     * @param reg  true when the line has an RCS registration
+     * @param many true for a group
+     * @param file true when the message has an attachment
+     * @param caps the capability bits from a lookup / -1 before a lookup
+     * @return the transport
+     */
+    static Way pick(int mode, int fp, boolean used, boolean live, boolean reg, boolean many, boolean file, int caps) {
+        boolean auto = mode == Db.AUTO || mode == Db.E2EE;
+        if (auto && live && fp != Db.PETF) return Way.MLS;
+        if (auto && used) return Way.WAIT;
+        if (auto && fp == Db.PETF) return reg && !many && !file ? Way.ETF : Way.WAIT;
+        if (auto && (fp == Db.PMLS || mode == Db.E2EE)) return Way.WAIT;
+        if (mode == Db.RCS) return reg ? Way.RCS : Way.WAIT;
+        if (mode == Db.AUTO && reg) {
+            if (caps < 0) return Way.LOOK;
+            if ((caps & 1) != 0) return Way.RCS;
+        }
+        return many || file ? Way.MMS : Way.SMS;
+    }
+
+    /**
+     * Encodes a phone or group identifier in the selected line's RCS registration scope.
+     * @param ad    the phone number / group id
+     * @param group true when {@code ad} is a group id
+     * @return the encoded destination
+     */
+    static byte[] dest(String ad, boolean group) {
+        Pbw p = new Pbw(); p.num(1,group ? Tgm.GROUP : Tgm.PHONE); p.str(2,ad); p.str(3,Tgm.APP); return p.out();
+    }
+
+    /**
+     * Adds the caller's existing registration without app impersonation or enrollment.
+     * @param tok the registration token
+     * @return the encoded request header
+     */
+    static byte[] head(byte[] tok) {
+        Pbw p = new Pbw(); p.str(1,UUID.randomUUID().toString()); p.str(3,Tgm.APP); p.raw(6,tok); p.raw(7,Tgm.ver());
+        Pbw q = new Pbw(); q.num(2,27); p.raw(16,q.out()); p.num(202,2); return p.out();
+    }
+
+    /**
+     * Sends a unary request to an RCS service.
+     * @param svc  the service path
+     * @param fn   the method name
+     * @param body the request
+     * @return the answer body, or an empty array when the answer has none
+     * @throws RcsClient.RegFail when the service refuses the call, with the gRPC status mapped from HTTP when the answer names none
+     * @throws IOException       when the connection fails / the TachyonError trailer doesn't decode
+     */
+    private static byte[] post(String svc, String fn, byte[] body) throws IOException {
+        Http.Rsp rsp = Tgm.jpost(svc,fn,body);
+        int gs = Tgm.gst(rsp);
+        if (rsp.code != 200 || gs != 0) throw new RcsClient.RegFail(Tgm.why(fn,rsp),rsp.code,gs < 0 ? hgs(rsp.code) : gs,RcsClient.tce(rsp));
+        return rsp.body == null || rsp.body.length == 0 ? new byte[0] : Tgm.dfr5(rsp.body);
+    }
+
+    /**
+     * Maps an HTTP code to a gRPC status, per https://github.com/grpc/grpc/blob/master/doc/http-grpc-status-mapping.md.
+     * @param ht the HTTP code
+     * @return the gRPC status
+     */
+    static int hgs(int ht) {
+        switch (ht) {
+            case 400: return 13;
+            case 401: return 16;
+            case 403: return 7;
+            case 404: return 12;
+            case 429: case 502: case 503: case 504: return 14;
+            default: return 2;
+        }
+    }
+
+    /**
+     * Sorts a send error the way Bugle does (s17 Q4).
+     * @param ex the error
+     * @return 2 to refresh the registration and retry, 1 to retry, 0 for no retry
+     */
+    static int kind(Exception ex) {
+        if (!(ex instanceof RcsClient.RegFail)) return ex instanceof IOException ? 1 : 0;
+        RcsClient.RegFail rf = (RcsClient.RegFail) ex;
+        int tc = rf.tachyon;
+        if (tc == 4 || tc == 5 || tc == 10 || tc == 39) return 2;
+        if (tc == 32 || tc >= 34 && tc <= 37 || tc == 40 || tc == 47) return 0;
+        int gr = rf.grpc;
+        return gr == 3 || gr >= 5 && gr <= 7 || gr == 11 || gr == 15 || gr == 16 ? 0 : 1;
+    }
+
+    /**
+     * Uses one lookup for the whole membership. Never guesses support for a missing member.
+     * @param pe the phone numbers
+     * @param tk the registration token
+     * @return the capability bits all members share
+     * @throws IOException when the lookup fails
+     */
+    static int caps(String[] pe, byte[] tk) throws IOException {
+        Pbw p = new Pbw(); p.raw(1,head(tk));
+        for (String n : pe) p.raw(2,dest(n,false));
+        p.bit(3,true);
+        if (pe.length == 0) return 0;
+        byte[] r = post(Tgm.REG,"LookupRegistered",p.out());
+        int all = 7;
+        for (String n : pe) all &= RcsClient.cbits(r,n);
+        return all;
+    }
+
+    /**
+     * Returns fresh normalized recipients without changing the saved display values.
+     * @param cx  any context
+     * @param tel the sending line
+     * @param pe  the phone numbers
+     * @return the normalized numbers
+     * @throws IOException when a number is invalid / listed twice
+     */
+    static String[] nums(Context cx, Tel tel, String[] pe) throws IOException {
+        TelephonyManager tm = cx.getSystemService(TelephonyManager.class).createForSubscriptionId(tel.sid);
+        String iso = tm.getSimCountryIso();
+        String[] out = pe.clone(); java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int n = 0; n < out.length; n++) {
+            String num = PhoneNumberUtils.normalizeNumber(out[n]);
+            if (!num.matches("\\+[1-9][0-9]{1,14}")) num = PhoneNumberUtils.formatNumberToE164(num,iso == null ? "" : iso.toUpperCase(Locale.ROOT));
+            if (num == null || !seen.add(num)) throw new IOException("Check the participant numbers and country codes.");
+            out[n] = num;
+        }
+        return out;
+    }
+
+    /**
+     * Creates one ordinary RCS group for first use and keeps it on its sending line.
+     * @param db  the app database
+     * @param th  the thread id
+     * @param tel the sending line
+     * @param pe  the other members
+     * @param tk  the registration token
+     * @return the group id
+     * @throws IOException when the group belongs to another line / the create call fails
+     */
+    static String group(Db db, long th, Tel tel, String[] pe, byte[] tk) throws IOException {
+        String id = db.rgid(th);
+        if (!id.isEmpty()) {
+            if (!tel.msis.equals(db.gv("rgl:" + th))) throw new IOException("This RCS group belongs to another sending line.");
+            return id;
+        }
+        String key = "rgi:" + th + ":" + tel.msis;
+        id = db.gv(key);
+        if (id.isEmpty()) { id = UUID.randomUUID().toString().replace("-", ""); db.sv(key,id); }
+        Pbw p = new Pbw(); p.raw(1,head(tk)); p.raw(2,dest(id,true));
+        if (!db.loc(th)) {
+            Pbw m = new Pbw(); m.str(1,"is_upgrade_from_mms_group"); m.str(2,"1");
+            Pbw f = new Pbw(); f.raw(9,m.out()); p.raw(3,f.out());
+        }
+        p.raw(4,dest(tel.msis,false));
+        for (String n : pe) { if (!n.equals(tel.msis)) p.raw(4,dest(n,false)); }
+        post(Tgm.GRP,"CreateGroup",p.out());
+        db.sv("rgl:" + th,tel.msis); db.rgid(th,id);
+        String[] al = java.util.Arrays.copyOf(pe,pe.length + 1); al[pe.length] = tel.msis; db.gadd(id,true,al);
+        return id;
+    }
+
+    /**
+     * Lists the other members of an RCS group.
+     * @param gi   the group id
+     * @param self the number of the line
+     * @param tk   the registration token
+     * @return the E.164 numbers of the other members
+     * @throws IOException when the lookup fails / the group has no other member
+     */
+    static String[] ros(String gi, String self, byte[] tk) throws IOException {
+        Pbw p = new Pbw(); p.raw(1,head(tk)); p.raw(2,dest(gi,true));
+        byte[] g = Tgm.fld(post(Tgm.GRP,"GetGroupInfo",p.out()),2);
+        if (g == null) throw new IOException("GetGroupInfo gave no group for " + gi);
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        Pbr r = new Pbr(g);
+        while (r.more()) {
+            r.next();
+            if (r.fld != 6 || r.wt != 2) { r.skip(); continue; }
+            byte[] m = Tgm.fld(r.blob(),1);
+            String n = m == null ? "" : RcsClient.idn(m);
+            if (n.matches("\\+[1-9][0-9]{1,14}") && !n.equals(self)) out.add(n);
+        }
+        if (out.isEmpty()) throw new IOException("GetGroupInfo gave no other member for " + gi);
+        return out.toArray(new String[0]);
+    }
+
+    /**
+     * Uploads one file to the RCS content server of a line. The server url is the ACS value
+     * ftHTTPCSURI that Acs.sav stores from each full configuration. With no stored url, a
+     * fresh autoconfiguration runs.
+     * @param cx   any context of the app
+     * @param wire the Tachygram client of the line
+     * @param ln   the line
+     * @param nm   the file name
+     * @param mt   the file type
+     * @param fb   the file bytes
+     * @param tk   the registration token
+     * @return the blob url at index 0 and its expiry at index 1
+     * @throws IOException when autoconfiguration names no content server or the upload fails
+     */
+    private static String[] upload(Context cx, Tgm wire, Tel ln, String nm, String mt, byte[] fb, byte[] tk) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
+        String bs = sp.getString("acs_fts_" + ln.msis,"");
+        if (bs.isEmpty()) {
+            Cfg c6 = RcsClient.prov(cx,ln,false);
+            bs = c6 == null ? "" : RcsClient.pick(c6.pick(Cfg.FKEY),"");
+        }
+        if (bs.isEmpty()) throw new IOException("No RCS content server (ftHTTPCSURI) stored for " + ln.msis + ". Autoconfiguration sends it with the next full configuration.");
+        return wire.upf(bs,nm,mt,fb,tk);
+    }
+
+    /**
+     * Records a successful handoff without changing it to a failed send if the history write fails, and starts the not delivered tracker for a direct chat.
+     * @param cx  any context
+     * @param db  the app database
+     * @param th  the chat thread
+     * @param ad  the recipient number, or an empty string for no tracker
+     * @param id  the wire message ID
+     * @param row the row key
+     * @param tx  the text
+     * @param ur  the attachment uri, or null
+     * @param mt  the attachment media type, or null
+     * @param wt  the transport kind
+     * @param rp  the reply row key, or empty
+     * @return the result text
+     */
+    private static String kept(Context cx, Db db, long th, String ad, String id, long row, String tx, String ur, String mt, int wt, String rp) {
+        String res = (wt == Db.WETF ? "etouffee" : wt == Db.WMLS ? "mls" : "rcs") + " grpc-status 0, " + id;
+        try {
+            long now = System.currentTimeMillis();
+            String key = db.add(row,1,tx,now,wt,Db.SSENT,ur,mt,null);
+            db.lnk(id,key);
+            if (!rp.isEmpty()) db.setReplyTo(key,rp);
+            if (!ad.isEmpty() && Tgm.rcon(cx,3,ad)) {
+                db.sv("nd:" + key,th + "," + now + ",0," + ad);
+                plan(cx,db);
+            }
+        }
+        catch (android.database.SQLException | SecurityException | IllegalStateException | IllegalArgumentException ex) {
+            return res + ". History write failed: " + ex.getMessage();
+        }
+        return res;
+    }
+
+    /**
+     * Gets the mime type of an attachment.
+     * @param cx any context
+     * @param ur the attachment uri, or null
+     * @return the type, application/octet-stream when the provider names none, or null for no attachment
+     */
+    private static String type(Context cx, String ur) {
+        if (ur == null) return null;
+        String mt = cx.getContentResolver().getType(android.net.Uri.parse(ur));
+        return mt == null ? "application/octet-stream" : mt;
+    }
+
+    /**
+     * Gets the text of an error.
+     * @param ex the error
+     * @return the message, or the class name when it has none
+     */
+    private static String txt(Exception ex) {
+        String m = ex.getMessage();
+        return m == null ? ex.getClass().getName() : m;
+    }
+
+    /**
+     * Stores an outgoing row as sending, w/ a fresh wire id and a retry entry.
+     * @param db  the store
+     * @param th  the chat thread
+     * @param row the provider thread of the row
+     * @param tx  the text
+     * @param ur  the attachment uri, or null
+     * @param mt  the attachment type, or null
+     * @param xp  the transport, Db.WRCS or Db.WETF
+     * @param rq  the row key this one answers, or an empty string
+     * @return the row key
+     * @throws IllegalStateException when the provider refuses the row
+     */
+    private static String keep(Db db, long th, long row, String tx, String ur, String mt, int xp, String rq) {
+        long now = System.currentTimeMillis();
+        String key = db.add(row,1,tx,now,xp,Db.SSEND,ur,mt,null);
+        db.lnk(UUID.randomUUID().toString(),key);
+        if (!rq.isEmpty()) db.setReplyTo(key,rq);
+        db.sv("rt:" + key,th + "," + now + ",0," + now);
+        return key;
+    }
+
+    /**
+     * Builds a SendMessage request.
+     * @param to the recipient
+     * @param wr the wrapped message
+     * @param tk the registration token
+     * @return the request
+     */
+    private static byte[] req(byte[] to, byte[] wr, byte[] tk) {
+        Pbw p = new Pbw(); p.raw(1,to); p.raw(2,wr); p.raw(3,head(tk)); p.num(15,0); return p.out();
+    }
+
+    /**
+     * Posts a message, and posts it once more w/ a fresh ACS token on TachyonError 4, 5, 10, or 39.
+     * @param cx   any context
+     * @param line the sending line
+     * @param to   the recipient
+     * @param wr   the wrapped message
+     * @param tk   the registration token
+     * @throws RcsClient.RegFail when the service refuses the message
+     * @throws IOException       when the connection fails / the token refresh fails
+     */
+    private static void out(Context cx, Tel line, byte[] to, byte[] wr, byte[] tk) throws IOException {
+        try {
+            post(Tgm.MSG,"SendMessage",req(to,wr,tk));
+        } catch (RcsClient.RegFail ex) {
+            if (kind(ex) != 2) throw ex;
+            post(Tgm.MSG,"SendMessage",req(to,wr,RcsClient.rtb(cx,line)));
+        }
+    }
+
+    /**
+     * Sends a legacy encrypted text over an existing direct session.
+     * @param cx   any context
+     * @param db   the store
+     * @param th   the chat thread
+     * @param row  the provider thread of the row
+     * @param line the sending line
+     * @param ad   the recipient number
+     * @param tx   the text
+     * @param tk   the registration token
+     * @return the service result line, a retry line, or "Send failed: " w/ the error
+     * @throws IOException when the recipient has no session
+     */
+    static String etf(Context cx, Db db, long th, long row, Tel line, String ad, String tx, byte[] tk) throws IOException {
+        if (!RcsClient.etf(cx,db).has(ad)) throw new IOException("No legacy encrypted session for this recipient.");
+        String key = keep(db,th,row,tx,null,null,Db.WETF,"");
+        try {
+            return eship(cx,db,th,key,line,ad,tx,tk);
+        } catch (IOException | RuntimeException ex) {
+            return miss(cx,db,th,key,kind(ex),txt(ex));
+        }
+    }
+
+    /**
+     * Sends a text into the 1:1 MLS group of the peer and stores it as an MLS row.
+     * @param cx   app context
+     * @param db   app database
+     * @param th   the thread
+     * @param line the sending line
+     * @param pe   the peer the way the thread stores it
+     * @param to   the peer in E.164
+     * @param gp   the group id text
+     * @param tx   the text
+     * @param tk   the RCS-scope token
+     * @return the service result line
+     * @throws IOException                            when the seal, the post / the ack fails
+     * @throws java.security.GeneralSecurityException when the MLS store fails
+     */
+    static String mls(Context cx, Db db, long th, Tel line, String pe, String to, String gp, String tx, byte[] tk)
+            throws IOException, java.security.GeneralSecurityException {
+        String id = Mtg.send(MlsIn.open(cx,line.msis),tk,to,gp.getBytes(StandardCharsets.UTF_8),tx);
+        long row = db.proxy(th,pe);
+        db.ssb(row,line.sid);
+        String[] rc = db.rec(th);
+        return kept(cx,db,th,rc.length == 1 && !db.grp(th) ? rc[0] : "",id,row,tx,null,null,Db.WMLS,"");
+    }
+
+    /**
+     * Sends a standard RCS message.
+     * @param cx   any context
+     * @param db   the store
+     * @param th   the chat thread
+     * @param row  the provider thread of the row
+     * @param line the sending line
+     * @param ad   the recipient number / group id
+     * @param grp  true when {@code ad} is a group id
+     * @param tx   the text
+     * @param ur   the attachment uri, or null
+     * @param tk   the registration token
+     * @param rq   the row key this one answers, or an empty string
+     * @return the service result line, a retry line, or "Send failed: " w/ the error
+     * @throws IOException when the answered row has no wire id
+     */
+    static String send(Context cx, Db db, long th, long row, Tel line, String ad, boolean grp, String tx, String ur, byte[] tk, String rq) throws IOException {
+        String wq = rq.isEmpty() ? "" : db.gv("w:" + rq);
+        if (!rq.isEmpty() && wq.isEmpty()) throw new IOException("The message " + rq + " has no RCS id to answer.");
+        String key = keep(db,th,row,tx,ur,type(cx,ur),Db.WRCS,rq);
+        try {
+            return rship(cx,db,th,key,line,ad,grp,tx,ur,wq,tk);
+        } catch (IOException | RuntimeException ex) {
+            return miss(cx,db,th,key,kind(ex),txt(ex));
+        }
+    }
+
+    /**
+     * Posts a stored RCS row under its saved wire id.
+     * @param cx   any context
+     * @param db   the store
+     * @param th   the chat thread
+     * @param key  the row key
+     * @param line the sending line
+     * @param ad   the recipient number / group id
+     * @param grp  true when {@code ad} is a group id
+     * @param tx   the text
+     * @param ur   the attachment uri, or null
+     * @param wq   the wire id this one answers, or an empty string
+     * @param tk   the registration token
+     * @return the service result line
+     * @throws IllegalStateException when the file read fails
+     * @throws IOException           when the upload / the post fails
+     */
+    private static String rship(Context cx, Db db, long th, String key, Tel line, String ad, boolean grp, String tx, String ur, String wq, byte[] tk) throws IOException {
+        Tgm wire = new Tgm(HOST,"",line.msis,true);
+        byte[] part = Tgm.grcc("text/plain",tx.getBytes(StandardCharsets.UTF_8));
+        byte[] body;
+        if (ur == null) body = wq.isEmpty() ? Tgm.grcd(part) : Tgm.replyBlock(wq,part);
+        else {
+            android.net.Uri u = android.net.Uri.parse(ur);
+            String mt = type(cx,ur);
+            byte[] fb;
+            try {
+                fb = RcsClient.rdu(cx,u);
+            } catch (IOException ex) {
+                throw new IllegalStateException("error reading " + ur + ": " + ex.getMessage(),ex);
+            }
+            String nm = Shared.displayName(cx,u);
+            String[] up = upload(cx,wire,line,nm,mt,fb,tk);
+            byte[] fp = Tgm.grcc(Tgm.FTT,Tgm.ftx(nm,mt,fb.length,up[0],up[1],0));
+            if (wq.isEmpty()) body = tx.isEmpty() ? Tgm.grcd(fp) : Tgm.grcd(part,fp);
+            else body = tx.isEmpty() ? Tgm.replyBlock(wq,fp) : Tgm.replyBlock(wq,part,fp);
+        }
+        String id = db.gv("w:" + key);
+        out(cx,line,dest(ad,grp),wire.destWrap(dest(line.msis,false),body,0,id),tk);
+        return done(cx,db,th,key,Db.WRCS,grp ? "" : ad,"rcs grpc-status 0, " + id);
+    }
+
+    /**
+     * Posts a stored legacy encrypted row under its saved wire id.
+     * @param cx   any context
+     * @param db   the store
+     * @param th   the chat thread
+     * @param key  the row key
+     * @param line the sending line
+     * @param ad   the recipient number
+     * @param tx   the text
+     * @param tk   the registration token
+     * @return the service result line
+     * @throws IOException when the encryption / the post fails
+     */
+    private static String eship(Context cx, Db db, long th, String key, Tel line, String ad, String tx, byte[] tk) throws IOException {
+        byte[] pt = Etf.env(Tgm.ginst(cx),"text/plain",tx.getBytes(StandardCharsets.UTF_8));
+        byte[] body = Tgm.grcd(Tgm.grcc(Etf.MT,RcsClient.etf(cx,db).enc(ad,pt)));
+        Tgm wire = new Tgm(HOST,"",line.msis,true);
+        String id = db.gv("w:" + key);
+        out(cx,line,dest(ad,false),wire.destWrap(dest(line.msis,false),body,0,id),tk);
+        return done(cx,db,th,key,Db.WETF,ad,"etouffee grpc-status 0, " + id);
+    }
+
+    /**
+     * Marks a row as sent, drops its retry entry, and starts the not delivered tracker for a direct chat.
+     * @param cx  any context
+     * @param db  the store
+     * @param th  the chat thread
+     * @param key the row key
+     * @param xp  the transport of the row
+     * @param ad  the recipient number, or an empty string for no tracker
+     * @param res the service result line
+     * @return {@code res}, w/ ", error saving the send state: " and the error appended when a write fails
+     */
+    private static String done(Context cx, Db db, long th, String key, int xp, String ad, String res) {
+        try {
+            db.del("rt:" + key);
+            db.sxs(key,xp,Db.SSENT);
+            db.lnk(db.gv("w:" + key),key);
+            if (!ad.isEmpty() && Tgm.rcon(cx,3,ad)) db.sv("nd:" + key,th + "," + System.currentTimeMillis() + ",0," + ad);
+            plan(cx,db);
+        } catch (android.database.SQLException | IllegalStateException | IllegalArgumentException ex) {
+            return res + ESAV + ex.getMessage();
+        }
+        return res;
+    }
+
+    /**
+     * Marks a row as failed.
+     * @param db  the store
+     * @param key the row key
+     * @throws IllegalStateException when the row is gone
+     */
+    private static void fail(Db db, String key) {
+        db.sxs(key,0,Db.SFAIL);
+        db.lnk(db.gv("w:" + key),key);
+    }
+
+    /**
+     * Books a failed try: the row waits for the next try, or fails for good.
+     * Tries back off from 1 s, doubling, up to 1 h apart, and stop 24 h after the first try.
+     * @param cx  any context
+     * @param db  the store
+     * @param th  the chat thread
+     * @param key the row key
+     * @param kd  the error kind from {@link #kind}
+     * @param msg the error text
+     * @return "Not sent, trying again: " / "Send failed: ", w/ {@code msg}
+     * @throws IllegalStateException when the row is gone / the job doesn't schedule
+     */
+    private static String miss(Context cx, Db db, long th, String key, int kd, String msg) {
+        String[] rt = db.gv("rt:" + key).split(",");
+        long now = System.currentTimeMillis();
+        long[] f4 = rt.length == 4 ? fx("rt:" + key,rt,4,1,2) : null;
+        long fst = f4 == null ? now : f4[0];
+        int n = f4 == null ? 0 : (int) f4[1];
+        if (kd == 0 || now - fst >= DAY) {
+            db.del("rt:" + key);
+            fail(db,key);
+            plan(cx,db);
+            return "Send failed: " + msg;
+        }
+        db.sv("rt:" + key,th + "," + fst + "," + (n + 1) + "," + (now + Math.min(1000L << Math.min(n,12),CAP)));
+        plan(cx,db);
+        return "Not sent, trying again: " + msg;
+    }
+
+    /**
+     * Resends a stored RCS / legacy encrypted row under its saved wire id.
+     * @param cx  any context
+     * @param db  the store
+     * @param th  the chat thread
+     * @param key the row key
+     * @param tap true for a tap on a failed row, which starts a new 24 h window, false for a due retry entry
+     * @return the service result line, a retry line, "Send failed: " w/ the error, or an empty string when nothing was due (job)
+     */
+    static String again(Context cx, Db db, long th, String key, boolean tap) {
+        synchronized (gate(th)) {
+            long now = System.currentTimeMillis();
+            String[] mv = db.gv(key).split(",",4);
+            String[] rt = db.gv("rt:" + key).split(",");
+            if (mv.length < 2) {
+                db.del("rt:" + key);
+                return tap ? "Send failed: no row has the key " + key : "";
+            }
+            if (tap) {
+                db.sxs(key,0,Db.SSEND);
+                db.sv("rt:" + key,th + "," + now + ",0," + now);
+            } else if (rt.length != 4) return "";
+            else {
+                long[] f4 = fx("rt:" + key,rt,4,3);
+                if (f4 == null || f4[0] > now) return "";
+            }
+            int xp; String ur; String tx; String wq; String ad; String[] np; boolean many; boolean id; Tel ln; byte[] tk;
+            try {
+                xp = Integer.parseInt(mv[0]);
+                ur = mv.length > 2 && !mv[2].isEmpty() ? mv[2] : null;
+                tx = db.mtx(Long.parseLong(key.substring(2)));
+                String rq = db.replyTo(key);
+                wq = rq.isEmpty() ? "" : db.gv("w:" + rq);
+                if (!rq.isEmpty() && wq.isEmpty()) throw new IOException("The message " + rq + " has no RCS id to answer.");
+                String[] pe = db.rec(th);
+                many = pe.length > 1 || db.grp(th);
+                ad = db.addr(th);
+                id = !db.loc(th) && ad.matches("[0-9a-f]{32}");
+                ln = RcsClient.asub(cx,db,th);
+                np = id ? pe : nums(cx,ln,pe);
+                tk = RcsClient.areg(cx.getSharedPreferences(Cid.PRF,0),ln.msis);
+            } catch (IOException | RuntimeException ex) {
+                return miss(cx,db,th,key,0,txt(ex));
+            }
+            if (tk == null) return miss(cx,db,th,key,1,"This line needs an RCS registration.");
+            try {
+                if (xp == Db.WETF) return eship(cx,db,th,key,ln,np[0],tx,tk);
+                return rship(cx,db,th,key,ln,id ? ad : many ? group(db,th,ln,np,tk) : np[0],many || id,tx,ur,wq,tk);
+            } catch (IOException | RuntimeException ex) {
+                return miss(cx,db,th,key,kind(ex),txt(ex));
+            }
+        }
+    }
+
+    /**
+     * Sends a stored RCS row as SMS (same row) / as MMS (new row) in a direct chat.
+     * @param cx  any context
+     * @param db  the store
+     * @param th  the chat thread
+     * @param key the row key
+     * @return the SMS / MMS result line, w/ ", error saving the send state: " and the error appended when a write fails, or "Send failed: " w/ the error
+     */
+    static String text(Context cx, Db db, long th, String key) {
+        synchronized (gate(th)) {
+            String res;
+            String ur;
+            try {
+                String[] mv = db.gv(key).split(",",4);
+                if (mv.length < 2) throw new IOException("The message " + key + " is gone.");
+                if (mv.length > 3 && !mv[3].isEmpty() && Integer.parseInt(mv[3]) >= Db.RDLV) throw new IOException("The message " + key + " is already delivered.");
+                ur = mv.length > 2 && !mv[2].isEmpty() ? mv[2] : null;
+                String tx = db.mtx(Long.parseLong(key.substring(2)));
+                String[] pe = db.rec(th);
+                if (pe.length != 1 || db.grp(th)) throw new IOException("Send as text works in direct chats.");
+                Tel ln = RcsClient.asub(cx,db,th);
+                res = ur == null ? RcsClient.sms(cx,ln,pe[0],tx) : MmsOut.send(cx,db,th,ln,pe,tx,ur);
+            } catch (IOException | RuntimeException ex) {
+                return "Send failed: " + txt(ex);
+            }
+            if (!Later.sent(res)) return res;
+            try {
+                String id = db.gv("w:" + key);
+                db.del("rt:" + key);
+                db.del("nd:" + key);
+                if (ur == null) {
+                    db.sxs(key,Db.WSMS,Db.SSENT);
+                    db.lnk(id,key);
+                } else {
+                    db.lnk(id,"n:" + res.substring("MMS queued: ".length()));
+                    db.delete(key);
+                }
+                late(cx,db,false);
+            } catch (android.database.SQLException | IllegalStateException | IllegalArgumentException | SecurityException ex) {
+                return res + ESAV + ex.getMessage();
+            }
+            return res;
+        }
+    }
+
+    /**
+     * Runs a job pass on {@link Chat#WORK}: due retries for the retry job, the not delivered tracker for the tracker job.
+     * Errors of the pass get thrown on the worker.
+     * @param cx  the app context
+     * @param net true for the retry job, false for the tracker job
+     * @param fin runs when the pass ends, before the next plan
+     */
+    static void pass(Context cx, boolean net, Runnable fin) {
+        RUNS.incrementAndGet();
+        Chat.WORK.execute(() -> {
+            Db db = new Db(cx);
+            try {
+                try {
+                    if (net) redo(cx,db);
+                    else look(cx,db);
+                } finally {
+                    fin.run();
+                    RUNS.decrementAndGet();
+                }
+                plan(cx,db);
+            } finally {
+                db.close();
+            }
+        });
+    }
+
+    /**
+     * Resends every due retry entry, and posts the failure of a row that fails for good.
+     * @param cx any context
+     * @param db the store
+     */
+    private static void redo(Context cx, Db db) {
+        long now = System.currentTimeMillis();
+        for (java.util.Map.Entry<String,String> en : db.kvm("rt:").entrySet()) {
+            String[] rt = en.getValue().split(",");
+            long[] f4 = fx(en.getKey(),rt,4,3,0);
+            if (f4 == null || f4[0] > now) continue;
+            long th = f4[1];
+            String res = again(cx,db,th,en.getKey().substring(3),false);
+            if (res.startsWith("Send failed: ")) Notify.failed(cx,th,res);
+        }
+    }
+
+    /**
+     * Runs the not delivered tracker: text fallback at 5 min (auto fallback on), the notice at 1 h, and the drop at 3 days.
+     * Times come from Bugle (rcs_not_delivered_tracker_timeout_seconds and the auto fallback flag).
+     * @param cx any context
+     * @param db the store
+     */
+    private static void look(Context cx, Db db) {
+        long now = System.currentTimeMillis();
+        boolean afb = cx.getSharedPreferences(Cid.PRF,0).getBoolean(AFB,false);
+        boolean fresh = false;
+        for (java.util.Map.Entry<String,String> en : db.kvm("nd:").entrySet()) {
+            String key = en.getKey().substring(3);
+            String[] nd = en.getValue().split(",",4);
+            long[] f4 = fx(en.getKey(),nd,4,0,1);
+            if (f4 == null) continue;
+            long th = f4[0];
+            long age = now - f4[1];
+            String[] mv = db.gv(key).split(",",4);
+            boolean dlv = mv.length > 3 && !mv[3].isEmpty() && RcsClient.pi(mv[3],0) >= Db.RDLV;
+            if (mv.length < 2 || dlv || age >= AGE || !Tgm.rcon(cx,3,nd[3])) db.del(en.getKey());
+            else if (afb && age >= FB) {
+                String res = text(cx,db,th,key);
+                db.del(en.getKey());
+                if (!Later.sent(res)) Notify.failed(cx,th,res);
+            } else if (age >= LATE && "0".equals(nd[2])) {
+                db.sv(en.getKey(),nd[0] + "," + nd[1] + ",1," + nd[3]);
+                fresh = true;
+            }
+        }
+        late(cx,db,fresh);
+    }
+
+    /**
+     * Shows / updates / clears the not delivered notification from the tracker entries.
+     * @param cx    any context
+     * @param db    the store
+     * @param fresh true to post even when no notification shows, false to update a notification that shows
+     */
+    static void late(Context cx, Db db, boolean fresh) {
+        java.util.LinkedHashMap<Long,String> ch = new java.util.LinkedHashMap<>();
+        int n = 0;
+        for (java.util.Map.Entry<String,String> en : db.kvm("nd:").entrySet()) {
+            String[] nd = en.getValue().split(",",4);
+            long[] f4 = fx(en.getKey(),nd,4,0);
+            if (f4 == null || !"1".equals(nd[2])) continue;
+            n++;
+            ch.put(f4[0],nd[3]);
+        }
+        if (ch.size() != 1) {
+            Notify.late(cx,-1,"",n,fresh);
+            return;
+        }
+        java.util.Map.Entry<Long,String> en = ch.entrySet().iterator().next();
+        Notify.late(cx,en.getKey(),who(cx,en.getValue()),n,fresh);
+    }
+
+    /**
+     * Gets the display name for a number.
+     * @param cx any context
+     * @param ad the number
+     * @return the contact name, or {@code ad} when no contact matches / contacts access isn't granted
+     */
+    private static String who(Context cx, String ad) {
+        if (cx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return ad;
+        String nm = Contacts.name(cx,ad);
+        return nm == null ? ad : nm;
+    }
+
+    /**
+     * Drops the tracker entry of a row that got a receipt.
+     * @param cx any context
+     * @param db the store
+     * @param rm the wire id the receipt names
+     */
+    static void got(Context cx, Db db, String rm) {
+        String key = "nd:" + db.gv("x:" + rm);
+        if (db.gv(key).isEmpty()) return;
+        db.del(key);
+        late(cx,db,false);
+    }
+
+    /**
+     * Schedules the retry job and the tracker job for their next due entries, unless a pass runs.
+     * @param cx any context
+     * @param db the store
+     * @throws IllegalStateException    when the scheduler refuses a job
+     * @throws IllegalArgumentException when the manifest declares no RcsKeep$Job service
+     */
+    static void plan(Context cx, Db db) {
+        if (RUNS.get() > 0) return;
+        long rd = Long.MAX_VALUE;
+        for (java.util.Map.Entry<String,String> en : db.kvm("rt:").entrySet()) {
+            long[] f4 = fx(en.getKey(),en.getValue().split(","),4,3);
+            if (f4 != null) rd = Math.min(rd,f4[0]);
+        }
+        boolean afb = cx.getSharedPreferences(Cid.PRF,0).getBoolean(AFB,false);
+        long td = Long.MAX_VALUE;
+        for (java.util.Map.Entry<String,String> en : db.kvm("nd:").entrySet()) {
+            String[] nd = en.getValue().split(",",4);
+            long[] f4 = fx(en.getKey(),nd,4,1);
+            if (f4 == null) continue;
+            td = Math.min(td,f4[0] + (afb ? FB : "1".equals(nd[2]) ? AGE : LATE));
+        }
+        RcsKeep.at(cx,RcsKeep.JOBR,rd,true);
+        RcsKeep.at(cx,RcsKeep.JOBT,td,false);
+    }
+
+    /**
+     * Parses number fields from a stored rt: / nd: entry, logging and skipping an invalid entry.
+     * @param k4 the entry key
+     * @param v4 the split entry value
+     * @param ln the field count the entry needs
+     * @param ix the indexes of the fields to parse
+     * @return the values in {@code ix} order, or null when the entry is invalid
+     */
+    private static long[] fx(String k4, String[] v4, int ln, int... ix) {
+        long[] o4 = new long[ix.length];
+        try {
+            if (v4.length != ln) throw new NumberFormatException(v4.length + " fields, not " + ln);
+            for (int n4 = 0; n4 < ix.length; n4++) o4[n4] = Long.parseLong(v4[ix[n4]]);
+        } catch (NumberFormatException ex) {
+            RcsClient.err(k4 + " has an invalid entry " + String.join(",",v4) + ", skipped",ex);
+            return null;
+        }
+        return o4;
+    }
+}

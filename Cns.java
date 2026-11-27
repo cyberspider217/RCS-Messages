@@ -1,0 +1,1375 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.content.Context;
+import android.os.Build;
+import android.telephony.SmsManager;
+import android.util.Base64;
+import android.telephony.SubscriptionManager;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Gets a verified phone number token from the Constellation phone verification service.
+ */
+final class Cns {
+    static final String BCRT = "CYChK+mTUowZEHvCGtgRR4xjzvw=";
+    static final int CCON = 1;
+    static final String CERT = "38918A453D07199354F8B19AF05EC6562CED5788";
+    static final String KEY = "AIzaSyAP-gfH3qvi6vgHZbSYwQ_XHqV_mXHhzIk";
+    static final int ROUNDS = 20;
+    static final String RPC = "https://phonedeviceverification-pa.googleapis.com/$rpc/";
+    static final String[] RSN = {"UNKNOWN_REASON", "THROTTLED", "FAILED", "SKIPPED", "NOT_REQUIRED", "PHONE_NUMBER_ENTRY_REQUIRED", "INELIGIBLE", "DENIED", "NOT_IN_SERVICE"};
+    static final int SDONE = 3;
+    static final int SNONE = 1;
+    static final int SPEND = 2;
+    /** Wait in seconds after a run that gave no token (the GMS fallback sync gap). */
+    static final long WAIT = 7200L;
+    /** Msisdns that skip the wait (the Register button). */
+    static final java.util.Set<String> FRC = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** Run locks, keyed by msisdn. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object> LCK = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Cache time in seconds for a token w/o an exp claim. */
+    static final long TTL = 3600L;
+    static final String SVC = "google.internal.communications.phonedeviceverification.v1.PhoneDeviceVerification";
+    static final String SVN = "google.internal.communications.phonedeviceverification.v1.PhoneNumber";
+    static final int TAPI = 7;
+    static final int TCON = 11;
+    static final int VMO = 1;
+    static final int VMT = 2;
+    static final int VTS = 11;
+    static final int DTS = 12;
+    static final int MSENT = 0;
+    private final Cid c;
+    private final Context ctx;
+    private final Http h;
+    int lc;
+    /** Retry-after time from the last reason record, in epoch seconds. */
+    private long ra;
+    private String sid = UUID.randomUUID().toString();
+    private final Srv sv;
+    private final Tel t;
+
+    /**
+     * Builds a client for a line.
+     * @param context the app context
+     * @param http    the HTTP client
+     * @param tel     the line info
+     */
+    Cns(Context context, Http http, Tel tel) {
+        this.ctx = context;
+        this.h = http;
+        this.t = tel;
+        this.c = new Cid(context);
+        this.sv = new Srv(context, tel.sid);
+    }
+
+    /**
+     * Runs the verification, reusing a stored verification that matches the SIM.
+     * @return the token for the verified number
+     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / a wait gets interrupted
+     */
+    String run() throws IOException {
+        return run(false);
+    }
+
+    /**
+     * Runs the verification w/ the fresh flag from the caller, a run per line at a time.
+     * @param fr true to seed a new verification even when the stored one matches the SIM
+     * @return the token for the verified number
+     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / a wait gets interrupted
+     */
+    String run(boolean fr) throws IOException {
+        synchronized (LCK.computeIfAbsent(this.t.msis, m4 -> new Object())) {
+            String ck = ctk();
+            if (ck != null) {
+                return ck;
+            }
+            long nw = System.currentTimeMillis() / 1000L;
+            String w4 = this.c.get(ck("cns_wt"));
+            long wt = RcsClient.pl(w4, 0L);
+            if (!FRC.contains(this.t.msis) && nw < wt) {
+                throw new IOException("constellation waits " + (wt - nw) + " s on " + this.t.msis + " after a run with no token");
+            }
+            this.ra = 0L;
+            try {
+                String r4 = rn(fr);
+                this.c.put(ck("cns_wt"), r4 == null || r4.isEmpty() ? Long.toString(Math.max(nw + WAIT, this.ra)) : "0");
+                return r4;
+            } catch (IOException | RuntimeException e4) {
+                this.c.put(ck("cns_wt"), Long.toString(Math.max(nw + WAIT, this.ra)));
+                throw e4;
+            }
+        }
+    }
+
+    /**
+     * Runs a Constellation verification pass.
+     * @param fr true to seed a new verification even when the stored one matches the SIM
+     * @return the token for the verified number
+     * @throws IOException when a call fails / the server issues no challenge / verification doesn't finish / a wait gets interrupted
+     */
+    private String rn(boolean fr) throws IOException {
+        this.c.ready(this.h);
+        RcsClient.p("constellation: session " + this.sid);
+        boolean zChg = !RcsClient.VERIF && (fr || chg());
+        if (!zChg) {
+            String vs = this.c.get(ck("vsid"));
+            if (vs != null && !vs.isEmpty()) {
+                this.sid = vs;
+                RcsClient.p("constellation: reusing the verified session " + vs);
+            }
+        }
+        RcsClient.p("constellation: seeding " + (zChg ? "yes, the sim differs from the stored one" : "no, the stored verification matches this sim"));
+        byte[] bArrRec = rec(zChg);
+        if (bArrRec == null && !zChg) {
+            RcsClient.p("constellation: nothing pending and the stored verification matches this sim, getting the number token");
+            String t4 = tok();
+            if (t4 != null) {
+                return t4;
+            }
+            RcsClient.p("constellation: the server holds no verified number for this line, so the stored marker is stale");
+            this.sid = UUID.randomUUID().toString();
+            RcsClient.p("constellation: seeding again under session " + this.sid);
+            bArrRec = rec(true);
+        }
+        if (bArrRec == null) {
+            throw new IOException("sync answered with no pending record");
+        }
+        long[] jArrIvs = new long[0];
+        int iRnd = 0;
+        int iIx = 0;
+        boolean zSnd = false;
+        boolean zOnce = false;
+        Pbw pbwFrag = null;
+        String strLast = null;
+        while (iRnd < ROUNDS) {
+            int iState = state(bArrRec);
+            RcsClient.p("constellation: round " + iRnd + ", state " + iState);
+            if (iState == SDONE) {
+                break;
+            }
+            if (iState != SPEND) {
+                this.ra = why(bArrRec);
+                String t5 = tok();
+                if (t5 != null) {
+                    RcsClient.p("constellation: no challenge came, and the server already holds a verified number for this line");
+                    mark();
+                    return t5;
+                }
+                throw new IOException("the server issued no challenge and left the record at state " + iState);
+            }
+            byte[] bArrInstr = instr(bArrRec);
+            if (bArrInstr == null) {
+                throw new IOException("a pending record carries no instruction");
+            }
+            String strCid = cid(bArrRec);
+            if (!strCid.equals(strLast)) {
+                int iVtype = vtype(bArrInstr);
+                RcsClient.p("constellation: challenge " + strCid + ", verifier type " + iVtype);
+                if (iVtype == VMO) {
+                    pbwFrag = mos(mo(bArrInstr), 0L, 0L);
+                    zSnd = true;
+                    zOnce = false;
+                } else if (iVtype == VMT) {
+                    RcsClient.p("constellation: waiting on an inbound message");
+                    pbwFrag = null;
+                    zSnd = false;
+                    zOnce = false;
+                } else if (iVtype == VTS) {
+                    pbwFrag = ts43(bArrInstr);
+                    zSnd = true;
+                    zOnce = true;
+                } else {
+                    throw new IOException("verifier type " + iVtype + " is one this client does not carry out");
+                }
+                jArrIvs = ivs(bArrInstr);
+                RcsClient.p("constellation: the server named " + jArrIvs.length + " retry intervals");
+                iIx = 0;
+                strLast = strCid;
+            }
+            if (!(zOnce && pbwFrag != null)) {
+                sleep(iIx < jArrIvs.length ? jArrIvs[iIx] : 3000L);
+                iIx++;
+            }
+            bArrRec = proceed(bArrRec, zSnd ? pbwFrag : null);
+            if (bArrRec == null) {
+                throw new IOException("proceed answered with no record");
+            }
+            if (zOnce) {
+                pbwFrag = null;
+                zSnd = false;
+            }
+            iRnd++;
+        }
+        if (state(bArrRec) != SDONE) {
+            throw new IOException("verification did not reach verified within 20 rounds");
+        }
+        String strVtok = vtok(bArrRec);
+        RcsClient.p("constellation: the verified record carries a " + strVtok.length() + " char token");
+        if (strVtok.isEmpty()) {
+            throw new IOException("the record reads verified and carries no token, which is the one shape bodn.d refuses");
+        }
+        mark();
+        return tok();
+    }
+
+    /**
+     * Syncs the record, writing consent when the server says it's missing.
+     * @param zSeed true to send the seed
+     * @return the pending record, or null
+     * @throws IOException when a call fails
+     */
+    byte[] rec(boolean zSeed) throws IOException {
+        byte[] r4 = null;
+        for (int n4 = 0; n4 < SDONE; n4++) {
+            if (n4 > 0) {
+                cons();
+                sleep(n4 == 1 ? 2000L : 8000L);
+            }
+            try {
+                r4 = sync(zSeed ? seed() : null);
+            } catch (IOException e) {
+                if (this.lc != 9 || n4 == 2) {
+                    throw e;
+                }
+                RcsClient.p("constellation: sync answered code 9, writing consent");
+                continue;
+            }
+            break;
+        }
+        return r4;
+    }
+
+    /**
+     * Logs the answer from a GetConsent call.
+     */
+    void gst() {
+        Pbw pbw = new Pbw();
+        pbw.sub(1, hveh(TAPI));
+        try {
+            RcsClient.blk("getconsent answer, hex", Sip.hex(call(SVC, "GetConsent", pbw.out())));
+        } catch (IOException e) {
+            RcsClient.p("getconsent: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Writes consent.
+     * @throws IOException when the call fails
+     */
+    void cons() throws IOException {
+        Pbw pbw = new Pbw();
+        pbw.num(2, 1L);
+        pbw.num(SDONE, 1L);
+        Pbw pbw2 = new Pbw();
+        pbw2.sub(1, hveh(TCON));
+        pbw2.sub(SDONE, pbw);
+        pbw2.num(4, 1L);
+        pbw2.num(9, 0L);
+        RcsClient.p("constellation: consent written, " + call(SVC, "SetConsent", pbw2.out()).length + " bytes back");
+    }
+
+    /**
+     * Sends a Sync call.
+     * @param bArr the seed, or null
+     * @return the pending record, or null
+     * @throws IOException when the call fails
+     */
+    byte[] sync(byte[] bArr) throws IOException {
+        Pbw pbw = new Pbw();
+        if (bArr != null) {
+            pbw.raw(SDONE, bArr);
+        }
+        pbw.sub(4, hveh(TAPI));
+        byte[] bArrCall = call(SVC, "Sync", pbw.out());
+        RcsClient.blk("sync answer, hex", Sip.hex(bArrCall));
+        dead(bArrCall);
+        return pick(bArrCall);
+    }
+
+    /**
+     * Sends a Proceed call.
+     * @param bArr the current record
+     * @param pbw  the challenge answer, or null
+     * @return the next record, or null
+     * @throws IOException when the call fails/the answer doesn't parse
+     */
+    byte[] proceed(byte[] bArr, Pbw pbw) throws IOException {
+        Pbw pbw2 = new Pbw();
+        pbw2.raw(2, bArr);
+        if (pbw != null) {
+            pbw2.sub(SDONE, pbw);
+        }
+        pbw2.sub(4, hveh(TAPI));
+        Pbr pbr = new Pbr(call(SVC, "Proceed", pbw2.out()));
+        byte[] bArrBlob = null;
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 1 && pbr.wt == 2) {
+                bArrBlob = pbr.blob();
+            } else {
+                pbr.skip();
+            }
+        }
+        return bArrBlob;
+    }
+
+    /**
+     * Builds a challenge answer from three numbers (zero values get skipped).
+     * @param i  the first number
+     * @param j  the second number
+     * @param j2 the third number
+     * @return the answer
+     */
+    static Pbw mos(int i, long j, long j2) {
+        Pbw pbw = new Pbw();
+        if (i != 0) {
+            pbw.num(1, i);
+        }
+        if (j != 0) {
+            pbw.num(2, j);
+        }
+        if (j2 != 0) {
+            pbw.num(SDONE, j2);
+        }
+        Pbw pbw2 = new Pbw();
+        pbw2.sub(SDONE, pbw);
+        return pbw2;
+    }
+
+    /**
+     * Finds a length-delimited field in a message.
+     * @param bArr the message
+     * @param i    the field number
+     * @return the field bytes, or null when absent
+     * @throws IOException when the message doesn't parse
+     */
+    static byte[] desc(byte[] bArr, int i) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == i && pbr.wt == 2) {
+                return pbr.blob();
+            }
+            pbr.skip();
+        }
+        return null;
+    }
+
+    /**
+     * Runs the TS.43 entitlement operation an instruction asks for.
+     * @param bArr the instruction
+     * @return the answer for the server
+     * @throws IOException when the descriptor is missing/names no server or operation/doesn't parse
+     */
+    Pbw ts43(byte[] bArr) throws IOException {
+        byte[] bArrDesc = desc(bArr, DTS);
+        if (bArrDesc == null) {
+            throw new IOException("the instruction carries no ts43 descriptor");
+        }
+        byte[] bArrCor = null;
+        byte[] bArrEi = null;
+        byte[] bArrOd = null;
+        String strUrl = "";
+        String strApp = "";
+        String strRlm = "";
+        int iSub = 0;
+        Pbr pbr = new Pbr(bArrDesc);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 1 && pbr.wt == 2) {
+                bArrCor = pbr.blob();
+            } else if (pbr.fld == 2 && pbr.wt == 2) {
+                strUrl = new String(pbr.blob(), StandardCharsets.UTF_8);
+            } else if (pbr.fld == SDONE && pbr.wt == 2) {
+                bArrEi = pbr.blob();
+            } else if (pbr.fld == 4 && pbr.wt == 2) {
+                bArrOd = pbr.blob();
+                iSub = 4;
+            } else if (pbr.fld == 5 && pbr.wt == 2) {
+                bArrOd = pbr.blob();
+                iSub = 5;
+            } else if (pbr.fld == 6 && pbr.wt == 2) {
+                strApp = new String(pbr.blob(), StandardCharsets.UTF_8);
+            } else if (pbr.fld == TAPI && pbr.wt == 2) {
+                strRlm = new String(pbr.blob(), StandardCharsets.UTF_8);
+            } else {
+                pbr.skip();
+            }
+        }
+        if (strUrl.isEmpty()) {
+            throw new IOException("the ts43 descriptor names no entitlement server");
+        }
+        if (iSub == 0) {
+            throw new IOException("the ts43 descriptor names no operation this client carries out");
+        }
+        if (strRlm.isEmpty()) {
+            strRlm = RcsClient.ERLM;
+        }
+        LinkedHashMap<String, String> linkedHashMapBse = eipars(bArrEi, strApp);
+        LinkedHashMap<String, String> linkedHashMapOpp = new LinkedHashMap<>();
+        ArrayList<String> arrayListTim = new ArrayList<>();
+        odpars(bArrOd, linkedHashMapOpp, arrayListTim);
+        int iPh = iSub == 4 ? Ts43.PNUM : Ts43.PTOK;
+        RcsClient.p("constellation: ts43 " + (iSub == 4 ? "phone number" : "temp token") + " via " + strUrl + ", realm " + strRlm + ", " + linkedHashMapBse.size() + " base and " + linkedHashMapOpp.size() + " operation params");
+        Ts43 ts43 = new Ts43(this.h, this.t, strRlm);
+        try {
+            String strBody = ts43.cns(strUrl, linkedHashMapBse, linkedHashMapOpp, arrayListTim, iPh);
+            if (strBody.trim().isEmpty()) {
+                throw new Ts43.Tfl(iPh, 200, "the entitlement operation answered 200 with an empty body");
+            }
+            RcsClient.p("constellation: ts43 answered " + strBody.length() + " chars, handing it back as is");
+            return tsok(bArrCor, iSub, strBody, ts43.hist);
+        } catch (Ts43.Tfl e) {
+            RcsClient.p("constellation: ts43 " + e.getMessage());
+            return tsbad(bArrCor, e, ts43.hist);
+        }
+    }
+
+    /**
+     * Builds the answer for a finished entitlement operation.
+     * @param bArr the correlation bytes, or null
+     * @param i    the operation (4 for a phone number, else a temp token)
+     * @param str  the response body
+     * @param list the request history
+     * @return the answer
+     */
+    static Pbw tsok(byte[] bArr, int i, String str, List<String> list) {
+        Pbw pbw = new Pbw();
+        pbw.str(2, str);
+        Pbw pbw2 = new Pbw();
+        if (bArr != null) {
+            pbw2.raw(1, bArr);
+        }
+        pbw2.sub(i == 4 ? 2 : SDONE, pbw);
+        Iterator<String> it = list.iterator();
+        while (it.hasNext()) {
+            pbw2.str(5, it.next());
+        }
+        Pbw pbw3 = new Pbw();
+        pbw3.sub(9, pbw2);
+        return pbw3;
+    }
+
+    /**
+     * Builds the answer for a failed entitlement operation.
+     * @param bArr the correlation bytes, or null
+     * @param tfl  the failure
+     * @param list the request history
+     * @return the answer
+     */
+    static Pbw tsbad(byte[] bArr, Ts43.Tfl tfl, List<String> list) {
+        Pbw pbw = new Pbw();
+        pbw.num(1, 0L);
+        pbw.num(2, tfl.hc);
+        pbw.num(SDONE, tfl.ph);
+        Pbw pbw2 = new Pbw();
+        pbw2.sub(2, pbw);
+        Pbw pbw3 = new Pbw();
+        if (bArr != null) {
+            pbw3.raw(1, bArr);
+        }
+        pbw3.sub(4, pbw2);
+        Iterator<String> it = list.iterator();
+        while (it.hasNext()) {
+            pbw3.str(5, it.next());
+        }
+        Pbw pbw4 = new Pbw();
+        pbw4.sub(9, pbw3);
+        return pbw4;
+    }
+
+    /**
+     * Builds the base entitlement params from a params message.
+     * @param bArr the params message, or null
+     * @param str  the app ID to use, may be empty
+     * @return the params
+     * @throws IOException when the message doesn't parse
+     */
+    LinkedHashMap<String, String> eipars(byte[] bArr, String str) throws IOException {
+        LinkedHashMap<String, String> linkedHashMap = new LinkedHashMap<>();
+        linkedHashMap.put("vers", "0");
+        linkedHashMap.put("entitlement_version", RcsClient.EVER);
+        linkedHashMap.put("terminal_id", this.t.imei);
+        linkedHashMap.put("terminal_vendor", this.t.vend());
+        linkedHashMap.put("terminal_model", this.t.modl());
+        linkedHashMap.put("terminal_sw_version", this.t.swv());
+        if (bArr != null) {
+            Pbr pbr = new Pbr(bArr);
+            while (pbr.more()) {
+                pbr.next();
+                if (pbr.wt == 0) {
+                    long jVi = pbr.vi();
+                    if (pbr.fld == 1) {
+                        linkedHashMap.put("vers", Long.toString(jVi));
+                    } else if (pbr.fld == 12) {
+                        linkedHashMap.put("notif_action", Long.toString(jVi));
+                    }
+                } else if (pbr.wt == 2) {
+                    eip(linkedHashMap, pbr.fld, new String(pbr.blob(), StandardCharsets.UTF_8));
+                } else {
+                    pbr.skip();
+                }
+            }
+        }
+        if (!str.isEmpty()) {
+            linkedHashMap.put("app", str);
+        } else if (!linkedHashMap.containsKey("app")) {
+            linkedHashMap.put("app", Ts43.APPID);
+        }
+        return linkedHashMap;
+    }
+
+    /**
+     * Maps a base entitlement field to its param name.
+     * @param linkedHashMap the params to fill
+     * @param i             the field number
+     * @param str           the field value
+     */
+    void eip(LinkedHashMap<String, String> linkedHashMap, int i, String str) {
+        if (str.isEmpty()) {
+            return;
+        }
+        if (i == 2) {
+            linkedHashMap.put("entitlement_version", str);
+        } else if (i == 4) {
+            linkedHashMap.put("temporary_token", str);
+        } else if (i == 5) {
+            linkedHashMap.put("terminal_id", "<imei>".equals(str) ? this.t.imei : str);
+        } else if (i == 6) {
+            linkedHashMap.put("terminal_vendor", str);
+        } else if (i == TAPI) {
+            linkedHashMap.put("terminal_model", str);
+        } else if (i == 8) {
+            linkedHashMap.put("terminal_sw_version", str);
+        } else if (i == 9) {
+            linkedHashMap.put("app_name", str);
+        } else if (i == 10) {
+            linkedHashMap.put("app_version", str);
+        } else if (i == TCON) {
+            linkedHashMap.put("notif_token", str);
+        } else if (i == 14) {
+            linkedHashMap.put("boost_type", str);
+        } else if (i == 15) {
+            linkedHashMap.put("gid1", str);
+        }
+    }
+
+    /**
+     * Reads an operation descriptor into entitlement params.
+     * @param bArr          the message holding the descriptor, or null
+     * @param linkedHashMap the params to fill
+     * @param list          the list to fill from field 15
+     * @throws IOException when the message doesn't parse
+     */
+    static void odpars(byte[] bArr, LinkedHashMap<String, String> linkedHashMap, List<String> list) throws IOException {
+        byte[] bArrDesc;
+        if (bArr == null || (bArrDesc = desc(bArr, 1)) == null) {
+            return;
+        }
+        ArrayList<String> arrayList = new ArrayList<>();
+        Pbr pbr = new Pbr(bArrDesc);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.wt == 0) {
+                long jVi = pbr.vi();
+                if (pbr.fld == 2 && jVi != -1) {
+                    linkedHashMap.put("operation_type", Long.toString(jVi));
+                }
+            } else if (pbr.wt == 2) {
+                String str = new String(pbr.blob(), StandardCharsets.UTF_8);
+                if (pbr.fld == SDONE) {
+                    if (!str.isEmpty()) {
+                        arrayList.add(str);
+                    }
+                } else if (pbr.fld == 15) {
+                    if (!str.isEmpty()) {
+                        list.add(str);
+                    }
+                } else {
+                    odp(linkedHashMap, pbr.fld, str);
+                }
+            } else {
+                pbr.skip();
+            }
+        }
+        if (!arrayList.isEmpty()) {
+            linkedHashMap.put("operation_targets", String.join(",", arrayList));
+        }
+    }
+
+    /**
+     * Maps an operation field to its param name.
+     * @param linkedHashMap the params to fill
+     * @param i             the field number
+     * @param str           the field value
+     */
+    static void odp(LinkedHashMap<String, String> linkedHashMap, int i, String str) {
+        if (str.isEmpty()) {
+            return;
+        }
+        if (i == 1) {
+            linkedHashMap.put("operation", str);
+        } else if (i == 4) {
+            linkedHashMap.put("companion_terminal_id", str);
+        } else if (i == 5) {
+            linkedHashMap.put("companion_terminal_vendor", str);
+        } else if (i == 6) {
+            linkedHashMap.put("companion_terminal_model", str);
+        } else if (i == TAPI) {
+            linkedHashMap.put("companion_terminal_sw_version", str);
+        } else if (i == 8) {
+            linkedHashMap.put("companion_terminal_friendly_name", str);
+        } else if (i == 9) {
+            linkedHashMap.put("companion_terminal_service", str);
+        } else if (i == 10) {
+            linkedHashMap.put("companion_terminal_iccid", str);
+        } else if (i == TCON) {
+            linkedHashMap.put("companion_terminal_eid", str);
+        } else if (i == 12) {
+            linkedHashMap.put("terminal_iccid", str);
+        } else if (i == 13) {
+            linkedHashMap.put("terminal_eid", str);
+        } else if (i == 14) {
+            linkedHashMap.put("target_terminal_id", str);
+        } else if (i == 16) {
+            linkedHashMap.put("target_terminal_iccid", str);
+        } else if (i == 17) {
+            linkedHashMap.put("target_terminal_eid", str);
+        } else if (i == 18) {
+            linkedHashMap.put("target_terminal_sn", str);
+        } else if (i == 19) {
+            linkedHashMap.put("target_terminal_model", str);
+        } else if (i == 20) {
+            linkedHashMap.put("old_terminal_id", str);
+        } else if (i == 21) {
+            linkedHashMap.put("old_terminal_iccid", str);
+        }
+    }
+
+    /**
+     * Logs why the server issued no challenge.
+     * @param bArr the record
+     * @return the retry-after time in epoch seconds, or 0 when the record carries none
+     */
+    static long why(byte[] bArr) {
+        String str;
+        try {
+            Pbr pbr = new Pbr(bArr);
+            while (pbr.more()) {
+                pbr.next();
+                if (pbr.fld == 9 && pbr.wt == 2) {
+                    Pbr pbr2 = new Pbr(pbr.blob());
+                    int iVi = -1;
+                    int iVi2 = -1;
+                    long jWhen = 0;
+                    while (pbr2.more()) {
+                        pbr2.next();
+                        if (pbr2.fld == 1 && pbr2.wt == 0) {
+                            iVi = (int) pbr2.vi();
+                        } else if (pbr2.fld == SDONE && pbr2.wt == 0) {
+                            iVi2 = (int) pbr2.vi();
+                        } else if (pbr2.fld == 2 && pbr2.wt == 2) {
+                            jWhen = when(pbr2.blob());
+                        } else {
+                            pbr2.skip();
+                        }
+                    }
+                    String str2 = (iVi < 0 || iVi >= RSN.length) ? "UNRECOGNIZED" : RSN[iVi];
+                    long jCurrentTimeMillis = System.currentTimeMillis() / 1000;
+                    if (jWhen > 0) {
+                        str = ", retry after " + jWhen + " which is " + (jWhen - jCurrentTimeMillis) + "s from now";
+                    } else {
+                        str = "";
+                    }
+                    RcsClient.p("constellation: no challenge, reason " + iVi + " " + str2 + ", verifier it would have used " + iVi2 + str);
+                    return jWhen;
+                }
+                pbr.skip();
+            }
+            RcsClient.p("constellation: the record carries no reason record");
+        } catch (IOException e) {
+            RcsClient.p("constellation: the reason record did not decode: " + String.valueOf(e));
+        }
+        return 0L;
+    }
+
+    /**
+     * Reads the retry-after time from a reason record.
+     * @param bArr the reason record
+     * @return the time in epoch seconds, or 0 when absent
+     * @throws IOException when the record doesn't parse
+     */
+    static long when(byte[] bArr) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 1 && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 1 && pbr2.wt == 0) {
+                        return pbr2.vi();
+                    }
+                    pbr2.skip();
+                }
+                return 0L;
+            }
+            pbr.skip();
+        }
+        return 0L;
+    }
+
+    /**
+     * Gets the token for the verified number.
+     * @return the token, or null when the server has no verified number
+     * @throws IOException when the call fails
+     */
+    String tok() throws IOException {
+        long jCurrentTimeMillis = System.currentTimeMillis();
+        long j = jCurrentTimeMillis / 1000;
+        long j2 = (jCurrentTimeMillis % 1000) * 1000000;
+        Pbw pbw = new Pbw();
+        pbw.num(1, j);
+        pbw.num(2, j2);
+        Pbw pbw2 = new Pbw();
+        pbw2.str(1, this.c.iid);
+        pbw2.raw(2, this.c.sign(this.c.iid + ":" + j + ":" + j2));
+        pbw2.sub(SDONE, pbw);
+        Pbw pbw3 = new Pbw();
+        pbw3.str(1, BCRT);
+        pbw3.str(2, "com.google.android.apps.messaging");
+        pbw3.str(SDONE, Dg.hash(this.sid + "." + this.t.imsi));
+        Pbw pbw4 = new Pbw();
+        pbw4.str(1, UUID.randomUUID().toString());
+        pbw4.sub(2, pbw2);
+        pbw4.sub(4, pbw3);
+        byte[] bArrCall = call(SVN, "GetVerifiedPhoneNumbers", pbw4.out());
+        RcsClient.blk("verified numbers, hex", Sip.hex(bArrCall));
+        Pbr pbr = new Pbr(bArrCall);
+        while (true) {
+            String str = null;
+            if (!pbr.more()) {
+                return null;
+            }
+            pbr.next();
+            if (pbr.fld == 2 && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                String str2 = null;
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 1 && pbr2.wt == 2) {
+                        str = new String(pbr2.blob(), StandardCharsets.UTF_8);
+                    } else if (pbr2.fld == SDONE && pbr2.wt == 2) {
+                        str2 = new String(pbr2.blob(), StandardCharsets.UTF_8);
+                    } else {
+                        pbr2.skip();
+                    }
+                }
+                RcsClient.p("constellation: number " + str + ", token " + (str2 == null ? 0 : str2.length()) + " chars");
+                if (str2 != null && !str2.isEmpty()) {
+                    stk(str2);
+                    return str2;
+                }
+            } else {
+                pbr.skip();
+            }
+        }
+    }
+
+    /**
+     * Builds the seed for a Sync call (IMSI, number, slot, and capabilities).
+     * @return the seed bytes
+     */
+    byte[] seed() {
+        Pbw pbw = new Pbw();
+        pbw.str(1, this.t.imsi);
+        if (!this.t.msis.isEmpty()) {
+            pbw.str(2, this.t.msis);
+        }
+        Pbw pbw2 = new Pbw();
+        int slotIndex = SubscriptionManager.getSlotIndex(this.t.sid);
+        if (slotIndex != 0) {
+            pbw2.num(1, slotIndex);
+        }
+        pbw2.num(2, this.t.sid);
+        Pbw pbw3 = new Pbw();
+        pbw3.sub(1, pbw);
+        pbw3.sub(4, pbw2);
+        Pbw pbw4 = new Pbw();
+        pbw4.sub(1, pbw3);
+        Pbw pbw5 = new Pbw();
+        if (!RcsClient.CAPS.isEmpty()) {
+            Pbw pbwCap = new Pbw();
+            for (String strCap : RcsClient.CAPS.split(",")) {
+                pbwCap.vi(Long.parseLong(strCap.trim()));
+            }
+            pbw5.raw(1, pbwCap.out());
+            RcsClient.p("constellation: declaring verifier capabilities " + RcsClient.CAPS);
+        }
+        pbw5.sub(2, new Pbw());
+        Pbw pbw6 = new Pbw();
+        pbw6.sub(1, pbw4);
+        pbw6.num(2, 1L);
+        pbw6.sub(5, this.sv.bld());
+        pbw6.sub(TAPI, pbw5);
+        return pbw6.out();
+    }
+
+    /**
+     * Builds a stored key name, suffixed w/ the number when there is one.
+     * @param b4 the base key
+     * @return the key
+     */
+    String ck(String b4) {
+        return this.t.msis.isEmpty() ? b4 : b4 + ":" + this.t.msis;
+    }
+
+    /**
+     * Reads the cached token.
+     * @return the token, or null when absent/expired
+     */
+    String ctk() {
+        String t4 = this.c.get(ck("cns_tok"));
+        String e4 = this.c.get(ck("cns_exp"));
+        if ((t4 == null || t4.isEmpty()) && this.t.msis.equals(this.c.get(ck("vmsis")))) {
+            String t5 = this.c.get("cns_tok");
+            String e5 = this.c.get("cns_exp");
+            if (t5 != null && !t5.isEmpty() && e5 != null) {
+                this.c.put(ck("cns_tok"), t5);
+                this.c.put(ck("cns_exp"), e5);
+                RcsClient.p("constellation: moved the unsuffixed token onto the key for "
+                        + this.t.msis);
+                t4 = t5;
+                e4 = e5;
+            }
+        }
+        if (t4 == null || t4.isEmpty() || e4 == null) {
+            return null;
+        }
+        long xp = RcsClient.pl(e4, 0L);
+        long nw = System.currentTimeMillis() / 1000L;
+        if (xp <= nw + 60) {
+            RcsClient.p("constellation: the cached token expired at " + xp + ", now " + nw);
+            return null;
+        }
+        RcsClient.p("constellation: reusing the cached token, " + t4.length() + " chars, " + (xp - nw) + "s left");
+        return t4;
+    }
+
+    /**
+     * Caches a token w/ its expiry, or for {@code TTL} secs when it has no exp claim.
+     * @param t4 the token
+     */
+    void stk(String t4) {
+        long xp = jxp(t4);
+        if (xp == 0) {
+            xp = System.currentTimeMillis() / 1000L + TTL;
+            RcsClient.p("constellation: the token carries no exp claim, caching it for " + TTL + " s");
+        }
+        this.c.put(ck("cns_tok"), t4);
+        this.c.put(ck("cns_exp"), Long.toString(xp));
+        RcsClient.p("constellation: cached the token, " + t4.length() + " chars, expiry " + xp);
+    }
+
+    /**
+     * Reads the exp claim from a JWT.
+     * @param t4 the token
+     * @return the expiry in epoch seconds, or 0 when absent
+     */
+    static long jxp(String t4) {
+        int d1 = t4.indexOf('.');
+        int d2 = d1 < 0 ? -1 : t4.indexOf('.', d1 + 1);
+        if (d2 < 0) {
+            return 0L;
+        }
+        String pl = new String(Base64.decode(t4.substring(d1 + 1, d2), 11), StandardCharsets.UTF_8);
+        int ix = pl.indexOf("\"exp\":");
+        if (ix < 0) {
+            return 0L;
+        }
+        int st = ix + 6;
+        int en = st;
+        while (en < pl.length() && pl.charAt(en) >= '0' && pl.charAt(en) <= '9') {
+            en++;
+        }
+        return en == st ? 0L : Long.parseLong(pl.substring(st, en));
+    }
+
+    /**
+     * States whether the line's SIM differs from the SIM its stored verification belongs to.
+     * @return true when no verification is stored for the line / the IMSI or number changed
+     */
+    boolean chg() {
+        if (this.c.get(ck("vmsis")) == null && this.t.msis.equals(this.c.get("vmsis"))) {
+            this.c.put(ck("vimsi"), this.c.get("vimsi"));
+            this.c.put(ck("vmsis"), this.t.msis);
+            this.c.put(ck("vsid"), this.c.get("vsid"));
+        }
+        String str = this.c.get(ck("vimsi"));
+        String str2 = this.c.get(ck("vmsis"));
+        return str == null || !str.equals(this.t.imsi) || str2 == null || !str2.equals(this.t.msis);
+    }
+
+    /** Stores the line's IMSI, number, and session as verified. */
+    void mark() {
+        this.c.put(ck("vimsi"), this.t.imsi);
+        this.c.put(ck("vmsis"), this.t.msis);
+        this.c.put(ck("vsid"), this.sid);
+    }
+
+    /**
+     * Builds the device header message.
+     * @param i the client type
+     * @return the message
+     */
+    Pbw hveh(int i) {
+        Pbw pbw = new Pbw();
+        pbw.str(1, this.c.iid);
+        pbw.num(4, this.c.aid);
+        Pbw pbw2 = new Pbw();
+        pbw2.sub(1, pbw);
+        pbw2.raw(2, this.c.spki);
+        pbw2.str(SDONE, Cid.loc());
+        pbw2.num(4, 264032L);
+        pbw2.str(5, "26.40.32 (260400-995630914)");
+        pbw2.num(6, this.t.sdkInt());
+        pbw2.sub(8, new Pbw());
+        pbw2.num(TCON, this.sv.mgd());
+        pbw2.sub(13, this.sv.cid());
+        Iterator<Pbw> it = this.sv.net().iterator();
+        while (it.hasNext()) {
+            pbw2.sub(14, it.next());
+        }
+        pbw2.str(15, this.t.bf("MODEL", Cid.nz(Build.MODEL)));
+        pbw2.str(16, this.t.bf("MANUFACTURER", Cid.nz(Build.MANUFACTURER)));
+        pbw2.str(21, this.t.bf("FINGERPRINT", Cid.nz(Build.FINGERPRINT)));
+        Pbw pbw3 = new Pbw();
+        pbw3.num(1, i);
+        Pbw pbw4 = new Pbw();
+        pbw4.sub(1, pbw2);
+        pbw4.str(SDONE, this.sid);
+        pbw4.sub(4, pbw3);
+        return pbw4;
+    }
+
+    /**
+     * Posts an RPC call.
+     * @param str  the service
+     * @param str2 the method
+     * @param bArr the request body
+     * @return the response body
+     * @throws IOException when the status isn't 200
+     */
+    byte[] call(String str, String str2, byte[] bArr) throws IOException {
+        Http.Rsp rspPost = this.h.post(RPC + str + "/" + str2,
+                Http.gh(KEY, "com.google.android.gms", CERT), bArr, "application/x-protobuf");
+        RcsClient.p("constellation: " + str2 + " -> " + rspPost.code + " " + rspPost.body.length + "B");
+        if (rspPost.code != 200) {
+            this.lc = code(rspPost.body);
+            throw new IOException(str2 + " answered " + rspPost.code + " " + stat(rspPost.body));
+        }
+        this.lc = 0;
+        return rspPost.body;
+    }
+
+    /**
+     * Logs the deadlines from a Sync answer.
+     * @param bArr the answer
+     */
+    static void dead(byte[] bArr) {
+        try {
+            Pbr pbr = new Pbr(bArr);
+            while (pbr.more()) {
+                pbr.next();
+                if (pbr.fld == 2 && pbr.wt == 2) {
+                    Pbr pbr2 = new Pbr(pbr.blob());
+                    while (pbr2.more()) {
+                        pbr2.next();
+                        if (pbr2.wt == 2) {
+                            Pbr pbr3 = new Pbr(pbr2.blob());
+                            long jVi = 0;
+                            while (pbr3.more()) {
+                                pbr3.next();
+                                if (pbr3.fld == 1 && pbr3.wt == 0) {
+                                    jVi = pbr3.vi();
+                                } else {
+                                    pbr3.skip();
+                                }
+                            }
+                            RcsClient.p("constellation: deadline field " + pbr2.fld + " at " + jVi + ", " + (jVi - (System.currentTimeMillis() / 1000)) + "s from now");
+                        } else {
+                            pbr2.skip();
+                        }
+                    }
+                    return;
+                }
+                pbr.skip();
+            }
+        } catch (IOException e) {
+            RcsClient.p("constellation: deadline did not decode: " + String.valueOf(e));
+        }
+    }
+
+    /**
+     * Reads the record from a Sync answer.
+     * @param bArr the answer
+     * @return the record, or null when absent
+     * @throws IOException when the answer doesn't parse
+     */
+    static byte[] pick(byte[] bArr) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        byte[] bArr2 = null;
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 1 && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                byte[] bArrBlob = null;
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 1 && pbr2.wt == 2) {
+                        bArrBlob = pbr2.blob();
+                    } else if (pbr2.fld == 2 && pbr2.wt == 2) {
+                        Pbr pbr3 = new Pbr(pbr2.blob());
+                        String str = "";
+                        long jVi = 0;
+                        while (pbr3.more()) {
+                            pbr3.next();
+                            if (pbr3.fld == 1 && pbr3.wt == 0) {
+                                jVi = pbr3.vi();
+                            } else if (pbr3.fld == SDONE && pbr3.wt == 2) {
+                                str = new String(pbr3.blob(), StandardCharsets.UTF_8);
+                            } else {
+                                pbr3.skip();
+                            }
+                        }
+                        if (jVi != 0) {
+                            RcsClient.p("constellation: the server attached code " + jVi + " to the record: " + str);
+                        }
+                    } else {
+                        pbr2.skip();
+                    }
+                }
+                if (bArrBlob != null && bArr2 == null) {
+                    bArr2 = bArrBlob;
+                }
+            } else {
+                pbr.skip();
+            }
+        }
+        return bArr2;
+    }
+
+    /**
+     * Reads the state from a record.
+     * @param bArr the record
+     * @return the state, or 0 when absent
+     * @throws IOException when the record doesn't parse
+     */
+    static int state(byte[] bArr) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 2 && pbr.wt == 0) {
+                return (int) pbr.vi();
+            }
+            pbr.skip();
+        }
+        return 0;
+    }
+
+    /**
+     * Reads the instruction from a record.
+     * @param bArr the record
+     * @return the instruction, or null when absent
+     * @throws IOException when the record doesn't parse
+     */
+    static byte[] instr(byte[] bArr) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 4 && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 2 && pbr2.wt == 2) {
+                        return pbr2.blob();
+                    }
+                    pbr2.skip();
+                }
+                return null;
+            }
+            pbr.skip();
+        }
+        return null;
+    }
+
+    /**
+     * Reads the verifier type from an instruction.
+     * @param bArr the instruction
+     * @return the type, or 0 when absent
+     * @throws IOException when the instruction doesn't parse
+     */
+    static int vtype(byte[] bArr) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 2 && pbr.wt == 0) {
+                return (int) pbr.vi();
+            }
+            pbr.skip();
+        }
+        return 0;
+    }
+
+    /**
+     * Reads the challenge ID from a record.
+     * @param bArr the record
+     * @return the ID, or an empty string when absent
+     * @throws IOException when the record doesn't parse
+     */
+    static String cid(byte[] bArr) throws IOException {
+        byte[] bArrInstr = instr(bArr);
+        if (bArrInstr == null) {
+            return "";
+        }
+        Pbr pbr = new Pbr(bArrInstr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 1 && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 1 && pbr2.wt == 2) {
+                        return new String(pbr2.blob(), StandardCharsets.UTF_8);
+                    }
+                    pbr2.skip();
+                }
+                return "";
+            }
+            pbr.skip();
+        }
+        return "";
+    }
+
+    /**
+     * Reads the retry intervals from an instruction.
+     * @param bArr the instruction
+     * @return the intervals, empty when absent
+     * @throws IOException when the instruction doesn't parse
+     */
+    static long[] ivs(byte[] bArr) throws IOException {
+        String str;
+        Pbr pbr = new Pbr(bArr);
+        while (true) {
+            str = null;
+            if (!pbr.more()) {
+                break;
+            }
+            pbr.next();
+            if (pbr.fld == SDONE && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 5 && pbr2.wt == 2) {
+                        str = new String(pbr2.blob(), StandardCharsets.UTF_8);
+                    } else {
+                        pbr2.skip();
+                    }
+                }
+                break;
+            }
+            pbr.skip();
+        }
+        if (str == null || str.isEmpty()) {
+            return new long[0];
+        }
+        String[] strArrSplit = str.split(",");
+        long[] jArr = new long[strArrSplit.length];
+        for (int i = 0; i < strArrSplit.length; i++) {
+            jArr[i] = Long.parseLong(strArrSplit[i].trim());
+        }
+        return jArr;
+    }
+
+    /**
+     * Reads the token from a verified record.
+     * @param bArr the record
+     * @return the token, or an empty string when absent
+     * @throws IOException when the record doesn't parse
+     */
+    static String vtok(byte[] bArr) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == SDONE && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 1 && pbr2.wt == 2) {
+                        return new String(pbr2.blob(), StandardCharsets.UTF_8);
+                    }
+                    pbr2.skip();
+                }
+                return "";
+            }
+            pbr.skip();
+        }
+        return "";
+    }
+
+    /**
+     * Sends the outbound SMS an instruction asks for and plops it into the Sent box of a code chat.
+     * @param bArr the instruction
+     * @return {@code MSENT} once the SMS service has the message
+     * @throws IOException           when the descriptor is missing / names no destination or body / has an empty data port body / there is no SMS service
+     * @throws IllegalStateException when the provider refuses the Sent box row
+     * @throws RuntimeException      when the SMS service refuses the send (the row then reads failed)
+     */
+    int mo(byte[] bArr) throws IOException {
+        byte[] bArrDesc = desc(bArr, SDONE);
+        if (bArrDesc == null) {
+            throw new IOException("the instruction carries no outbound descriptor");
+        }
+        String strDest = null;
+        String strBody = null;
+        String strAlt = null;
+        int iPort = -1;
+        Pbr pbr = new Pbr(bArrDesc);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 1 && pbr.wt == 2) {
+                strDest = new String(pbr.blob(), StandardCharsets.UTF_8);
+            } else if (pbr.fld == 4 && pbr.wt == 2) {
+                strBody = new String(pbr.blob(), StandardCharsets.UTF_8);
+            } else if (pbr.fld == 6 && pbr.wt == 2) {
+                strAlt = new String(pbr.blob(), StandardCharsets.UTF_8);
+            } else if (pbr.fld == SDONE && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 1 && pbr2.wt == 0) {
+                        iPort = (int) pbr2.vi();
+                    } else {
+                        pbr2.skip();
+                    }
+                }
+            } else {
+                pbr.skip();
+            }
+        }
+        if (strDest == null || strDest.isEmpty()) {
+            throw new IOException("the outbound descriptor names no destination");
+        }
+        if (strBody == null) {
+            strBody = "";
+        }
+        boolean zAlt = strAlt != null && !strAlt.isEmpty();
+        if (strBody.isEmpty() && !zAlt) {
+            throw new IOException("the outbound descriptor carries no body");
+        }
+        if (iPort >= 0 && strBody.isEmpty()) {
+            throw new IOException("the outbound descriptor has an invalid data port body");
+        }
+        String strSend = zAlt ? strAlt : strBody;
+        RcsClient.p("constellation: sending to " + strDest + (iPort >= 0 ? " port " + iPort : "") + ", body " + strSend.length() + " chars" + (zAlt ? ", the copy the server marked no-persist" : ""));
+        RcsClient.blk("outbound sms body", strSend);
+        SmsManager smsManager = (SmsManager) this.ctx.getSystemService(SmsManager.class);
+        if (smsManager == null) {
+            throw new IOException("no sms service");
+        }
+        if (this.t.sid >= 0) {
+            smsManager = smsManager.createForSubscriptionId(this.t.sid);
+        }
+        Db d4 = Db.one(this.ctx);
+        long th = d4.tid(strDest, 0);
+        if (this.t.sid >= 0) d4.ssb(th, this.t.sid);
+        String k4 = d4.add(th, 1, iPort >= 0 ? strBody : strSend, System.currentTimeMillis(), Db.WSMS, Db.SSEND, null, null, null);
+        d4.sv("vc:" + th, "1");
+        try {
+            if (iPort >= 0) {
+                smsManager.sendDataMessage(strDest, null, (short) iPort, strBody.getBytes(StandardCharsets.UTF_8), null, null);
+            } else {
+                smsManager.sendTextMessage(strDest, null, strSend, null, null);
+            }
+        } catch (RuntimeException e4) {
+            d4.sxs(k4, 0, Db.SFAIL);
+            throw e4;
+        }
+        d4.sxs(k4, 0, Db.SSENT);
+        RcsClient.p("constellation: handed to the sms service");
+        return MSENT;
+    }
+
+    /**
+     * Reads the status code from an error body.
+     * @param bArr the body
+     * @return the code, or 0 when absent/undecodable
+     */
+    static int code(byte[] bArr) {
+        try {
+            Pbr pbr = new Pbr(bArr);
+            while (pbr.more()) {
+                pbr.next();
+                if (pbr.fld == 1 && pbr.wt == 0) {
+                    return (int) pbr.vi();
+                }
+                pbr.skip();
+            }
+            return 0;
+        } catch (IOException e) {
+            RcsClient.p("constellation: status body did not decode: " + String.valueOf(e));
+            return 0;
+        }
+    }
+
+    /**
+     * Describes an error body as text.
+     * @param bArr the body
+     * @return the code and message, or the byte count when it doesn't decode
+     */
+    static String stat(byte[] bArr) {
+        try {
+            Pbr pbr = new Pbr(bArr);
+            String str = "";
+            long jVi = 0;
+            while (pbr.more()) {
+                pbr.next();
+                if (pbr.fld == 1 && pbr.wt == 0) {
+                    jVi = pbr.vi();
+                } else if (pbr.fld == 2 && pbr.wt == 2) {
+                    str = new String(pbr.blob(), StandardCharsets.UTF_8);
+                } else {
+                    pbr.skip();
+                }
+            }
+            return "code " + jVi + " " + str;
+        } catch (IOException e) {
+            return bArr.length + " undecodable bytes: " + String.valueOf(e);
+        }
+    }
+
+    /**
+     * Sleeps, and re-sets the interrupt flag when interrupted.
+     * @param j the time in ms
+     * @throws InterruptedIOException when the thread gets interrupted
+     */
+    static void sleep(long j) throws InterruptedIOException {
+        try {
+            Thread.sleep(j);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            InterruptedIOException x4 = new InterruptedIOException("error sleeping: interrupted");
+            x4.initCause(e);
+            throw x4;
+        }
+    }
+}

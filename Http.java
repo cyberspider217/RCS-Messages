@@ -1,0 +1,539 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
+import java.net.Socket;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.Collections;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+
+/**
+ * Minimal blocking HTTP/1.1 client over raw sockets (tls / plain) w/ a cookie jar.
+ */
+final class Http {
+    final Map<String, String> jar = Collections.synchronizedMap(new LinkedHashMap<>());
+    int tmo = 120000;
+
+    /**
+     * Creates a client w/ an empty cookie jar.
+     */
+    Http() {
+    }
+
+    /**
+     * A parsed HTTP response.
+     */
+    static final class Rsp {
+        int code;
+        String why = "";
+        final LinkedHashMap<String, List<String>> h = new LinkedHashMap<>();
+        byte[] body = new byte[0];
+
+        /**
+         * Creates an empty response.
+         */
+        Rsp() {
+        }
+
+        /**
+         * Gets the first value of a response header.
+         * @param str the header name, any case
+         * @return the value, or null when the header is absent
+         */
+        String hd(String str) {
+            List<String> list = this.h.get(str.toLowerCase(Locale.US));
+            if (list == null || list.isEmpty()) {
+                return null;
+            }
+            return list.get(0);
+        }
+
+        /**
+         * Gets every value of a response header.
+         * @param str the header name, any case
+         * @return the values, or an empty list when the header is absent
+         */
+        List<String> hds(String str) {
+            List<String> list = this.h.get(str.toLowerCase(Locale.US));
+            return list == null ? new ArrayList() : list;
+        }
+
+        /**
+         * Decodes the body as UTF-8.
+         * @return the body text
+         */
+        String text() {
+            return new String(this.body, StandardCharsets.UTF_8);
+        }
+
+        /**
+         * Formats the status line and headers.
+         * @return the status line followed by a {@code name: value} line per header
+         */
+        String head() {
+            StringBuilder sb = new StringBuilder();
+            sb.append(this.code).append(' ').append(this.why).append('\n');
+            for (Map.Entry<String, List<String>> entry : this.h.entrySet()) {
+                Iterator<String> it = entry.getValue().iterator();
+                while (it.hasNext()) {
+                    sb.append(entry.getKey()).append(": ").append(it.next()).append('\n');
+                }
+            }
+            return sb.toString();
+        }
+    }
+
+    /**
+     * A parsed http / https url.
+     */
+    static final class Url {
+        String host;
+        String path;
+        int port;
+        boolean tls;
+
+        /**
+         * Creates an empty url.
+         */
+        Url() {
+        }
+    }
+
+    /**
+     * Splits a url into scheme, host, port, and path.
+     * @param str the url, http or https
+     * @return the parsed url
+     * @throws IOException when the scheme isn't http / https
+     */
+    static Url url(String str) throws IOException {
+        String strSubstring;
+        Url url = new Url();
+        if (str.startsWith("https://")) {
+            url.tls = true;
+            strSubstring = str.substring(8);
+        } else if (str.startsWith("http://")) {
+            url.tls = false;
+            strSubstring = str.substring(7);
+        } else {
+            throw new IOException("bad scheme: " + str);
+        }
+        int iIndexOf = strSubstring.indexOf(47);
+        String strSubstring2 = iIndexOf < 0 ? strSubstring : strSubstring.substring(0, iIndexOf);
+        url.path = iIndexOf < 0 ? "/" : strSubstring.substring(iIndexOf);
+        int iIndexOf2 = strSubstring2.indexOf(58);
+        if (iIndexOf2 < 0) {
+            url.host = strSubstring2;
+            url.port = url.tls ? 443 : 80;
+        } else {
+            url.host = strSubstring2.substring(0, iIndexOf2);
+            url.port = Integer.parseInt(strSubstring2.substring(iIndexOf2 + 1));
+        }
+        return url;
+    }
+
+    /**
+     * Url-encodes a string as UTF-8.
+     * @param str the string, or null for an empty one
+     * @return the encoded string
+     */
+    static String enc(String str) {
+        if (str == null) {
+            str = "";
+        }
+        try {
+            return URLEncoder.encode(str, "UTF-8");
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Builds a form-urlencoded query string.
+     * @param linkedHashMap the fields
+     * @return the {@code key=value} pairs joined with {@code &}
+     */
+    static String qs(LinkedHashMap<String, String> linkedHashMap) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : linkedHashMap.entrySet()) {
+            if (sb.length() > 0) {
+                sb.append('&');
+            }
+            sb.append(enc(entry.getKey())).append('=').append(enc(entry.getValue()));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Builds the headers for a protobuf call that identifies the app.
+     * @param key  the API key, or null / empty for none
+     * @param pkg  the package name
+     * @param cert the signing cert sha1
+     * @return the headers
+     */
+    static LinkedHashMap<String, String> gh(String key, String pkg, String cert) {
+        LinkedHashMap<String, String> h4 = new LinkedHashMap<>();
+        h4.put("Accept", "application/x-protobuf");
+        if (key != null && !key.isEmpty()) {
+            h4.put("X-Goog-Api-Key", key);
+        }
+        h4.put("X-Android-Package", pkg);
+        h4.put("X-Android-Cert", cert);
+        return h4;
+    }
+
+    /**
+     * Sends a GET request.
+     * @param str           the url
+     * @param linkedHashMap the extra headers, or null
+     * @return the response
+     * @throws IOException when the connection / the read fails
+     */
+    Rsp get(String str, LinkedHashMap<String, String> linkedHashMap) throws IOException {
+        return go("GET", str, linkedHashMap, null, null);
+    }
+
+    /**
+     * Sends a POST request.
+     * @param str           the url
+     * @param linkedHashMap the extra headers, or null
+     * @param bArr          the body
+     * @param str2          the content type, or null
+     * @return the response
+     * @throws IOException when the connection / the read fails
+     */
+    Rsp post(String str, LinkedHashMap<String, String> linkedHashMap, byte[] bArr, String str2) throws IOException {
+        return go("POST", str, linkedHashMap, bArr, str2);
+    }
+
+    private static final LinkedHashMap<String, InetAddress> DNS = new LinkedHashMap<>();
+
+    /**
+     * Resolves a host name, reusing the last known address when the lookup fails.
+     * @param str the host name
+     * @return the address
+     * @throws IOException when the lookup fails and no earlier address exists
+     */
+    static InetAddress addr(String str) throws IOException {
+        try {
+            InetAddress inetAddress = InetAddress.getByName(str);
+            synchronized (DNS) {
+                DNS.put(str, inetAddress);
+            }
+            return inetAddress;
+        } catch (UnknownHostException e) {
+            InetAddress inetAddress2;
+            synchronized (DNS) {
+                inetAddress2 = DNS.get(str);
+            }
+            if (inetAddress2 == null) {
+                throw e;
+            }
+            RcsClient.p("dns: " + str + " did not resolve, reusing the address from earlier");
+            return inetAddress2;
+        }
+    }
+
+    /**
+     * Sends a request and reads the response, storing any cookies it sets.
+     * @param str           the method
+     * @param str2          the url
+     * @param linkedHashMap the extra headers, or null
+     * @param bArr          the body, or null
+     * @param str3          the content type, or null
+     * @return the response
+     * @throws IOException when the connection / the read fails
+     */
+    Rsp go(String str, String str2, LinkedHashMap<String, String> linkedHashMap, byte[] bArr, String str3) throws IOException {
+        Url url = url(str2);
+        Socket socket = null;
+        try {
+            if (url.tls) {
+                SSLSocket sSLSocket = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
+                sSLSocket.connect(new InetSocketAddress(addr(url.host), url.port), this.tmo);
+                sSLSocket.setSoTimeout(this.tmo);
+                SSLParameters sp = sSLSocket.getSSLParameters();
+                sp.setServerNames(Collections.singletonList(new SNIHostName(url.host)));
+                sp.setEndpointIdentificationAlgorithm("HTTPS");
+                sSLSocket.setSSLParameters(sp);
+                sSLSocket.startHandshake();
+                socket = sSLSocket;
+            } else {
+                socket = new Socket();
+                socket.connect(new InetSocketAddress(addr(url.host), url.port), this.tmo);
+                socket.setSoTimeout(this.tmo);
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append(str).append(' ').append(url.path).append(" HTTP/1.1\r\n");
+            sb.append("Host: ").append(url.host).append("\r\n");
+            sb.append("Connection: close\r\n");
+            if (linkedHashMap != null) {
+                for (Map.Entry<String, String> entry : linkedHashMap.entrySet()) {
+                    sb.append(entry.getKey()).append(": ").append(entry.getValue()).append("\r\n");
+                }
+            }
+            if (!this.jar.isEmpty() && (linkedHashMap == null || !linkedHashMap.containsKey("Cookie"))) {
+                sb.append("Cookie: ").append(ckh()).append("\r\n");
+            }
+            if (bArr != null) {
+                if (str3 != null) {
+                    sb.append("Content-Type: ").append(str3).append("\r\n");
+                }
+                sb.append("Content-Length: ").append(bArr.length).append("\r\n");
+            }
+            sb.append("\r\n");
+            OutputStream outputStream = socket.getOutputStream();
+            outputStream.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            if (bArr != null) {
+                outputStream.write(bArr);
+            }
+            outputStream.flush();
+            Rsp rsp = read(socket.getInputStream());
+            for (String strCookie : rsp.hds("set-cookie")) {
+                int iSemi = strCookie.indexOf(59);
+                if (iSemi >= 0) {
+                    strCookie = strCookie.substring(0, iSemi);
+                }
+                int iEq = strCookie.indexOf(61);
+                if (iEq > 0) {
+                    this.jar.put(strCookie.substring(0, iEq).trim(), strCookie.substring(iEq + 1).trim());
+                }
+            }
+            return rsp;
+        } finally {
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (IOException e) {
+                    RcsClient.p("socket close: " + String.valueOf(e));
+                }
+            }
+        }
+    }
+
+    /**
+     * Builds the {@code Cookie} header value from the jar.
+     * @return the cookies joined with {@code ; }
+     */
+    String ckh() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (this.jar) {
+            for (Map.Entry<String, String> entry : this.jar.entrySet()) {
+                if (sb.length() > 0) {
+                    sb.append("; ");
+                }
+                sb.append(entry.getKey()).append('=').append(entry.getValue());
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Reads an HTTP response.
+     * @param inputStream the stream
+     * @return the response
+     * @throws IOException when the status line is missing / invalid / the body can't be read
+     */
+    static Rsp read(InputStream inputStream) throws IOException {
+        Rsp rsp = new Rsp();
+        String strLine = line(inputStream);
+        if (strLine == null) {
+            throw new IOException("no response line");
+        }
+        int iIndexOf = strLine.indexOf(32);
+        int iIndexOf2 = iIndexOf < 0 ? -1 : strLine.indexOf(32, iIndexOf + 1);
+        if (iIndexOf < 0) {
+            throw new IOException("bad response line: " + strLine);
+        }
+        rsp.code = Integer.parseInt(strLine.substring(iIndexOf + 1, iIndexOf2 < 0 ? strLine.length() : iIndexOf2).trim());
+        rsp.why = iIndexOf2 < 0 ? "" : strLine.substring(iIndexOf2 + 1).trim();
+        while (true) {
+            String strLine2 = line(inputStream);
+            if (strLine2 == null || strLine2.isEmpty()) {
+                break;
+            }
+            int iIndexOf3 = strLine2.indexOf(58);
+            if (iIndexOf3 >= 0) {
+                String lowerCase = strLine2.substring(0, iIndexOf3).trim().toLowerCase(Locale.US);
+                String strTrim = strLine2.substring(iIndexOf3 + 1).trim();
+                List<String> arrayList = rsp.h.get(lowerCase);
+                if (arrayList == null) {
+                    arrayList = new ArrayList<>();
+                    rsp.h.put(lowerCase, arrayList);
+                }
+                arrayList.add(strTrim);
+            }
+        }
+        String strHd = rsp.hd("transfer-encoding");
+        if (strHd != null && strHd.toLowerCase(Locale.US).contains("chunked")) {
+            rsp.body = chunk(inputStream);
+            return rsp;
+        }
+        String strHd2 = rsp.hd("content-length");
+        if (strHd2 != null) {
+            rsp.body = exact(inputStream, Integer.parseInt(strHd2.trim()));
+            return rsp;
+        }
+        rsp.body = rest(inputStream);
+        return rsp;
+    }
+
+    /**
+     * Reads a line, w/o the line end.
+     * @param inputStream the stream
+     * @return the line, or null at the end of the stream
+     * @throws IOException when the read fails
+     */
+    static String line(InputStream inputStream) throws IOException {
+        int i;
+        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+        while (true) {
+            i = inputStream.read();
+            if (i == -1 || i == 10) {
+                break;
+            }
+            if (i != 13) {
+                byteArrayOutputStream.write(i);
+            }
+        }
+        if (i == -1 && byteArrayOutputStream.size() == 0) {
+            return null;
+        }
+        return new String(byteArrayOutputStream.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads an exact number of bytes.
+     * @param inputStream the stream
+     * @param i           the byte count
+     * @return the bytes
+     * @throws IOException when the stream ends early
+     */
+    static byte[] exact(InputStream inputStream, int i) throws IOException {
+        byte[] bArr = new byte[i];
+        int i2 = 0;
+        while (i2 < i) {
+            int i3 = inputStream.read(bArr, i2, i - i2);
+            if (i3 < 0) {
+                throw new IOException("short body, wanted " + i + " got " + i2);
+            }
+            i2 += i3;
+        }
+        return bArr;
+    }
+
+    /**
+     * Reads a stream to its end.
+     * @param inputStream the stream
+     * @return the bytes
+     * @throws IOException when the read fails
+     */
+    static byte[] rest(InputStream inputStream) throws IOException {
+        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+        byte[] bArr = new byte[8192];
+        while (true) {
+            int i = inputStream.read(bArr);
+            if (i <= 0) {
+                return byteArrayOutputStream.toByteArray();
+            }
+            byteArrayOutputStream.write(bArr, 0, i);
+        }
+    }
+
+    /**
+     * Reads a chunked body.
+     * @param inputStream the stream
+     * @return the joined chunks
+     * @throws IOException when the read fails / a chunk size is invalid
+     */
+    static byte[] chunk(InputStream inputStream) throws IOException {
+        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+        while (true) {
+            String strLine = line(inputStream);
+            if (strLine == null) {
+                break;
+            }
+            int iIndexOf = strLine.indexOf(59);
+            if (iIndexOf >= 0) {
+                strLine = strLine.substring(0, iIndexOf);
+            }
+            String strTrim = strLine.trim();
+            if (!strTrim.isEmpty()) {
+                int i = Integer.parseInt(strTrim, 16);
+                if (i == 0) {
+                    break;
+                }
+                byteArrayOutputStream.write(exact(inputStream, i));
+                line(inputStream);
+            }
+        }
+        return byteArrayOutputStream.toByteArray();
+    }
+
+    /**
+     * A multipart/form-data body builder.
+     */
+    static final class Mp {
+        final String bnd = "----" + String.valueOf(UUID.randomUUID());
+        private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        /**
+         * Creates a builder w/ a random boundary.
+         */
+        Mp() {
+        }
+
+        /**
+         * Adds a text field.
+         * @param str  the field name
+         * @param str2 the value
+         */
+        void add(String str, String str2) {
+            try {
+                this.out.write(("--" + this.bnd + "\r\nContent-Disposition: form-data; name=\"" + str + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                this.out.write(str2.getBytes(StandardCharsets.UTF_8));
+                this.out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        /**
+         * Closes the body w/ the end boundary.
+         * @return the body
+         */
+        byte[] fin() {
+            try {
+                this.out.write(("--" + this.bnd + "--\r\n").getBytes(StandardCharsets.UTF_8));
+                return this.out.toByteArray();
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        /**
+         * Gets the content type w/ the boundary.
+         * @return the content type
+         */
+        String ct() {
+            return "multipart/form-data; boundary=" + this.bnd;
+        }
+    }
+}

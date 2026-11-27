@@ -1,0 +1,2557 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.os.Bundle;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.net.Uri;
+import android.provider.Telephony;
+import android.util.Base64;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+
+/**
+ * The message store facade.
+ * Every message row lives in the system telephony provider, so any other messaging app and
+ * any backup tool reads the same history. This class just keeps what the provider has no
+ * column for: the per thread transport choice, the end to end encryption state, and the chat folders.
+ */
+final class Db extends SQLiteOpenHelper {
+    static final String NM = "jj.db";
+    static final int VN = 6;
+
+    static final int AUTO = 0;
+    static final int SMSMMS = 1;
+    static final int RCS = 2;
+    static final int E2EE = 3;
+
+    static final int PNONE = 0;
+    static final int PMLS = 1;
+    static final int PETF = 2;
+
+    static final int WSMS = 1;
+    static final int WMMS = 2;
+    static final int WRCS = 3;
+    static final int WETF = 4;
+    static final int WMLS = 5;
+
+    static final long FCODE = -2;
+    static final String FCN = "RCS Verification Codes";
+    static final String[] FTN = {"1:1 chats", "Groups", "Saved contacts", "Unknown senders",
+            "Short codes and businesses", "RCS chats", "Text chats (SMS/MMS)",
+            "End-to-end encrypted chats", "Muted chats"};
+    static final int TMU = 1 << 8;
+    static final int TVC = 1 << 9;
+
+    static final int RNONE = 0;
+    static final int RDLV = 1;
+    static final int RDSP = 2;
+
+    static final int SNONE = 0;
+    static final int SSEND = 1;
+    static final int SSENT = 2;
+    static final int SDLV = 3;
+    static final int SREAD = 4;
+    static final int SFAIL = 5;
+
+    static final String[] XN = {"Auto", "SMS/MMS", "Plaintext RCS", "Encrypted RCS"};
+    static final String[] PN = {"Automatic", "MLS Encrypted RCS (GSMA standard)",
+            "Google Messages' Encrypted RCS (Etouffee) (Legacy)"};
+    static final String[] WN = {"none", "SMS", "MMS", "RCS", "Etouffee (Legacy E2EE RCS)", "MLS"};
+
+    static final Uri CV = Uri.parse("content://mms-sms/conversations?simple=true");
+    static final Uri CA = Uri.parse("content://mms-sms/canonical-address/");
+    static final Uri MM = Uri.parse("content://mms");
+    static final String TAG = "jj1?";
+    /** Title for a group with no known member names. */
+    static final String GCHAT = "Group chat";
+    /** Lock for read-merge-write on the group member store. */
+    private static final Object GML = new Object();
+    /** Contact colors: art purple, gold, gray, dark gold, and app green. */
+    static final int[] PAL = {0xff6c3295, 0xffffbf13, 0xffb4b4b4, 0xffa14f00, 0xff19b106};
+    /** Picks the palette slot for a new contact. */
+    private static final java.security.SecureRandom RND = new java.security.SecureRandom();
+    /** Lock for the read-seed-write on contact colors. */
+    private static final Object CLK = new Object();
+
+    private final Context cx;
+    private static volatile Runnable WT;
+    private static volatile Db ONE;
+
+    /**
+     * Opens the settings store and keeps the context for provider access.
+     * @param c4 any context, used for its database path and its content resolver
+     */
+    Db(Context c4) {
+        super(c4, NM, null, VN);
+        this.cx = c4;
+        setWriteAheadLoggingEnabled(true);
+    }
+
+    /**
+     * Gets the process-wide store, opened on the app context.
+     * @param c4 any context
+     * @return the store, which you must not close
+     */
+    static Db one(Context c4) {
+        Db d4 = ONE;
+        if (d4 != null) return d4;
+        synchronized (Db.class) {
+            if (ONE == null) ONE = new Db(c4.getApplicationContext());
+            return ONE;
+        }
+    }
+
+    /**
+     * Creates the key value, local message, reaction, and folder tables.
+     * @param d4 the new database
+     */
+    @Override
+    public void onCreate(SQLiteDatabase d4) {
+        d4.execSQL("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)");
+        d4.execSQL("CREATE TABLE local_msg(tid INTEGER, line TEXT, mid TEXT, sender TEXT, body TEXT, outgoing INTEGER, ts INTEGER, rd INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(tid,line,mid))");
+        d4.execSQL("CREATE TABLE react(rk TEXT, sender TEXT, emoji TEXT, ts INTEGER, PRIMARY KEY(rk,sender))");
+        fdb(d4);
+    }
+
+    /**
+     * Creates the folder tables and the code folder row.
+     * @param d4 the database
+     */
+    private static void fdb(SQLiteDatabase d4) {
+        d4.execSQL("CREATE TABLE IF NOT EXISTS fold(id INTEGER PRIMARY KEY AUTOINCREMENT, nm TEXT, pos INTEGER, ty INTEGER, unr INTEGER, al INTEGER, qs INTEGER, qe INTEGER, qon INTEGER, wd TEXT, mu INTEGER, gen INTEGER)");
+        d4.execSQL("CREATE TABLE IF NOT EXISTS fmem(fid INTEGER, tid INTEGER, inc INTEGER, PRIMARY KEY(fid,tid))");
+        d4.execSQL("INSERT OR IGNORE INTO fold(id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen) VALUES(?, ?, 0, ?, 0, 0, 1320, 420, 0, '', 0, 0)",
+                new Object[]{FCODE, FCN, TVC});
+    }
+
+    /**
+     * Drops the old message tables and keeps the key value rows.
+     * Version 1 and 2 held thr and msg. Those rows now live in the system provider, so the
+     * tables go. The kv table survives untouched, because it carries the prekeys and the
+     * ratchet state, and losing those would break every open session.
+     * Version 5 adds the read flag of local rows, where old rows count as read, and the
+     * reaction table. It also rewrites each old nonzero status, a grpc or HTTP code, to SFAIL.
+     * Version 6 adds the folder tables and the code folder row.
+     * @param d4 the database
+     * @param o4 the version on disk
+     * @param n4 the version this build wants
+     */
+    @Override
+    public void onUpgrade(SQLiteDatabase d4, int o4, int n4) {
+        if (o4 < 3) {
+            d4.execSQL("DROP TABLE IF EXISTS msg");
+            d4.execSQL("DROP TABLE IF EXISTS thr");
+            d4.execSQL("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)");
+        }
+        if (o4 < 4) {
+            d4.execSQL("CREATE TABLE IF NOT EXISTS local_msg(tid INTEGER, line TEXT, mid TEXT, sender TEXT, body TEXT, outgoing INTEGER, ts INTEGER, PRIMARY KEY(tid,line,mid))");
+        }
+        if (o4 < 5) {
+            d4.execSQL("ALTER TABLE local_msg ADD COLUMN rd INTEGER NOT NULL DEFAULT 1");
+            d4.execSQL("CREATE TABLE IF NOT EXISTS react(rk TEXT, sender TEXT, emoji TEXT, ts INTEGER, PRIMARY KEY(rk,sender))");
+            ArrayList<String[]> ls = new ArrayList<>();
+            Cursor c4 = d4.rawQuery("SELECT k, v FROM kv WHERE k LIKE 'm:%' OR k LIKE 'n:%'", null);
+            try {
+                while (c4.moveToNext()) {
+                    String[] mt = Cid.nz(c4.getString(1)).split(",", -1);
+                    if (mt.length > 1 && !mt[1].isEmpty() && !"0".equals(mt[1])) {
+                        mt[1] = Integer.toString(SFAIL);
+                        ls.add(new String[]{c4.getString(0), String.join(",", mt)});
+                    }
+                }
+            } finally {
+                c4.close();
+            }
+            for (String[] kv : ls) {
+                ContentValues cv = new ContentValues();
+                cv.put("v", kv[1]);
+                d4.update("kv", cv, "k=?", new String[]{kv[0]});
+            }
+        }
+        if (o4 < 6) {
+            fdb(d4);
+        }
+    }
+
+    /**
+     * Finds or creates a local (MLS) thread for a recipient set.
+     * @param ad  the address, which must be non-empty
+     * @param pe  the recipient addresses, which must be non-empty
+     * @param req true to force the encrypted mode on the thread
+     * @return the local thread id
+     * @throws IllegalArgumentException when the address / the recipients are empty
+     */
+    long lnew(String ad, String[] pe, boolean req) {
+        if (ad == null || ad.isEmpty() || pe == null || pe.length == 0) {
+            throw new IllegalArgumentException("address and recipients are required");
+        }
+        pe = pe.clone();
+        java.util.Arrays.sort(pe);
+        ad = String.join(", ",pe);
+        long old = lfind(ad);
+        if (old != 0L) {
+            if (req) {
+                smod(old, E2EE);
+                sfp(old, PMLS);
+            }
+            return old;
+        }
+        long t4 = java.util.UUID.randomUUID().getMostSignificantBits() | Long.MIN_VALUE;
+        sv("lc:" + t4, "1");
+        sv("ad:" + t4, ad);
+        StringBuilder sb = new StringBuilder();
+        for (String s4 : pe) {
+            if (sb.length() != 0) {
+                sb.append(',');
+            }
+            sb.append(s4);
+        }
+        sv("pr:" + t4, sb.toString());
+        smod(t4, req ? E2EE : AUTO);
+        sfp(t4, req ? PMLS : PNONE);
+        return t4;
+    }
+
+    /**
+     * Checks whether a thread has any local history.
+     * @param th the local thread id
+     * @return true when the thread is sealed / has a local row
+     */
+    boolean seen(long th) {
+        if ("1".equals(gv("se:" + th))) return true;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM local_msg WHERE tid=? LIMIT 1",new String[]{Long.toString(th)})) { return c.moveToFirst(); }
+    }
+
+    /**
+     * Marks a thread as having history.
+     * @param th the local thread id
+     */
+    void seal(long th) { sv("se:" + th,"1"); }
+
+    /**
+     * Maps a local thread to a provider thread for an address.
+     * @param th the thread id
+     * @param ad the peer address, or the group id for a group
+     * @return the provider thread id, or {@code th} when it isn't local
+     * @throws IllegalArgumentException when the address doesn't match the thread
+     */
+    long proxy(long th, String ad) {
+        if (!loc(th)) return th;
+        boolean group = !ad.isEmpty() && ad.equals(rgid(th));
+        if (!group && !(rec(th).length == 1 && ad.equals(rec(th)[0]))) throw new IllegalArgumentException("Wrong conversation address");
+        long id = map(th,java.util.Collections.singleton(ad));
+        sv("ad:" + id,ad);
+        if (group) sv("gp:" + id,"1");
+        return id;
+    }
+
+    /**
+     * Maps a local thread to a provider thread for a recipient set.
+     * @param th the thread id
+     * @param pe the recipient addresses
+     * @return the provider thread id, or {@code th} when it isn't local
+     * @throws IllegalArgumentException when the set differs from the thread recipients
+     */
+    long proxy(long th, String[] pe) {
+        java.util.Set<String> all = new java.util.TreeSet<>(java.util.Arrays.asList(pe));
+        if (all.isEmpty() || !all.equals(new java.util.TreeSet<>(java.util.Arrays.asList(rec(th))))) throw new IllegalArgumentException("Recipient list differs from conversation");
+        return loc(th) ? map(th,all) : th;
+    }
+
+    /**
+     * Gets or creates the provider thread for a recipient set and links it to a local thread.
+     * @param th the local thread id
+     * @param pe the recipient addresses
+     * @return the provider thread id
+     * @throws IllegalStateException when the provider thread links to another local thread
+     */
+    private long map(long th, java.util.Set<String> pe) {
+        long id = Telephony.Threads.getOrCreateThreadId(cx,pe);
+        String key = "pxr:" + id;
+        String own = gv(key);
+        if (!own.isEmpty() && !Long.toString(th).equals(own)) throw new IllegalStateException("Provider thread already belongs to another conversation");
+        sv(key,Long.toString(th));
+        if (sbi(th) >= 0) ssb(id,sbi(th));
+        return id;
+    }
+
+    /**
+     * Lists the provider threads that link to a local thread.
+     * @param th the thread id
+     * @return the provider thread ids, or just {@code th} when it isn't local
+     */
+    private java.util.ArrayList<Long> mapped(long th) {
+        java.util.ArrayList<Long> ids = new java.util.ArrayList<>();
+        if (!loc(th)) { ids.add(th); return ids; }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT k FROM kv WHERE k LIKE 'pxr:%' AND v=?",new String[]{Long.toString(th)})) {
+            while (c.moveToNext()) ids.add(Long.parseLong(c.getString(0).substring(4)));
+        }
+        return ids;
+    }
+
+    /**
+     * Stores one local MLS message once, and refuses a second row with the same id but other
+     * content. An inbound row starts unread and an outbound row starts read.
+     * @param t4     the local thread id
+     * @param ln     the line msisdn
+     * @param mid    the MLS message id
+     * @param sender the sender address, empty for this line
+     * @param body   the text body
+     * @param out    true for an outbound row
+     * @throws IllegalArgumentException when the message id is empty
+     * @throws IllegalStateException    when the id names a stored row with other content
+     */
+    void mrow(long t4, String ln, String mid, String sender, String body, boolean out) {
+        String line = Cid.nz(ln);
+        String id = Cid.nz(mid);
+        String from = Cid.nz(sender);
+        String text = Cid.nz(body);
+        if (id.isEmpty()) {
+            throw new IllegalArgumentException("message id is empty");
+        }
+        SQLiteDatabase d4 = getWritableDatabase();
+        d4.beginTransaction();
+        try {
+            Cursor c4 = d4.query("local_msg", new String[]{"sender", "body", "outgoing"},
+                    "tid=? AND line=? AND mid=?", new String[]{Long.toString(t4), line, id},
+                    null, null, null);
+            try {
+                if (c4.moveToFirst()) {
+                    if (!from.equals(c4.getString(0)) || !text.equals(c4.getString(1))
+                            || (out ? 1 : 0) != c4.getInt(2)) {
+                        throw new IllegalStateException("message id conflicts with stored content");
+                    }
+                } else {
+                    ContentValues cv = new ContentValues();
+                    cv.put("tid", Long.valueOf(t4));
+                    cv.put("line", line);
+                    cv.put("mid", id);
+                    cv.put("sender", from);
+                    cv.put("body", text);
+                    cv.put("outgoing", Integer.valueOf(out ? 1 : 0));
+                    cv.put("ts", Long.valueOf(System.currentTimeMillis()));
+                    cv.put("rd", Integer.valueOf(out ? 1 : 0));
+                    d4.insertOrThrow("local_msg", null, cv);
+                }
+            } finally {
+                c4.close();
+            }
+            d4.setTransactionSuccessful();
+        } finally {
+            d4.endTransaction();
+        }
+        fire();
+    }
+
+    /**
+     * Sets the one listener that hears each change of the shown history.
+     * It runs on the thread that made the change, after a local row lands, a provider row
+     * lands, a receipt lands, a reaction changes, the read state changes or a row goes.
+     * @param r the listener, or null to clear it
+     */
+    static void watch(Runnable r) {
+        WT = r;
+    }
+
+    /** Runs the listener that watch set, when one is set. */
+    private static void fire() {
+        Runnable r = WT;
+        if (r != null) r.run();
+    }
+
+    /**
+     * Finds the local thread for an address.
+     * @param ad the address
+     * @return the local thread id, or 0 when there's none
+     */
+    long lfind(String ad) {
+        Cursor c4 = getReadableDatabase().query("kv", new String[]{"k", "v"},
+                "k like ?", new String[]{"ad:%"}, null, null, null);
+        try {
+            while (c4.moveToNext()) {
+                String k4 = c4.getString(0);
+                if (k4.startsWith("ad:") && ad.equals(c4.getString(1))) {
+                    long t4 = Long.parseLong(k4.substring(3));
+                    if (loc(t4)) {
+                        return t4;
+                    }
+                }
+            }
+        } finally {
+            c4.close();
+        }
+        return 0L;
+    }
+
+    /**
+     * Checks whether a thread is local.
+     * @param t4 the thread id
+     * @return true when it's a local (MLS) thread
+     */
+    boolean loc(long t4) {
+        return "1".equals(gv("lc:" + t4));
+    }
+
+    /**
+     * Reads the recipient addresses of a thread.
+     * @param t4 the local or provider thread id
+     * @return the addresses, or an empty array when they're unknown
+     */
+    String[] rec(long t4) {
+        if (loc(t4)) { String s = gv("pr:" + t4); return s.isEmpty() ? new String[0] : s.split(","); }
+        try (Cursor c = cx.getContentResolver().query(CV,new String[]{"recipient_ids"},"_id=?",new String[]{Long.toString(t4)},null)) {
+            if (c == null || !c.moveToFirst() || c.isNull(0) || c.getString(0).trim().isEmpty()) return new String[0];
+            String[] pe = c.getString(0).trim().split("\\s+");
+            for (int n=0; n<pe.length; n++) {
+                pe[n] = rcp(pe[n]);
+                if (pe[n].isEmpty()) return new String[0];
+            }
+            return pe;
+        }
+    }
+
+    /**
+     * Reads a roster for display without changing the send recipient path.
+     * @param t4 the local or provider thread id
+     * @return resolved display addresses, or an empty array when unknown
+     */
+    String[] drec(long t4) {
+        String[] pe;
+        if (loc(t4)) {
+            pe = rec(t4);
+        } else {
+            try (Cursor c4 = cx.getContentResolver().query(CV,
+                    new String[]{"recipient_ids"}, "_id=?", new String[]{Long.toString(t4)}, null)) {
+                pe = c4 == null || !c4.moveToFirst() || c4.isNull(0)
+                        ? new String[0] : rset(c4.getString(0));
+            } catch (SecurityException ex) {
+                RcsClient.p("member list unavailable: " + ex);
+                return new String[0];
+            }
+        }
+        String[] hm = dfil(pe, rgid(t4));
+        return hm.length == 0 ? gfb(t4, pe) : hm;
+    }
+
+    /**
+     * Gets the avatar color of a number, picking a random one at first contact.
+     * @param n  the number
+     * @param nm the display name, for numbers known before colors existed
+     * @return the fill color
+     * @throws IllegalStateException when the canonical address table doesn't open
+     */
+    int colr(String n, String nm) {
+        String k4 = "co:" + ckey(n);
+        String v4;
+        synchronized (CLK) {
+            v4 = gv(k4);
+            if (v4.isEmpty() && gv("co_seed").isEmpty()) {
+                cseed();
+                v4 = gv(k4);
+            }
+            if (v4.isEmpty()) {
+                v4 = Integer.toString(RND.nextInt(PAL.length));
+                sv(k4, v4);
+            }
+        }
+        return v4.equals("x") ? Chat.fill(nm) : PAL[Integer.parseInt(v4)];
+    }
+
+    /**
+     * Marks every number already on the phone as known, so it keeps its old color.
+     * @throws IllegalStateException when the canonical address table doesn't open
+     */
+    /**
+     * Seeds the known number colors from the canonical addresses, once per app data.
+     * @throws IllegalStateException when the canonical address table doesn't open
+     */
+    void seed() {
+        synchronized (CLK) {
+            if (gv("co_seed").isEmpty()) cseed();
+        }
+    }
+
+    private void cseed() {
+        Cursor c4 = cx.getContentResolver().query(Uri.parse("content://mms-sms/canonical-addresses"),
+                new String[]{"address"}, null, null, null);
+        if (c4 == null) throw new IllegalStateException("error reading canonical addresses: no cursor");
+        SQLiteDatabase d4 = getWritableDatabase();
+        d4.beginTransaction();
+        try {
+            int ac = c4.getColumnIndexOrThrow("address");
+            while (c4.moveToNext()) {
+                String a4 = c4.getString(ac);
+                if (a4 == null || a4.isEmpty()) continue;
+                ContentValues cv = new ContentValues();
+                cv.put("k", "co:" + ckey(a4));
+                cv.put("v", "x");
+                d4.insertWithOnConflict("kv", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+            }
+            ContentValues cv = new ContentValues();
+            cv.put("k", "co_seed");
+            cv.put("v", "1");
+            d4.replaceOrThrow("kv", null, cv);
+            d4.setTransactionSuccessful();
+        } finally {
+            d4.endTransaction();
+            c4.close();
+        }
+    }
+
+    /**
+     * Builds the color key of an address: E.164 for phone numbers, lower case for anything else.
+     * @param n the address
+     * @return the key
+     */
+    static String ckey(String n) {
+        if (!n.matches("\\+?[0-9()\\- .]{3,}")) return n.toLowerCase(java.util.Locale.ROOT);
+        String e = android.telephony.PhoneNumberUtils.formatNumberToE164(n, java.util.Locale.getDefault().getCountry());
+        return e == null ? android.telephony.PhoneNumberUtils.normalizeNumber(n) : e;
+    }
+
+    /**
+     * Counts the group chats a number is in.
+     * @param e the number in E.164
+     * @return   the group count
+     */
+    int gwith(String e) {
+        try (Cursor c4 = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM kv WHERE k LIKE 'gm:%' AND (',' || v || ',') LIKE ?", new String[]{"%," + e + ",%"})) {
+            return c4.moveToFirst() ? c4.getInt(0) : 0;
+        }
+    }
+
+    /**
+     * Tells if any line has an MLS group with a number.
+     * @param e the number in E.164
+     * @return   true when a stored MLS group id exists for the number
+     */
+    boolean mlsw(String e) {
+        try (Cursor c4 = getReadableDatabase().rawQuery("SELECT 1 FROM kv WHERE k LIKE 'mg:%' AND substr(k, length(k) - length(?) + 1) = ? AND v <> '' LIMIT 1", new String[]{e, e})) {
+            return c4.moveToFirst();
+        }
+    }
+
+    /**
+     * Reads the stored members of a group.
+     * @param gi the group id
+     * @return the members in E.164, empty when none are stored
+     */
+    String[] gmem(String gi) {
+        String s4 = gv("gm:" + gi);
+        return s4.isEmpty() ? new String[0] : s4.split(",");
+    }
+
+    /**
+     * Merges members into the stored member list of a group and redraws on a change.
+     * @param gi the group id
+     * @param rp true to replace the stored list, false to add to it
+     * @param ns the numbers to store (non-E.164 ones get skipped)
+     */
+    void gadd(String gi, boolean rp, String... ns) {
+        synchronized (GML) {
+            java.util.LinkedHashSet<String> st = new java.util.LinkedHashSet<>();
+            if (!rp) Collections.addAll(st, gmem(gi));
+            for (String n4 : ns) if (n4.matches("\\+[1-9][0-9]{1,14}")) st.add(n4);
+            String v4 = String.join(",", st);
+            if (v4.equals(gv("gm:" + gi))) return;
+            sv("gm:" + gi, v4);
+        }
+        fire();
+    }
+
+    /**
+     * Gets the members of a group thread from the member store, minus the lines on this phone.
+     * @param t4  the thread id
+     * @param raw the thread recipients, which hold the group id
+     * @return the other members, empty when the store has none
+     */
+    private String[] gfb(long t4, String[] raw) {
+        String gi = rgid(t4);
+        for (String p4 : raw) if (p4.matches("[0-9a-f]{32}")) gi = p4;
+        if (gi.isEmpty()) return new String[0];
+        java.util.Map<String, ?> kv = cx.getSharedPreferences(Cid.PRF, 0).getAll();
+        HashSet<String> own = new HashSet<>();
+        Object me = kv.get("msis:" + sbi(t4));
+        if (me != null) own.add((String) me);
+        else for (java.util.Map.Entry<String, ?> e4 : kv.entrySet()) if (e4.getKey().startsWith("msis:")) own.add((String) e4.getValue());
+        ArrayList<String> out = new ArrayList<>();
+        for (String n4 : gmem(gi)) if (!own.contains(n4)) out.add(n4);
+        return out.toArray(new String[0]);
+    }
+
+    /**
+     * Removes service addresses from a roster used for titles and details.
+     * @param pe the resolved recipient addresses
+     * @param id the stored service group id
+     * @return the human recipient addresses
+     */
+    private String[] dfil(String[] pe, String id) {
+        ArrayList<String> out = new ArrayList<>();
+        for (String p4 : pe) {
+            if (!p4.equals(id) && !dskip(p4)) out.add(p4);
+        }
+        return out.toArray(new String[out.size()]);
+    }
+
+    /**
+     * Checks for a known service address format.
+     * @param ad the resolved address
+     * @return true for a service id or prekey manager address
+     */
+    private boolean dskip(String ad) {
+        return "prekey_manager".equalsIgnoreCase(ad)
+                || ad.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+                || ad.matches("[0-9a-f]{32}");
+    }
+
+    /**
+     * Resolves each provider recipient id into a display address.
+     * @param ids the provider's whitespace-separated recipient ids
+     * @return resolved display addresses, or an empty array when any address is unknown
+     */
+    private String[] rset(String ids) {
+        if (ids == null || ids.trim().isEmpty()) return new String[0];
+        String[] ids4 = ids.trim().split("\\s+");
+        String[] pe = new String[ids4.length];
+        for (int n4 = 0; n4 < ids4.length; n4++) {
+            pe[n4] = rcp(ids4[n4]);
+            if (pe[n4].isEmpty()) return new String[0];
+        }
+        return pe;
+    }
+
+    /**
+     * Builds a human title from the conversation's full recipient set.
+     * @param t4 the local or provider thread id
+     * @return the recipient addresses or a neutral title when the roster is unknown
+     */
+    String dname(long t4) {
+        return dname(t4, drec(t4));
+    }
+
+    /**
+     * Stores the group id of a thread.
+     * @param t4 the thread id
+     * @param id the group id
+     */
+    void rgid(long t4, String id) {
+        sv("rg:" + t4, id);
+    }
+
+    /**
+     * Reads the group id of a thread.
+     * @param t4 the thread id
+     * @return the group id, or an empty string
+     */
+    String rgid(long t4) {
+        return gv("rg:" + t4);
+    }
+
+    /**
+     * Stores the draft of a thread.
+     * @param t4 the thread id
+     * @param tx the draft text
+     * @param ur the attachment uri, or null
+     */
+    void draft(long t4, String tx, String ur) {
+        sv("dr:" + t4, android.util.Base64.encodeToString(
+                tx.getBytes(java.nio.charset.StandardCharsets.UTF_8), Base64.NO_WRAP));
+        sv("du:" + t4, Cid.nz(ur));
+    }
+
+    /**
+     * Reads the draft of a thread.
+     * @param t4 the thread id
+     * @return the draft text and the attachment uri (null when there's none)
+     */
+    String[] draft(long t4) {
+        String s4 = gv("dr:" + t4);
+        String tx = s4.isEmpty() ? "" : new String(Base64.decode(s4, Base64.NO_WRAP),
+                java.nio.charset.StandardCharsets.UTF_8);
+        String ur = gv("du:" + t4);
+        return new String[]{tx, ur.isEmpty() ? null : ur};
+    }
+
+    /**
+     * Finds the system thread id for an address, creating the thread when it is absent.
+     * @param ad the peer address
+     * @param gp 1 for a group thread, 0 for one to one
+     * @return the system thread id
+     */
+    long tid(String ad, int gp) {
+        if (gp != 0) {
+            try (Cursor c4 = getReadableDatabase().rawQuery("SELECT k FROM kv WHERE k LIKE 'rg:%' AND v=?", new String[]{ad})) {
+                while (c4.moveToNext()) {
+                    long r4 = Long.parseLong(c4.getString(0).substring(3));
+                    if (!loc(r4)) return r4;
+                }
+            }
+        }
+        long t4 = Telephony.Threads.getOrCreateThreadId(this.cx, ad);
+        sv("ad:" + t4, ad);
+        if (gp != 0) {
+            sv("gp:" + t4, "1");
+        }
+        return t4;
+    }
+
+    /**
+     * Reads the peer address of a thread.
+     * It prefers the address this client stored, then falls back to the canonical address
+     * table, which covers a thread another messaging app created.
+     * @param t4 the system thread id
+     * @return the address, or an empty string when the thread holds none
+     */
+    String addr(long t4) {
+        String s4 = gv("ad:" + t4);
+        if (loc(t4)) {
+            return s4;
+        }
+        if (!s4.isEmpty()) {
+            return s4;
+        }
+        Cursor c4 = this.cx.getContentResolver().query(CV,
+                new String[]{"recipient_ids"}, "_id=?",
+                new String[]{Long.toString(t4)}, null);
+        if (c4 == null) {
+            return "";
+        }
+        try {
+            if (!c4.moveToFirst()) {
+                return "";
+            }
+            return rcp(c4.getString(0));
+        } finally {
+            c4.close();
+        }
+    }
+
+    /**
+     * Turns a recipient id list into the first real address.
+     * @param id the space separated recipient id list from the conversations table
+     * @return the address, or an empty string when the lookup finds none
+     */
+    String rcp(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            return "";
+        }
+        String f4 = id.trim().split("\\s+")[0];
+        Cursor c4 = this.cx.getContentResolver().query(
+                Uri.withAppendedPath(CA, f4), new String[]{"address"}, null, null, null);
+        if (c4 == null) {
+            return "";
+        }
+        try {
+            return c4.moveToFirst() ? Cid.nz(c4.getString(0)) : "";
+        } finally {
+            c4.close();
+        }
+    }
+    /**
+     * Reads the subscription that carries one thread.
+     * A thread with no stored line answers -1, and the caller then falls back to the chosen line.
+     * @param t4 the system thread id
+     * @return the subscription id, or -1 when the thread carries no line yet
+     */
+    int sbi(long t4) {
+        int sb = gi("sb:" + t4, -1), nw = Tel.swap(cx, sb);
+        if (nw != sb) ssb(t4, nw);
+        return nw;
+    }
+
+    /**
+     * Binds one thread to one subscription.
+     * Every later send, receipt and provider row of that thread rides that line.
+     * @param t4 the system thread id
+     * @param s4 the subscription id to bind
+     */
+    void ssb(long t4, int s4) {
+        sv("sb:" + t4, Integer.toString(s4));
+    }
+
+
+    /**
+     * Reads the transport mode of one thread.
+     * @param t4 the system thread id
+     * @return one of AUTO, SMSMMS, RCS or E2EE
+     */
+    int mode(long t4) {
+        return gi("md:" + t4, loc(t4) ? E2EE : AUTO);
+    }
+
+    /**
+     * Writes the transport mode of one thread.
+     * @param t4 the system thread id
+     * @param v4 one of AUTO, SMSMMS, RCS or E2EE
+     */
+    void smod(long t4, int v4) {
+        sv("md:" + t4, Integer.toString(v4));
+    }
+
+    /**
+     * Reads the forced encryption pathway of one thread.
+     * @param t4 the system thread id
+     * @return one of PNONE, PMLS or PETF
+     */
+    int fp(long t4) {
+        return gi("fp:" + t4, loc(t4) ? PMLS : PNONE);
+    }
+
+    /**
+     * Writes the forced encryption pathway of one thread.
+     * @param t4 the system thread id
+     * @param v4 one of PNONE, PMLS or PETF
+     */
+    void sfp(long t4, int v4) {
+        sv("fp:" + t4, Integer.toString(v4));
+    }
+
+    /**
+     * Reads whether a thread is a group thread.
+     * @param t4 the system thread id
+     * @return true for a group thread
+     */
+    boolean grp(long t4) {
+        return loc(t4) ? rec(t4).length > 1 : "1".equals(gv("gp:" + t4));
+    }
+
+    /**
+     * Lists conversations and resolved human members by the latest message time.
+     * @return a cursor of _id, ad, md, ts, unread, dr, gp, draft, pv, error, members (empty
+     *         when unknown) and uc, the count of unread inbound rows
+     * @throws SecurityException when the provider denies a roster or history read
+     */
+    Cursor thrs() {
+        ArrayList<Object[]> rows = new ArrayList<>();
+        java.util.HashMap<Long, Object[]> lm = new java.util.HashMap<>();
+        java.util.HashMap<Long, Object[]> pm = new java.util.HashMap<>();
+        java.util.HashMap<Long, Object[]> tm = new java.util.HashMap<>();
+        Cursor l4 = getReadableDatabase().query("kv", new String[]{"k"},
+                "k like ?", new String[]{"lc:%"}, null, null, "k");
+        try {
+            while (l4.moveToNext()) {
+                long t4 = Long.parseLong(l4.getString(0).substring(3));
+                String[] pe = drec(t4);
+                String[] ds = draft(t4);
+                String pv = !ds[0].isEmpty() ? ds[0] : ds[1] != null ? "Attachment" : "";
+                Integer gp = pe.length > 1 || grp(t4) || "1".equals(gv("gp:" + t4))
+                        ? Integer.valueOf(1) : pe.length == 1 ? Integer.valueOf(0) : null;
+                Object[] row = new Object[]{Long.valueOf(t4), dname(t4, pe), Integer.valueOf(mode(t4)),
+                        Long.valueOf(0L), null, null, gp, Integer.valueOf(pv.isEmpty() ? 0 : 1),
+                        pv, null, Boolean.valueOf(!pv.isEmpty()), Long.valueOf(0L), "",
+                        String.join("\u001f", pe), Integer.valueOf(0)};
+                rows.add(row);
+                lm.put(Long.valueOf(t4), row);
+                for (long px : mapped(t4)) pm.put(Long.valueOf(px), row);
+            }
+        } finally {
+            l4.close();
+        }
+        Cursor z4 = getReadableDatabase().rawQuery(
+                "SELECT tid, body, outgoing, ts FROM local_msg AS m WHERE m.rowid=("
+                        + "SELECT rowid FROM local_msg WHERE tid=m.tid "
+                        + "ORDER BY ts DESC, rowid DESC LIMIT 1)", null);
+        try {
+            while (z4.moveToNext()) {
+                Object[] row = lm.get(Long.valueOf(z4.getLong(0)));
+                if (row == null || ((Long) row[11]).longValue() >= z4.getLong(3)) continue;
+                row[11] = Long.valueOf(z4.getLong(3));
+                row[5] = Integer.valueOf(z4.getInt(2) == 0 ? 0 : 1);
+                if (!((Boolean) row[10]).booleanValue()) row[8] = Cid.nz(z4.getString(1));
+            }
+        } finally {
+            z4.close();
+        }
+        Cursor u4 = getReadableDatabase().rawQuery(
+                "SELECT tid, COUNT(*) FROM local_msg WHERE rd=0 AND outgoing=0 GROUP BY tid", null);
+        try {
+            while (u4.moveToNext()) {
+                Object[] row = lm.get(Long.valueOf(u4.getLong(0)));
+                if (row != null) row[14] = Integer.valueOf(u4.getInt(1));
+            }
+        } finally {
+            u4.close();
+        }
+        String err = null;
+        Cursor c4;
+        try {
+            c4 = this.cx.getContentResolver().query(CV,
+                    new String[]{"_id", "recipient_ids", "date", "read", "snippet",
+                            "has_attachment"}, null, null, "date DESC");
+        } catch (SecurityException e4) {
+            err = e4.toString();
+            c4 = null;
+        }
+        if (c4 != null) {
+            try {
+                while (c4.moveToNext()) {
+                    long t4 = c4.getLong(0);
+                    Object[] row = pm.get(Long.valueOf(t4));
+                    if (row == null) {
+                        if (!gv("pxr:" + t4).isEmpty()) continue;
+                        String[] rw = rset(c4.getString(1));
+                        String[] pe = dfil(rw, rgid(t4));
+                        boolean fb = pe.length == 0;
+                        if (fb) pe = gfb(t4, rw);
+                        Integer gp = pe.length > 1 || fb && pe.length > 0 || "1".equals(gv("gp:" + t4))
+                                ? Integer.valueOf(1) : pe.length == 1 ? Integer.valueOf(0) : null;
+                        String[] ds = draft(t4);
+                        String pv = !ds[0].isEmpty() ? ds[0] : ds[1] != null ? "Attachment" : "";
+                        row = new Object[]{Long.valueOf(t4), dname(t4, pe),
+                                Integer.valueOf(mode(t4)), Long.valueOf(0L), null, null, gp,
+                                Integer.valueOf(pv.isEmpty() ? 0 : 1), pv, null,
+                                Boolean.valueOf(!pv.isEmpty()), Long.valueOf(0L), "",
+                                String.join("\u001f", pe), Integer.valueOf(0)};
+                        rows.add(row);
+                    }
+                    tm.put(Long.valueOf(t4), row);
+                    long ts = c4.isNull(2) ? 0L : c4.getLong(2);
+                    if (ts >= ((Long) row[11]).longValue()) {
+                        if (ts > ((Long) row[11]).longValue()) row[11] = Long.valueOf(ts);
+                        row[5] = null;
+                        row[4] = c4.isNull(3) ? null
+                                : Integer.valueOf(c4.getInt(3) == 0 ? 1 : 0);
+                        if (!((Boolean) row[10]).booleanValue()) {
+                            row[8] = Cid.nz(c4.getString(4));
+                            if (row[8].toString().isEmpty() && !c4.isNull(5)
+                                    && c4.getInt(5) != 0) row[8] = "Attachment";
+                        }
+                    } else {
+                        row[4] = null;
+                    }
+                    row[3] = row[11];
+                }
+            } catch (SecurityException e4) {
+                err = e4.toString();
+            } finally {
+                c4.close();
+            }
+        }
+        if (err == null) {
+            try {
+                mdir(tm);
+                munr(tm);
+            } catch (SecurityException e4) {
+                err = e4.toString();
+            }
+        }
+        for (Object[] row : rows) {
+            row[9] = err;
+            row[3] = row[11];
+        }
+        Collections.sort(rows, new Comparator<Object[]>() {
+            /**
+             * Orders conversation rows by timestamp, newest first.
+             * @param a4 the first row
+             * @param b4 the second row
+             * @return a negative / zero / positive value, as {@code Comparator} says
+             */
+            @Override
+            public int compare(Object[] a4, Object[] b4) {
+                return Long.compare(((Long) b4[3]).longValue(), ((Long) a4[3]).longValue());
+            }
+        });
+        MatrixCursor m4 = new MatrixCursor(new String[]{"_id", "ad", "md", "ts", "unread",
+                "dr", "gp", "draft", "pv", "error", "members", "uc"});
+        for (Object[] row : rows) m4.addRow(new Object[]{row[0], row[1], row[2], row[3], row[4],
+                row[5], row[6], row[7], row[8], row[9], row[13], row[14]});
+        Bundle b4 = new Bundle();
+        if (err != null) b4.putString("error", err);
+        m4.setExtras(b4);
+        return m4;
+    }
+
+    /**
+     * Reads one latest direction per thread in bounded provider queries.
+     * When the latest row is a multimedia row with a text part, that text becomes the preview,
+     * because the provider snippet of a multimedia row is empty.
+     * @param map provider thread ids and their merged display rows
+     */
+    private void mdir(java.util.HashMap<Long, Object[]> map) {
+        ArrayList<Long> ids = new ArrayList<>(map.keySet());
+        int ct = ids.size();
+        for (int a4 = 0; a4 < ct; a4 += 400) {
+            int n4 = Math.min(400, ids.size() - a4);
+            StringBuilder wh = new StringBuilder("thread_id IN (");
+            String[] args = new String[n4];
+            for (int b4 = 0; b4 < n4; b4++) {
+                if (b4 != 0) wh.append(',');
+                wh.append('?');
+                args[b4] = Long.toString(ids.get(a4 + b4).longValue());
+            }
+            wh.append(')');
+            java.util.HashMap<Long, Long> tsm = new java.util.HashMap<>();
+            java.util.HashMap<Long, Integer> drm = new java.util.HashMap<>();
+            java.util.HashMap<Long, Long> mid = new java.util.HashMap<>();
+            Cursor s4 = cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
+                    new String[]{"thread_id", "type", "date"}, wh.toString(), args,
+                    "date DESC");
+            if (s4 != null) {
+                try {
+                    while (s4.moveToNext()) {
+                        Long tid = Long.valueOf(s4.getLong(0));
+                        if (tsm.containsKey(tid)) continue;
+                        tsm.put(tid, Long.valueOf(s4.getLong(2)));
+                        int type = s4.getInt(1);
+                        Integer dr = type == Telephony.Sms.MESSAGE_TYPE_INBOX
+                                ? Integer.valueOf(0)
+                                : type == Telephony.Sms.MESSAGE_TYPE_SENT
+                                || type == Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                                ? Integer.valueOf(1) : null;
+                        drm.put(tid, dr);
+                    }
+                } finally {
+                    s4.close();
+                }
+            }
+            Cursor m4 = cx.getContentResolver().query(MM,
+                    new String[]{"thread_id", "msg_box", "date", "_id"}, wh.toString(), args,
+                    "date DESC");
+            if (m4 != null) {
+                try {
+                    while (m4.moveToNext()) {
+                        Long tid = Long.valueOf(m4.getLong(0));
+                        long ts = m4.getLong(2) * 1000L;
+                        Long old = tsm.get(tid);
+                        if (old != null && old.longValue() >= ts) continue;
+                        tsm.put(tid, Long.valueOf(ts));
+                        mid.put(tid, Long.valueOf(m4.getLong(3)));
+                        int box = m4.getInt(1);
+                        Integer dr = box == Telephony.Mms.MESSAGE_BOX_INBOX
+                                ? Integer.valueOf(0)
+                                : box == Telephony.Mms.MESSAGE_BOX_SENT
+                                || box == Telephony.Mms.MESSAGE_BOX_OUTBOX
+                                ? Integer.valueOf(1) : null;
+                        drm.put(tid, dr);
+                    }
+                } finally {
+                    m4.close();
+                }
+            }
+            for (int b4 = 0; b4 < n4; b4++) {
+                Long tid = ids.get(a4 + b4);
+                Long ts = tsm.get(tid);
+                Object[] row = map.get(tid);
+                if (ts != null && ts.longValue() >= ((Long) row[11]).longValue()) {
+                    row[5] = drm.get(tid);
+                    Long mm = mid.get(tid);
+                    if (mm != null && !((Boolean) row[10]).booleanValue()) {
+                        String tx = mtx(mm.longValue());
+                        if (!tx.isEmpty()) row[8] = tx;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Adds the unread inbound provider rows of each thread to the uc slot of its row.
+     * A local thread can map to more than one provider thread, so the counts add up.
+     * @param map provider thread ids and their merged display rows
+     * @throws SecurityException when the provider denies the read
+     */
+    private void munr(java.util.HashMap<Long, Object[]> map) {
+        Cursor s4 = cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
+                new String[]{"thread_id"}, "read=0 AND type=?",
+                new String[]{Integer.toString(Telephony.Sms.MESSAGE_TYPE_INBOX)}, null);
+        Cursor m4 = cx.getContentResolver().query(MM,
+                new String[]{"thread_id"}, "read=0 AND msg_box=?",
+                new String[]{Integer.toString(Telephony.Mms.MESSAGE_BOX_INBOX)}, null);
+        for (Cursor c4 : new Cursor[]{s4, m4}) {
+            if (c4 == null) continue;
+            try {
+                while (c4.moveToNext()) {
+                    Object[] row = map.get(Long.valueOf(c4.getLong(0)));
+                    if (row != null) row[14] = Integer.valueOf((Integer) row[14] + 1);
+                }
+            } finally {
+                c4.close();
+            }
+        }
+    }
+
+    /**
+     * Builds a display title without exposing a service route as a recipient.
+     * @param t4 the thread id
+     * @param pe the resolved recipient addresses
+     * @return the nickname, full roster, or an honest unnamed title
+     */
+    private String dname(long t4, String[] pe) {
+        String nm = gv("nm:" + t4);
+        if (!nm.isEmpty()) return nm;
+        pe = dfil(pe, rgid(t4));
+        if (pe.length == 0) {
+            return grp(t4) || "1".equals(gv("gp:" + t4)) || !loc(t4)
+                    ? GCHAT : "Unnamed conversation";
+        }
+        return String.join(", ", pe);
+    }
+
+    /**
+     * Lists every message of one thread, oldest first.
+     * The provider carries no transport, status or attachment column, so each row reads
+     * those back from the key value store under the provider row id.
+     * @param t4 the system thread id
+     * @return a cursor of _id, dr, bd, ts, xp, st, ur, rc, wi, sender, rk, rp, rx and rd,
+     *         which the caller closes. st is one of the S values. rk is the row key. rp is the
+     *         row key of the reply target or null. rx is the row key that an SMS reaction text
+     *         row reacts to, or null. rd is 0 for an unread inbound row and 1 otherwise
+     * @throws SecurityException when the provider denies the read
+     */
+    Cursor msgs(long t4) {
+        ArrayList<Object[]> rs = new ArrayList<>();
+        ArrayList<Object[]> pr = new ArrayList<>();
+        ArrayList<String> ks = new ArrayList<>();
+        boolean gp = grp(t4);
+        String gi = rgid(t4);
+        for (long px : mapped(t4)) {
+            Cursor c4 = this.cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
+                    new String[]{"_id", "type", "body", "date", "read"}, "thread_id=?",
+                    new String[]{Long.toString(px)}, null);
+            if (c4 != null) {
+                try {
+                    while (c4.moveToNext()) {
+                        long id = c4.getLong(0);
+                        int ty = c4.getInt(1);
+                        int dr = ty == Telephony.Sms.MESSAGE_TYPE_INBOX ? 0 : 1;
+                        int bs = ty == Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                                || ty == Telephony.Sms.MESSAGE_TYPE_QUEUED ? SSEND
+                                : ty == Telephony.Sms.MESSAGE_TYPE_FAILED ? SFAIL
+                                : ty == Telephony.Sms.MESSAGE_TYPE_SENT ? SSENT : SNONE;
+                        pr.add(new Object[]{"m:" + id, Long.valueOf(id), Integer.valueOf(dr),
+                                Cid.nz(c4.getString(2)), Long.valueOf(c4.getLong(3)), Integer.valueOf(bs),
+                                Boolean.valueOf(dr == 1 || c4.getInt(4) != 0), null});
+                    }
+                } finally {
+                    c4.close();
+                }
+            }
+            Cursor p4 = this.cx.getContentResolver().query(MM,
+                    new String[]{"_id", "msg_box", "date", "read"}, "thread_id=?",
+                    new String[]{Long.toString(px)}, null);
+            if (p4 != null) {
+                try {
+                    while (p4.moveToNext()) {
+                        long id = p4.getLong(0);
+                        int bx = p4.getInt(1);
+                        int dr = bx == Telephony.Mms.MESSAGE_BOX_INBOX ? 0 : 1;
+                        int bs = bx == Telephony.Mms.MESSAGE_BOX_OUTBOX ? SSEND
+                                : bx == Telephony.Mms.MESSAGE_BOX_FAILED ? SFAIL
+                                : bx == Telephony.Mms.MESSAGE_BOX_SENT ? SSENT : SNONE;
+                        pr.add(new Object[]{"n:" + id, Long.valueOf(id), Integer.valueOf(dr), null,
+                                Long.valueOf(p4.getLong(2) * 1000L), Integer.valueOf(bs),
+                                Boolean.valueOf(dr == 1 || p4.getInt(3) != 0), null});
+                    }
+                } finally {
+                    p4.close();
+                }
+            }
+        }
+        Cursor z4 = getReadableDatabase().query("local_msg",
+                new String[]{"mid", "sender", "body", "outgoing", "ts", "rowid", "rd"},
+                "tid=?", new String[]{Long.toString(t4)}, null, null, null);
+        try {
+            while (z4.moveToNext()) {
+                boolean out = z4.getInt(3) != 0;
+                pr.add(new Object[]{"l:" + z4.getLong(5), Long.valueOf(0L), Integer.valueOf(out ? 1 : 0),
+                        z4.getString(2), Long.valueOf(z4.getLong(4)), Integer.valueOf(out ? SSENT : SNONE),
+                        Boolean.valueOf(out || z4.getInt(6) != 0), z4.getString(1)});
+            }
+        } finally {
+            z4.close();
+        }
+        for (Object[] o4 : pr) {
+            for (String p4 : new String[]{"", "w:", "rp:", "rpw:", "rx:"}) ks.add(p4 + o4[0]);
+        }
+        java.util.Map<String, String> kv = kvs(ks);
+        for (Object[] o4 : pr) {
+            String rk = (String) o4[0];
+            long id = (Long) o4[1];
+            int dr = (Integer) o4[2];
+            long ts = (Long) o4[4];
+            int bs = (Integer) o4[5];
+            boolean rd = (Boolean) o4[6];
+            Object[] row;
+            if (rk.startsWith("l:")) {
+                String sd = (String) o4[7];
+                row = mext(mrow(Long.MIN_VALUE + rs.size(), dr, (String) o4[3], ts,
+                        Integer.toString(WMLS), WMLS, "", bs), rk, rd, kv);
+                row[9] = dr == 0 && !sd.isEmpty() ? sd : null;
+            } else {
+                boolean mm = rk.startsWith("n:");
+                row = mext(mrow(id, dr, mm ? mtx(id) : (String) o4[3], ts, Cid.nz(kv.get(rk)),
+                        mm ? WMMS : WSMS, Cid.nz(kv.get("w:" + rk)), bs), rk, rd, kv);
+                if (mm && dr == 0 && gp) row[9] = mfrom(id, gi);
+            }
+            rs.add(row);
+        }
+        Collections.sort(rs, new Comparator<Object[]>() {
+            /**
+             * Orders message rows by timestamp, oldest first.
+             * @param a4 the first row
+             * @param b4 the second row
+             * @return a negative / zero / positive value, as {@code Comparator} says
+             */
+            @Override
+            public int compare(Object[] a4, Object[] b4) {
+                return Long.compare((Long) a4[3], (Long) b4[3]);
+            }
+        });
+        MatrixCursor m4 = new MatrixCursor(
+                new String[]{"_id", "dr", "bd", "ts", "xp", "st", "ur", "rc", "wi",
+                        "sender", "rk", "rp", "rx", "rd"});
+        for (Object[] r4 : rs) {
+            m4.addRow(r4);
+        }
+        return m4;
+    }
+
+    /**
+     * Builds one message row for the merged cursor.
+     * The provider carries no transport, status or attachment column, so each row reads
+     * those three back from one comma separated key value entry.
+     * @param id the provider row id
+     * @param dr 1 for outbound, 0 for inbound
+     * @param bd the text body
+     * @param ts the message time in milliseconds
+     * @param kv the stored transport, status, attachment uri and receipt state, empty when absent
+     * @param df the transport to assume when the key value entry is absent
+     * @param wi the wire message id of the row, empty when no send or pull recorded one
+     * @param bs the S value that the provider box or type gives
+     * @return the row, in the column order the merged cursor declares, with null sender and
+     *         the last four columns empty for mext to fill (an invalid number field reads as missing and gets logged)
+     */
+    static Object[] mrow(long id, int dr, String bd, long ts, String kv, int df, String wi, int bs) {
+        String[] mt = kv.split(",", 4);
+        String wh = "row " + id;
+        int xp = mt.length > 0 ? pint(mt[0], df, wh) : df;
+        int st = mt.length > 1 ? pint(mt[1], SNONE, wh) : SNONE;
+        String ur = mt.length > 2 && !mt[2].isEmpty() ? mt[2] : null;
+        int rc = mt.length > 3 ? pint(mt[3], RNONE, wh) : RNONE;
+        return new Object[]{Long.valueOf(id), Integer.valueOf(dr), bd, Long.valueOf(ts),
+                Integer.valueOf(xp), Integer.valueOf(sst(dr, st, bs, rc)), ur, Integer.valueOf(rc),
+                wi, null, null, null, null, null};
+    }
+
+    /**
+     * Picks the delivery state of one row.
+     * An inbound row has none. A stored state wins over the provider box, and a receipt wins
+     * over both, because a receipt proves that the peer got the message.
+     * @param dr 1 for outbound, 0 for inbound
+     * @param st the stored S value, SNONE when none
+     * @param bs the S value that the provider box or type gives
+     * @param rc the receipt state, one of the R values
+     * @return one of the S values
+     */
+    static int sst(int dr, int st, int bs, int rc) {
+        if (dr == 0) return SNONE;
+        if (rc == RDSP) return SREAD;
+        if (rc == RDLV) return SDLV;
+        return st != SNONE ? st : bs;
+    }
+
+    /**
+     * Fills the row key, reply target, reaction target and read flag of one merged row.
+     * @param row the row that mrow built
+     * @param rk  the row key: m: and the SMS id, n: and the MMS id, or l: and the local rowid
+     * @param rd  true when the row counts as read
+     * @param kv  the key value rows that kvs loaded for the thread
+     * @return the same row
+     */
+    private Object[] mext(Object[] row, String rk, boolean rd, java.util.Map<String, String> kv) {
+        String rp = Cid.nz(kv.get("rp:" + rk));
+        if (rp.isEmpty() && !Cid.nz(kv.get("rpw:" + rk)).isEmpty()) rp = replyTo(rk);
+        String rx = Cid.nz(kv.get("rx:" + rk));
+        row[10] = rk;
+        row[11] = rp.isEmpty() ? null : rp;
+        row[12] = rx.isEmpty() ? null : rx;
+        row[13] = Integer.valueOf(rd ? 1 : 0);
+        return row;
+    }
+
+    /**
+     * Names one delivery state for the user interface.
+     * @param st one of the S values
+     * @return "sending", "sent", "delivered", "read", "failed", or an empty string for SNONE
+     *         and any value outside the set
+     */
+    static String snm(int st) {
+        return st == SSEND ? "sending" : st == SSENT ? "sent" : st == SDLV ? "delivered"
+                : st == SREAD ? "read" : st == SFAIL ? "failed" : "";
+    }
+
+    /**
+     * Reads the sender of an inbound multimedia row.
+     * @param id the provider row id of the message
+     * @param gi the service group id of the thread, empty when none
+     * @return the From address, or null when the row has none / it names the group or the insert token
+     * @throws SecurityException when the provider denies the read
+     */
+    String mfrom(long id, String gi) {
+        Cursor c4 = this.cx.getContentResolver().query(
+                Uri.parse("content://mms/" + id + "/addr"),
+                new String[]{"address"}, "type=137", null, null);
+        if (c4 == null) {
+            return null;
+        }
+        try {
+            if (!c4.moveToFirst()) return null;
+            String a4 = Cid.nz(c4.getString(0));
+            return a4.isEmpty() || a4.equals(gi) || Mms.IAT.equals(a4) || dskip(a4) ? null : a4;
+        } finally {
+            c4.close();
+        }
+    }
+
+    /**
+     * Reads the text body of one multimedia message out of its part rows.
+     * The provider keeps a multimedia body in a child part row rather than in the message
+     * row, so a reader needs one extra query per message.
+     * @param id the provider row id of the message
+     * @return the joined text of every text part, or an empty string when the message
+     *         carries none
+     */
+    String mtx(long id) {
+        Cursor c4 = this.cx.getContentResolver().query(
+                Uri.parse("content://mms/" + id + "/part"),
+                new String[]{"ct", "text"}, null, null, null);
+        if (c4 == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        try {
+            while (c4.moveToNext()) {
+                if ("text/plain".equals(c4.getString(0))) {
+                    sb.append(Cid.nz(c4.getString(1)));
+                }
+            }
+        } finally {
+            c4.close();
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Reads the newest message body of one thread.
+     * @param t4 the system thread id
+     * @return the body, or an empty string when the thread holds no message
+     */
+    String last(long t4) {
+        String bd = "";
+        long ts = 0L;
+        boolean got = false;
+        for (long px : mapped(t4)) {
+            Cursor c4 = this.cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
+                    new String[]{"body", "date"}, "thread_id=?",
+                    new String[]{Long.toString(px)}, "date DESC LIMIT 1");
+            if (c4 != null) {
+                try {
+                    if (c4.moveToFirst() && (!got || c4.getLong(1) > ts)) {
+                        bd = Cid.nz(c4.getString(0));
+                        ts = c4.getLong(1);
+                        got = true;
+                    }
+                } finally {
+                    c4.close();
+                }
+            }
+            Cursor p4 = this.cx.getContentResolver().query(MM,
+                    new String[]{"_id", "date"}, "thread_id=?",
+                    new String[]{Long.toString(px)}, "date DESC LIMIT 1");
+            if (p4 != null) {
+                try {
+                    if (p4.moveToFirst() && (!got || p4.getLong(1) * 1000L > ts)) {
+                        bd = mtx(p4.getLong(0));
+                        ts = p4.getLong(1) * 1000L;
+                        got = true;
+                    }
+                } finally {
+                    p4.close();
+                }
+            }
+        }
+        Cursor z4 = getReadableDatabase().query("local_msg", new String[]{"body", "ts"},
+                "tid=?", new String[]{Long.toString(t4)}, null, null, "ts DESC LIMIT 1");
+        try {
+            if (z4.moveToFirst() && (!got || z4.getLong(1) > ts)) {
+                return z4.getString(0);
+            }
+        } finally {
+            z4.close();
+        }
+        return got || !loc(t4) ? bd : draft(t4)[0];
+    }
+
+    /**
+     * Stores one message in the system provider and records what carried it.
+     * A group SMS goes in as an MMS row, so the row names every member.
+     * The default sms app does this write, because Android makes none for it.
+     * @param t4 the system thread id
+     * @param dr 1 for outbound, 0 for inbound
+     * @param bd the text body
+     * @param ts the message time in milliseconds
+     * @param x4 the wire transport, one of the W values
+     * @param st the per message status, 0 when none applies
+     * @param ur a readable uri for an attachment, or null. An RCS row reads those bytes back
+     *           and writes them as a second part, so another messaging app reads the file too
+     * @param mt the attachment mime type, or null. An RCS row needs it to write the part
+     * @param fr the sender of an inbound RCS row in E.164, or null to use the thread address
+     * @return the key value key of the row, which lnk ties to a wire message id
+     * @throws IllegalStateException when the provider refuses the insert
+     */
+    String add(long t4, int dr, String bd, long ts, int x4, int st, String ur, String mt, String fr) {
+        if (loc(t4)) {
+            throw new IllegalStateException("local threads do not use the telephony provider");
+        }
+        String[] r4 = rec(t4);
+        boolean rc = x4 == WRCS || x4 == WETF || x4 == WMLS;
+        if (rc || r4.length > 1) {
+            String ad = addr(t4);
+            HashSet<String> pe = new HashSet<>();
+            if (r4.length > 1) pe.addAll(java.util.Arrays.asList(r4));
+            else pe.add(ad);
+            String sd = dr == 0 && fr != null && !fr.isEmpty() ? fr : ad;
+            long rw;
+            try {
+                ArrayList<Mms.Pt> fs = new ArrayList<>();
+                if (ur != null && mt != null) {
+                    Uri fu = Uri.parse(ur);
+                    String fn = fu.getLastPathSegment();
+                    fs.add(Mms.fil(mt, fn == null ? "file" : fn,
+                            RcsClient.rdu(this.cx, fu), 1));
+                }
+                rw = Mms.rcsw(this.cx, dr == 0, dr == 0 ? sd : null, pe, ts,
+                        "jj-" + ts, bd, fs, sbi(t4), rc ? TAG + "w=" + x4 + (st != 0 ? "&s=" + st : "") : null);
+            } catch (IOException e4) {
+                throw new IllegalStateException(
+                        "the mms provider refused the " + (rc ? "rcs" : "group sms") + " row for thread " + t4, e4);
+            }
+            sv("n:" + rw, x4 + "," + st + "," + Cid.nz(ur));
+            if (mt != null) {
+                sv("t:n" + rw, mt);
+            }
+            RcsClient.p("store: mms row " + rw + " dir " + dr + " via " + wnm(x4));
+            fire();
+            return "n:" + rw;
+        }
+        ContentValues cv = new ContentValues();
+        cv.put(Telephony.Sms.THREAD_ID, Long.valueOf(t4));
+        cv.put(Telephony.Sms.ADDRESS, addr(t4));
+        cv.put(Telephony.Sms.BODY, bd);
+        cv.put(Telephony.Sms.DATE, Long.valueOf(ts));
+        cv.put(Telephony.Sms.DATE_SENT, Long.valueOf(ts));
+        cv.put(Telephony.Sms.READ, Integer.valueOf(dr == 1 ? 1 : 0));
+        cv.put(Telephony.Sms.SEEN, Integer.valueOf(dr == 1 ? 1 : 0));
+        cv.put(Telephony.Sms.TYPE, Integer.valueOf(dr == 1
+                ? Telephony.Sms.MESSAGE_TYPE_SENT : Telephony.Sms.MESSAGE_TYPE_INBOX));
+        int sb = sbi(t4);
+        if (sb >= 0) {
+            cv.put(Telephony.Sms.SUBSCRIPTION_ID, Integer.valueOf(sb));
+        }
+        Uri u4 = this.cx.getContentResolver().insert(Telephony.Sms.CONTENT_URI, cv);
+        if (u4 == null) {
+            throw new IllegalStateException("the sms provider refused the row for thread " + t4);
+        }
+        String id = u4.getLastPathSegment();
+        sv("m:" + id, x4 + "," + st + "," + Cid.nz(ur));
+        if (mt != null) {
+            sv("t:" + id, mt);
+        }
+        RcsClient.p("store: " + u4 + " dir " + dr + " via " + wnm(x4));
+        fire();
+        return "m:" + id;
+    }
+
+    /**
+     * Ties one wire message id to the stored row that carries it.
+     * A receipt names the message id alone, so the store needs this map to find the row.
+     * @param m4 the wire message id, the same value the send put in the request header
+     * @param k4 the key value key that add returned. The reverse entry under this key lets a
+     *           bubble in the thread view name the wire id a reaction has to target
+     * @throws IllegalStateException when the provider doesn't take the tag on an RCS row
+     * @throws NumberFormatException when {@code k4} names an invalid row id
+     */
+    void lnk(String m4, String k4) {
+        if (m4 == null || m4.isEmpty()) {
+            return;
+        }
+        sv("x:" + m4, k4);
+        sv("w:" + k4, m4);
+        mtag(k4);
+    }
+
+    /**
+     * Tells if a stored transport is an RCS one (plain, etouffee, or MLS).
+     * @param w4 the transport field from the row entry
+     * @return true for WRCS, WETF, or WMLS
+     */
+    private static boolean rcs(String w4) {
+        return w4.equals(Integer.toString(WRCS)) || w4.equals(Integer.toString(WETF)) || w4.equals(Integer.toString(WMLS));
+    }
+
+    /**
+     * Copies the row entry of an RCS MMS row into its provider tag and m_id.
+     * @param k4 the row key, a no-op unless it's an n: key of an RCS row
+     * @throws IllegalStateException when the provider updates no row / more than one
+     * @throws NumberFormatException when {@code k4} names an invalid row id
+     */
+    private void mtag(String k4) {
+        if (!k4.startsWith("n:")) return;
+        String[] mt = gv(k4).split(",", 4);
+        if (!rcs(mt[0])) return;
+        String m4 = gv("w:" + k4);
+        ContentValues cv = new ContentValues();
+        if (!m4.isEmpty()) cv.put("m_id", m4);
+        cv.put("tr_id", TAG + "w=" + mt[0] + (m4.isEmpty() ? "" : "&m=" + Uri.encode(m4))
+                + (mt.length > 1 && !mt[1].isEmpty() ? "&s=" + mt[1] : "")
+                + (mt.length > 3 && !mt[3].isEmpty() ? "&r=" + mt[3] : ""));
+        long id = Long.parseLong(k4.substring(2));
+        int n4 = this.cx.getContentResolver().update(ContentUris.withAppendedId(MM, id), cv, null, null);
+        if (n4 != 1) throw new IllegalStateException("error tagging mms row " + id + ": " + n4 + " rows updated");
+    }
+
+    /**
+     * Rebuilds the RCS row entries from the provider tags, once per app data, and refreshes the tags (a row that fails gets logged and skipped).
+     * @throws IllegalStateException when the provider returns no cursor
+     */
+    void rst() {
+        if (!gv("rst").isEmpty()) return;
+        Cursor c4 = this.cx.getContentResolver().query(MM, new String[]{"_id", "tr_id", "thread_id", "sub_id"}, null, null, null);
+        if (c4 == null) throw new IllegalStateException("error reading content://mms: no cursor");
+        int got = 0;
+        int tagd = 0;
+        try {
+            while (c4.moveToNext()) {
+                long id = c4.getLong(0);
+                String tr = Cid.nz(c4.getString(1));
+                String k4 = "n:" + id;
+                String kv = gv(k4);
+                try {
+                    if (tr.startsWith(TAG) && kv.isEmpty()) {
+                        String w4 = "";
+                        String m4 = "";
+                        String s4 = "";
+                        String r4 = "";
+                        for (String p4 : tr.substring(TAG.length()).split("&")) {
+                            if (p4.startsWith("w=")) w4 = p4.substring(2);
+                            else if (p4.startsWith("m=")) m4 = Uri.decode(p4.substring(2));
+                            else if (p4.startsWith("s=")) s4 = Integer.toString(Integer.parseInt(p4.substring(2)));
+                            else if (p4.startsWith("r=")) r4 = Integer.toString(Integer.parseInt(p4.substring(2)));
+                        }
+                        if (!rcs(w4)) throw new IllegalStateException("mms row " + id + " has an invalid tag: " + tr);
+                        sv(k4, w4 + "," + s4 + ",," + r4);
+                        if (!m4.isEmpty()) {
+                            sv("x:" + m4, k4);
+                            sv("w:" + k4, m4);
+                        }
+                        long th = c4.getLong(2);
+                        if (!c4.isNull(3) && sbi(th) < 0) ssb(th, c4.getInt(3));
+                        got++;
+                    } else if (rcs(kv.split(",", 2)[0])) {
+                        mtag(k4);
+                        tagd++;
+                    }
+                } catch (IllegalStateException | NumberFormatException e4) {
+                    RcsClient.p("store: skipped mms row " + id + ": " + e4);
+                }
+            }
+        } finally {
+            c4.close();
+        }
+        sv("rst", "1");
+        RcsClient.p("store: restored " + got + " rcs rows, tagged " + tagd);
+        fire();
+    }
+
+    /**
+     * Moves the local MLS rows into the provider as tagged RCS rows.
+     * @return the count of rows moved
+     * @throws IllegalStateException when a row fails to move (after the other rows got moved), with every row error in the message
+     */
+    int lmv() {
+        SQLiteDatabase d4 = getWritableDatabase();
+        int n4 = 0;
+        ArrayList<Long> ids = new ArrayList<>();
+        try (Cursor c4 = d4.query("local_msg", new String[]{"rowid"}, null, null, null, null, "ts")) {
+            while (c4.moveToNext()) ids.add(c4.getLong(0));
+        }
+        ArrayList<String> ers = new ArrayList<>();
+        for (long rid : ids) {
+            try {
+                lmr(d4, rid);
+                n4++;
+            } catch (IllegalStateException | IllegalArgumentException e4) {
+                ers.add("row " + rid + ": " + e4);
+            }
+        }
+        if (n4 > 0) {
+            RcsClient.p("store: moved " + n4 + " local mls rows");
+            fire();
+        }
+        if (!ers.isEmpty()) throw new IllegalStateException("error moving local rows: " + ers);
+        return n4;
+    }
+
+    /**
+     * Moves a local MLS row into the provider, reusing a provider row that already carries its wire id.
+     * @param d4  the writable store
+     * @param rid the rowid of the local row
+     * @throws IllegalStateException    when the provider refuses the row / the tag, or the local row doesn't delete
+     * @throws IllegalArgumentException when the local chat's peers don't match its provider thread
+     */
+    private void lmr(SQLiteDatabase d4, long rid) {
+        try (Cursor c4 = d4.query("local_msg", new String[]{"rowid", "tid", "line", "mid", "sender", "body", "outgoing", "ts", "rd"}, "rowid=?", new String[]{Long.toString(rid)}, null, null, null)) {
+            if (!c4.moveToFirst()) return;
+            long t4 = c4.getLong(1);
+            String ln = Cid.nz(c4.getString(2));
+            String mid = Cid.nz(c4.getString(3));
+            boolean out = c4.getInt(6) != 0;
+            String ok = "l:" + rid;
+            seal(t4);
+            String nk = gv("x:" + mid);
+            if (nk.isEmpty() && !mid.isEmpty()) {
+                try (Cursor m4 = this.cx.getContentResolver().query(MM, new String[]{"_id", "tr_id"}, "m_id=?", new String[]{mid}, null)) {
+                    while (m4 != null && nk.isEmpty() && m4.moveToNext()) {
+                        if (Cid.nz(m4.getString(1)).startsWith(TAG)) nk = "n:" + m4.getLong(0);
+                    }
+                }
+                if (!nk.isEmpty()) {
+                    if (gv(nk).isEmpty()) sv(nk, WMLS + "," + (out ? SSENT : 0) + ",");
+                    lnk(mid, nk);
+                }
+            }
+            if (nk.isEmpty()) {
+                String[] pe = loc(t4) ? rec(t4) : new String[]{addr(t4)};
+                proxy(t4, pe);
+                int sb = -1;
+                for (Tel l4 : RcsClient.lns(this.cx)) if (l4.msis.equals(ln)) sb = l4.sid;
+                long rw;
+                try {
+                    rw = Mms.rcsw(this.cx, !out, out ? null : Cid.nz(c4.getString(4)), new HashSet<>(java.util.Arrays.asList(pe)),
+                            c4.getLong(7), mid.isEmpty() ? "jj-" + c4.getLong(7) : mid, Cid.nz(c4.getString(5)), new ArrayList<Mms.Pt>(), sb,
+                            TAG + "w=" + WMLS + (mid.isEmpty() ? "" : "&m=" + Uri.encode(mid)));
+                } catch (IOException e4) {
+                    throw new IllegalStateException("error moving local row " + rid + ": " + e4, e4);
+                }
+                nk = "n:" + rw;
+                if (!out && c4.getInt(8) != 0) {
+                    ContentValues rv = new ContentValues();
+                    rv.put("read", Integer.valueOf(1));
+                    rv.put("seen", Integer.valueOf(1));
+                    this.cx.getContentResolver().update(ContentUris.withAppendedId(MM, rw), rv, null, null);
+                }
+                sv(nk, WMLS + "," + (out ? SSENT : 0) + ",");
+                lnk(mid, nk);
+            }
+            for (String p4 : new String[]{"rp:", "rpw:", "rx:"}) {
+                String v4 = gv(p4 + ok);
+                if (v4.isEmpty()) continue;
+                sv(p4 + nk, v4);
+                del(p4 + ok);
+            }
+            ContentValues kv = new ContentValues();
+            kv.put("v", nk);
+            d4.update("kv", kv, "(k LIKE 'rp:%' OR k LIKE 'rx:%') AND v=?", new String[]{ok});
+            ContentValues xv = new ContentValues();
+            xv.put("rk", nk);
+            d4.updateWithOnConflict("react", xv, "rk=?", new String[]{ok}, SQLiteDatabase.CONFLICT_REPLACE);
+        }
+        if (d4.delete("local_msg", "rowid=?", new String[]{Long.toString(rid)}) != 1) {
+            throw new IllegalStateException("error deleting local row " + rid);
+        }
+    }
+
+    /**
+     * Records the receipt state of the row that one wire message id names.
+     * It rewrites the fourth field of the stored row entry and leaves the other three.
+     * A delivered receipt that arrives after a read receipt keeps the read state.
+     * @param m4 the wire message id the receipt names
+     * @param r4 the receipt state, RDLV for delivered or RDSP for read
+     * @return true when a row carried that id, false when lnk never saw it
+     * @throws NumberFormatException when the stored receipt field is not a number
+     * @throws IllegalStateException when the provider doesn't take the tag on an RCS row
+     */
+    boolean ust(String m4, int r4) {
+        String k4 = gv("x:" + m4);
+        if (k4.isEmpty()) {
+            return false;
+        }
+        String[] mt = gv(k4).split(",", 4);
+        String xp = mt.length > 0 ? mt[0] : "";
+        String st = mt.length > 1 ? mt[1] : "";
+        String ur = mt.length > 2 ? mt[2] : "";
+        int rc = mt.length > 3 && !mt[3].isEmpty() ? Integer.parseInt(mt[3]) : RNONE;
+        sv(k4, xp + "," + st + "," + ur + "," + Math.max(rc, r4));
+        mtag(k4);
+        fire();
+        return true;
+    }
+
+    /**
+     * Sets the transport and the send state of a row, and calls the watch listener.
+     * @param k4 the row key
+     * @param x4 the W value, or 0 to keep the transport
+     * @param s4 the S value
+     * @throws IllegalStateException when the row has no entry
+     */
+    void sxs(String k4, int x4, int s4) {
+        String v4 = gv(k4);
+        int c1 = v4.indexOf(',');
+        if (c1 < 0) {
+            throw new IllegalStateException("no row entry for " + k4);
+        }
+        int c2 = v4.indexOf(',', c1 + 1);
+        sv(k4, (x4 == 0 ? v4.substring(0, c1) : Integer.toString(x4)) + "," + s4
+                + (c2 < 0 ? "" : v4.substring(c2)));
+        fire();
+    }
+
+    /**
+     * Stores one reaction, which replaces any earlier reaction of the same sender on that row.
+     * @param key    the row key of the message the reaction targets
+     * @param sender the sender address, empty for this line
+     * @param emoji  the emoji string
+     * @param ts     the reaction time in milliseconds
+     */
+    void setReaction(String key, String sender, String emoji, long ts) {
+        ContentValues cv = new ContentValues();
+        cv.put("rk", key);
+        cv.put("sender", sender);
+        cv.put("emoji", emoji);
+        cv.put("ts", Long.valueOf(ts));
+        getWritableDatabase().replaceOrThrow("react", null, cv);
+        fire();
+    }
+
+    /**
+     * Removes the reaction of one sender from one row.
+     * @param key    the row key of the message
+     * @param sender the sender address, empty for this line
+     * @return the count of rows removed, 0 or 1
+     */
+    int clearReaction(String key, String sender) {
+        int n4 = getWritableDatabase().delete("react", "rk=? AND sender=?", new String[]{key, sender});
+        if (n4 > 0) fire();
+        return n4;
+    }
+
+    /**
+     * Applies one inbound RCS reaction to the row it targets.
+     * The target id is the wire id of the message for a legacy reaction and for a GSMA add.
+     * For a GSMA removal it is the id of the reaction message that added it. Each id of the
+     * reaction message maps to the target row, so a removal finds it and a second pull skips it.
+     * @param tgt    the wire id that the reaction headers name
+     * @param ids    the wire ids of the reaction message itself
+     * @param sender the sender address
+     * @param emoji  the emoji string, ignored for a removal
+     * @param rem    true for a removal
+     * @param ts     the reaction time in milliseconds
+     * @return the row key of the target, or an empty string when no stored row carries tgt
+     */
+    String reactIn(String tgt, String[] ids, String sender, String emoji, boolean rem, long ts) {
+        String key = gv("x:" + tgt);
+        if (key.isEmpty()) return "";
+        if (rem) clearReaction(key, sender);
+        else setReaction(key, sender, emoji, ts);
+        for (String id : ids) {
+            if (!id.isEmpty()) sv("x:" + id, key);
+        }
+        return key;
+    }
+
+    /**
+     * Applies one reaction that arrived as text, such as the SMS text that Crapple's Messages
+     * sends, and marks the text row so the thread view can hide it.
+     * The target is the newest row of the thread whose body equals the quoted text. A quote
+     * that ends in U+2026 matches a body that starts with the text before it.
+     * @param tid    the thread id of the text row
+     * @param rk     the row key of the text row
+     * @param sender the sender address
+     * @param emoji  the emoji string, ignored for a removal
+     * @param quote  the quoted text of the target
+     * @param rem    true for a removal
+     * @param ts     the reaction time in milliseconds
+     * @return the row key of the target, or an empty string when no row matches
+     * @throws SecurityException when the provider denies the read
+     */
+    String reactText(long tid, String rk, String sender, String emoji, String quote, boolean rem,
+            long ts) {
+        boolean cut = quote.endsWith("\u2026");
+        String q4 = cut ? quote.substring(0, quote.length() - 1) : quote;
+        String key = "";
+        Cursor c4 = msgs(tid);
+        try {
+            for (boolean ok = c4.moveToLast(); ok; ok = c4.moveToPrevious()) {
+                String bd = Cid.nz(c4.getString(2));
+                if (rk.equals(c4.getString(10)) || !c4.isNull(12)) continue;
+                if (cut ? bd.startsWith(q4) : bd.equals(q4)) {
+                    key = c4.getString(10);
+                    break;
+                }
+            }
+        } finally {
+            c4.close();
+        }
+        if (key.isEmpty()) return "";
+        sv("rx:" + rk, key);
+        if (rem && clearReaction(key, sender) == 0) fire();
+        else if (!rem) setReaction(key, sender, emoji, ts);
+        return key;
+    }
+
+    /**
+     * Counts the reactions on one row by emoji.
+     * @param key the row key, msgs column rk
+     * @return each emoji and its count, the oldest emoji first, empty when none
+     */
+    java.util.LinkedHashMap<String, Integer> reactions(String key) {
+        java.util.LinkedHashMap<String, Integer> rs = new java.util.LinkedHashMap<>();
+        Cursor c4 = getReadableDatabase().rawQuery("SELECT emoji, COUNT(*) FROM react WHERE rk=? "
+                + "GROUP BY emoji ORDER BY MIN(ts)", new String[]{key});
+        try {
+            while (c4.moveToNext()) rs.put(c4.getString(0), Integer.valueOf(c4.getInt(1)));
+        } finally {
+            c4.close();
+        }
+        return rs;
+    }
+
+    /**
+     * Reads the reaction of this line on one row.
+     * @param key the row key, msgs column rk
+     * @return the emoji, or an empty string when this line did not react
+     */
+    String myReaction(String key) {
+        Cursor c4 = getReadableDatabase().query("react", new String[]{"emoji"},
+                "rk=? AND sender=''", new String[]{key}, null, null, null);
+        try {
+            return c4.moveToFirst() ? Cid.nz(c4.getString(0)) : "";
+        } finally {
+            c4.close();
+        }
+    }
+
+    /**
+     * Stores the reply target of one row and calls the watch listener.
+     * @param key the row key of the reply
+     * @param tgt the row key of the message it answers
+     */
+    void setReplyTo(String key, String tgt) {
+        sv("rp:" + key, tgt);
+        fire();
+    }
+
+    /**
+     * Stores the reply target of one row by the wire id that the reply headers name.
+     * A target that no stored row carries yet stays as a wire id until replyTo resolves it.
+     * Either way the watch listener runs.
+     * @param key the row key of the reply
+     * @param wid the wire id of the message it answers
+     */
+    void setReplyWire(String key, String wid) {
+        String tgt = gv("x:" + wid);
+        if (!tgt.isEmpty()) {
+            setReplyTo(key, tgt);
+            return;
+        }
+        sv("rpw:" + key, wid);
+        fire();
+    }
+
+    /**
+     * Reads the reply target of one row, and resolves a stored wire id once a row carries it.
+     * @param key the row key of the reply
+     * @return the row key of the message it answers, or an empty string when none
+     */
+    String replyTo(String key) {
+        String tgt = gv("rp:" + key);
+        if (!tgt.isEmpty()) return tgt;
+        String wid = gv("rpw:" + key);
+        if (wid.isEmpty()) return "";
+        tgt = gv("x:" + wid);
+        if (tgt.isEmpty()) return "";
+        sv("rp:" + key, tgt);
+        del("rpw:" + key);
+        return tgt;
+    }
+
+    /**
+     * Stores the message that the next send in one thread answers.
+     * @param tid the thread id
+     * @param key the row key of the target, or an empty string to clear it
+     */
+    void setReplyDraft(long tid, String key) {
+        if (key.isEmpty()) del("rq:" + tid);
+        else sv("rq:" + tid, key);
+    }
+
+    /**
+     * Reads the message that the next send in one thread answers.
+     * @param tid the thread id
+     * @return the row key of the target, or an empty string when none
+     */
+    String replyDraft(long tid) {
+        return gv("rq:" + tid);
+    }
+
+    /**
+     * Reads the typing indicator choice of one chat.
+     * @param tid  the thread id
+     * @param send true for the send choice, false for the receive choice
+     * @return "1" for on, "0" for off, or an empty string to follow the global setting
+     */
+    String typingChat(long tid, boolean send) {
+        return gv((send ? "ts:" : "tr:") + tid);
+    }
+
+    /**
+     * Stores the typing indicator choice of one chat.
+     * @param tid  the thread id
+     * @param send true for the send choice, false for the receive choice
+     * @param v    "1" for on, "0" for off, or an empty string to follow the global setting
+     * @throws IllegalArgumentException when v is another value
+     */
+    void setTypingChat(long tid, boolean send, String v) {
+        String k4 = (send ? "ts:" : "tr:") + tid;
+        if (v.isEmpty()) del(k4);
+        else if ("1".equals(v) || "0".equals(v)) sv(k4, v);
+        else throw new IllegalArgumentException("typing choice must be empty, 1 or 0: " + v);
+    }
+
+    /**
+     * Marks every inbound row of one thread read and seen, in the provider and in the local
+     * table. The provider triggers then set the read flag of the thread row.
+     * @param tid the thread id
+     * @return the count of rows changed
+     * @throws SecurityException when the provider refuses the write, as it does for an app
+     *         that is not the default SMS app
+     */
+    int markRead(long tid) {
+        ContentValues cv = new ContentValues();
+        cv.put("read", Integer.valueOf(1));
+        cv.put("seen", Integer.valueOf(1));
+        int n4 = 0;
+        for (long px : mapped(tid)) {
+            String[] a4 = new String[]{Long.toString(px)};
+            n4 += this.cx.getContentResolver().update(Telephony.Sms.CONTENT_URI, cv,
+                    "thread_id=? AND (read=0 OR seen=0)", a4);
+            n4 += this.cx.getContentResolver().update(MM, cv,
+                    "thread_id=? AND (read=0 OR seen=0)", a4);
+        }
+        ContentValues lv = new ContentValues();
+        lv.put("rd", Integer.valueOf(1));
+        n4 += getWritableDatabase().update("local_msg", lv, "tid=? AND rd=0",
+                new String[]{Long.toString(tid)});
+        if (n4 > 0) fire();
+        return n4;
+    }
+
+    /**
+     * Deletes one message and the local data that names it.
+     * @param key the row key: m: and the SMS id, n: and the MMS id, or l: and the local rowid
+     * @return the count of message rows deleted, 0 when the row was gone
+     * @throws IllegalArgumentException when the key has another form
+     * @throws SecurityException        when the provider refuses the delete, as it does for an app
+     *         that is not the default SMS app
+     */
+    int delete(String key) {
+        if (!key.matches("[mnl]:[0-9]+")) throw new IllegalArgumentException("not a row key: " + key);
+        long id = Long.parseLong(key.substring(2));
+        int n4;
+        if (key.startsWith("m:")) {
+            n4 = this.cx.getContentResolver().delete(
+                    android.content.ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id), null, null);
+        } else if (key.startsWith("n:")) {
+            n4 = this.cx.getContentResolver().delete(
+                    android.content.ContentUris.withAppendedId(MM, id), null, null);
+        } else {
+            n4 = getWritableDatabase().delete("local_msg", "rowid=?", new String[]{Long.toString(id)});
+        }
+        SQLiteDatabase d4 = getWritableDatabase();
+        d4.delete("kv", "k IN (?,?,?,?,?,?) OR (k LIKE 'x:%' AND v=?)", new String[]{key,
+                "w:" + key, "rp:" + key, "rpw:" + key, "rx:" + key,
+                key.startsWith("m:") ? "t:" + id : key.startsWith("n:") ? "t:n" + id : key, key});
+        d4.delete("react", "rk=?", new String[]{key});
+        fire();
+        return n4;
+    }
+
+    /**
+     * Names one receipt state for the user interface.
+     * @param r4 the receipt state
+     * @return "delivered", "read", or an empty string when no receipt arrived
+     */
+    static String rnm(int r4) {
+        return r4 == RDLV ? "delivered" : r4 == RDSP ? "read" : "";
+    }
+
+    /**
+     * Reads one key value row.
+     * @param k4 the key
+     * @return the value, or an empty string when the key is absent
+     */
+    String gv(String k4) {
+        Cursor c4 = getReadableDatabase().query("kv", new String[]{"v"},
+                "k=?", new String[]{k4}, null, null, null);
+        try {
+            return c4.moveToFirst() ? Cid.nz(c4.getString(0)) : "";
+        } finally {
+            c4.close();
+        }
+    }
+
+    /**
+     * Lists the key value rows whose key starts with one prefix.
+     * @param pf the key prefix
+     * @return one "key = value" line per row, oldest key first
+     */
+    String kvd(String pf) {
+        Cursor c4 = getReadableDatabase().query("kv", new String[]{"k", "v"},
+                "k like ?", new String[]{pf + "%"}, null, null, "k");
+        StringBuilder sb = new StringBuilder();
+        try {
+            while (c4.moveToNext()) {
+                sb.append(c4.getString(0)).append(" = ").append(Cid.nz(c4.getString(1)))
+                        .append('\n');
+            }
+        } finally {
+            c4.close();
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Reads the key value rows under a prefix.
+     * @param pf the key prefix
+     * @return the rows, key to value, sorted by key
+     */
+    /**
+     * Reads a set of key value rows in batched queries.
+     * @param ks the keys
+     * @return the rows that exist, key to value
+     */
+    java.util.HashMap<String, String> kvs(java.util.List<String> ks) {
+        java.util.HashMap<String, String> m4 = new java.util.HashMap<>();
+        SQLiteDatabase d4 = getReadableDatabase();
+        for (int of = 0; of < ks.size(); of += 900) {
+            java.util.List<String> pt = ks.subList(of, Math.min(ks.size(), of + 900));
+            StringBuilder sb = new StringBuilder("k IN (");
+            for (int n = 0; n < pt.size(); n++) sb.append(n == 0 ? "?" : ",?");
+            sb.append(')');
+            try (Cursor c4 = d4.query("kv", new String[]{"k", "v"}, sb.toString(),
+                    pt.toArray(new String[0]), null, null, null)) {
+                while (c4.moveToNext()) m4.put(c4.getString(0), Cid.nz(c4.getString(1)));
+            }
+        }
+        return m4;
+    }
+
+    java.util.Map<String, String> kvm(String pf) {
+        Cursor c4 = getReadableDatabase().query("kv", new String[]{"k", "v"},
+                "k like ?", new String[]{pf + "%"}, null, null, "k");
+        java.util.LinkedHashMap<String, String> m4 = new java.util.LinkedHashMap<>();
+        try {
+            while (c4.moveToNext()) {
+                m4.put(c4.getString(0), Cid.nz(c4.getString(1)));
+            }
+        } finally {
+            c4.close();
+        }
+        return m4;
+    }
+
+    /**
+     * Tags each provider thread that holds an RCS sign-in code text as a code chat, once per app data.
+     * @throws SecurityException when the provider denies the SMS read
+     */
+    void vcs() {
+        if ("1".equals(gv("vcseed"))) return;
+        Cursor c4 = cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
+                new String[]{"thread_id", "body"}, "body LIKE ?",
+                new String[]{"%is your Messages verification code%"}, null);
+        if (c4 == null) throw new IllegalStateException("error reading sms rows: no cursor");
+        try {
+            while (c4.moveToNext()) {
+                if (RcsKeep.OTP.matcher(Cid.nz(c4.getString(1))).matches()) sv("vc:" + c4.getLong(0), "1");
+            }
+        } finally {
+            c4.close();
+        }
+        sv("vcseed", "1");
+    }
+
+    /**
+     * Writes one key value row, replacing any earlier value.
+     * @param k4 the key
+     * @param v4 the value
+     */
+    void sv(String k4, String v4) {
+        ContentValues cv = new ContentValues();
+        cv.put("k", k4);
+        cv.put("v", v4);
+        getWritableDatabase().replaceOrThrow("kv", null, cv);
+    }
+
+    /**
+     * Reads one key value row as an integer.
+     * @param k4 the key
+     * @param d4 the value to use when the key is absent / invalid
+     * @return the stored integer, or {@code d4}
+     */
+    int gi(String k4, int d4) {
+        return pint(gv(k4), d4, k4);
+    }
+
+    /**
+     * Parses a stored integer (an invalid one gets logged).
+     * @param s4 the text, null / empty for none
+     * @param d4 the value to use when the text is absent / invalid
+     * @param wh what the text belongs to, for the log line
+     * @return the number, or {@code d4}
+     */
+    static int pint(String s4, int d4, String wh) {
+        if (s4 == null || s4.isEmpty()) return d4;
+        try {
+            return Integer.parseInt(s4);
+        } catch (NumberFormatException e4) {
+            RcsClient.p("store: " + wh + " has an invalid number: " + e4);
+            return d4;
+        }
+    }
+
+    /**
+     * Reads one key value row as raw bytes.
+     * The end to end encryption state lives here, so a missing key must read as null
+     * rather than as an empty array, because an empty key is not the same as no key.
+     * @param k4 the key
+     * @return the decoded bytes, or null when the key is absent
+     */
+    byte[] gb(String k4) {
+        String s4 = gv(k4);
+        return s4.isEmpty() ? null : Base64.decode(s4, Base64.NO_WRAP);
+    }
+
+    /**
+     * Writes one key value row as raw bytes.
+     * @param k4 the key
+     * @param v4 the bytes
+     */
+    void sb(String k4, byte[] v4) {
+        sv(k4, Base64.encodeToString(v4, Base64.NO_WRAP));
+    }
+
+    /**
+     * Removes one key value row.
+     * @param k4 the key
+     */
+    void del(String k4) {
+        getWritableDatabase().delete("kv", "k=?", new String[]{k4});
+    }
+
+    /**
+     * Names a transport mode for the user interface.
+     * @param v4 one of AUTO, SMSMMS, RCS or E2EE
+     * @return the label, or the raw number when it sits outside the set
+     */
+    static String xnm(int v4) {
+        return v4 >= 0 && v4 < XN.length ? XN[v4] : Integer.toString(v4);
+    }
+
+    /**
+     * Names a forced encryption pathway for the user interface.
+     * @param v4 one of PNONE, PMLS or PETF
+     * @return the label, or the raw number when it sits outside the set
+     */
+    static String pnm(int v4) {
+        return v4 >= 0 && v4 < PN.length ? PN[v4] : Integer.toString(v4);
+    }
+
+    /**
+     * Names the wire transport that carried one message.
+     * @param v4 one of the W values
+     * @return the label, or the raw number when it sits outside the set
+     */
+    static String wnm(int v4) {
+        return v4 >= 0 && v4 < WN.length ? WN[v4] : Integer.toString(v4);
+    }
+
+    /** A chat folder w/ its added and left-out chats. */
+    static final class Fol {
+        long id;
+        String nm = "";
+        int pos;
+        int ty;
+        boolean unr;
+        int al;
+        int qs = 1320;
+        int qe = 420;
+        boolean qon;
+        String wd = "";
+        long mu;
+        int gen;
+        final HashSet<Long> inc = new HashSet<>();
+        final HashSet<Long> exc = new HashSet<>();
+        private String pw;
+        private java.util.regex.Pattern pt;
+
+        /**
+         * Copies the folder.
+         * @return the copy
+         */
+        Fol copy() {
+            Fol f4 = new Fol();
+            f4.id = id;
+            f4.nm = nm;
+            f4.pos = pos;
+            f4.ty = ty;
+            f4.unr = unr;
+            f4.al = al;
+            f4.qs = qs;
+            f4.qe = qe;
+            f4.qon = qon;
+            f4.wd = wd;
+            f4.mu = mu;
+            f4.gen = gen;
+            f4.inc.addAll(inc);
+            f4.exc.addAll(exc);
+            return f4;
+        }
+
+        /**
+         * Checks whether a chat sits in the folder.
+         * @param k4 the type bits of the chat, from {@link Fs#kind}
+         * @param t4 the thread id
+         * @param uc the unread count of the chat
+         * @return true when the chat shows in the folder
+         */
+        boolean has(int k4, long t4, int uc) {
+            if (exc.contains(t4) || unr && uc == 0) return false;
+            return inc.contains(t4) || (ty & k4) != 0;
+        }
+
+        /**
+         * Gives the id of the notification channel for the folder.
+         * @param q true for the silent channel
+         * @return the channel id
+         */
+        String chn(boolean q) {
+            return "f" + id + "-" + gen + (q ? "-q" : "");
+        }
+
+        /**
+         * Checks whether a time sits in the quiet hours.
+         * @param ts the time in ms
+         * @return true when quiet hours are on and the time sits in them
+         */
+        boolean quiet(long ts) {
+            if (!qon) return false;
+            java.util.Calendar c4 = java.util.Calendar.getInstance();
+            c4.setTimeInMillis(ts);
+            int m4 = c4.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c4.get(java.util.Calendar.MINUTE);
+            return qs < qe ? m4 >= qs && m4 < qe : m4 >= qs || m4 < qe;
+        }
+
+        /**
+         * Checks a text for one of the always alert words (case-insensitive whole words).
+         * @param bd the message text, null for none
+         * @return true when the text holds a word
+         */
+        boolean word(String bd) {
+            if (bd == null) return false;
+            java.util.regex.Pattern p4 = pat();
+            return p4 != null && p4.matcher(bd).find();
+        }
+
+        /**
+         * Gives the compiled alert word pattern, rebuilt when {@code wd} changes.
+         * @return the pattern, or null when the folder has no words
+         */
+        private synchronized java.util.regex.Pattern pat() {
+            if (!wd.equals(pw)) {
+                StringBuilder sb = new StringBuilder();
+                for (String w4 : wd.split(",")) {
+                    String s4 = w4.trim();
+                    if (s4.isEmpty()) continue;
+                    if (sb.length() > 0) sb.append('|');
+                    sb.append(java.util.regex.Pattern.quote(s4));
+                }
+                pt = sb.length() == 0 ? null : java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}])(?:"
+                        + sb + ")(?![\\p{L}\\p{N}])",
+                        java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+                pw = wd;
+            }
+            return pt;
+        }
+    }
+
+    /** A snapshot of the folders and the chat tags that folder matching reads. */
+    static final class Fs {
+        final ArrayList<Fol> fs;
+        final long now = System.currentTimeMillis();
+        private final java.util.Map<String, String> vc;
+        private final java.util.Map<String, String> mu;
+        private final java.util.Map<String, String> md;
+        private final java.util.Map<String, String> fp;
+        private final java.util.Map<String, String> lc;
+
+        /**
+         * Reads the folders and the tags.
+         * @param d4 the store
+         */
+        Fs(Db d4) {
+            fs = d4.fols();
+            vc = d4.kvm("vc:");
+            mu = d4.kvm("mu:");
+            md = d4.kvm("md:");
+            fp = d4.kvm("fp:");
+            lc = d4.kvm("lc:");
+        }
+
+        /**
+         * Checks whether a folder uses a type that needs a contacts lookup.
+         * @return true when a folder has Saved contacts / Unknown senders on
+         */
+        boolean ctc() {
+            for (Fol f4 : fs) if ((f4.ty & 12) != 0) return true;
+            return false;
+        }
+
+        /**
+         * Gives the folder type bits a chat matches.
+         * @param t4 the thread id
+         * @param gp true for a group
+         * @param pe the member addresses
+         * @param kn 1 when the other person is a saved contact, 0 when not, -1 when unknown (no contacts perm)
+         * @return {@code 1 << k} for each type {@code k} from {@code FTN}, plus {@code TVC} for a code chat
+         */
+        int kind(long t4, boolean gp, String[] pe, int kn) {
+            String k = Long.toString(t4);
+            boolean l4 = "1".equals(lc.get("lc:" + k));
+            String m = md.get("md:" + k);
+            String f = fp.get("fp:" + k);
+            int m4 = pint(m, l4 ? E2EE : AUTO, "md:" + k);
+            int f4 = pint(f, l4 ? PMLS : PNONE, "fp:" + k);
+            boolean e2 = m4 == E2EE || m4 != SMSMMS && f4 != PNONE;
+            int r4 = gp ? 2 : 1;
+            if (!gp && pe.length == 1) {
+                String a = pe[0].replaceAll("[\\s().-]", "");
+                boolean sc = a.matches("[0-9]{3,8}") || pe[0].matches(".*[A-Za-z].*");
+                if (kn == 1) r4 |= 4;
+                else if (kn == 0 && !sc && a.matches("\\+?[0-9]+")) r4 |= 8;
+                if (sc) r4 |= 16;
+            }
+            r4 |= e2 || m4 == RCS ? 32 : 64;
+            if (e2) r4 |= 128;
+            if (muo(lv(mu.get("mu:" + k)), now)) r4 |= TMU;
+            if ("1".equals(vc.get("vc:" + k))) r4 |= TVC;
+            return r4;
+        }
+
+        /**
+         * Finds the first folder in bar order that holds a chat.
+         * @param k4 the type bits of the chat
+         * @param t4 the thread id
+         * @param uc the unread count of the chat
+         * @return the folder, or null when no folder holds the chat
+         */
+        Fol first(int k4, long t4, int uc) {
+            for (Fol f4 : fs) if (f4.has(k4, t4, uc)) return f4;
+            return null;
+        }
+    }
+
+    /**
+     * Lists the folders in bar order, the code folder last.
+     * @return the folders w/ their chat lists
+     */
+    ArrayList<Fol> fols() {
+        ArrayList<Fol> r4 = new ArrayList<>();
+        java.util.HashMap<Long, Fol> m4 = new java.util.HashMap<>();
+        SQLiteDatabase d4 = getReadableDatabase();
+        try (Cursor c4 = d4.rawQuery("SELECT id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen FROM fold ORDER BY id = " + FCODE + ", pos, id", null)) {
+            while (c4.moveToNext()) {
+                Fol f4 = new Fol();
+                f4.id = c4.getLong(0);
+                f4.nm = Cid.nz(c4.getString(1));
+                f4.pos = c4.getInt(2);
+                f4.ty = c4.getInt(3);
+                f4.unr = c4.getInt(4) != 0;
+                f4.al = c4.getInt(5);
+                f4.qs = c4.getInt(6);
+                f4.qe = c4.getInt(7);
+                f4.qon = c4.getInt(8) != 0;
+                f4.wd = Cid.nz(c4.getString(9));
+                f4.mu = c4.getLong(10);
+                f4.gen = c4.getInt(11);
+                r4.add(f4);
+                m4.put(f4.id, f4);
+            }
+        }
+        try (Cursor c4 = d4.rawQuery("SELECT fid, tid, inc FROM fmem", null)) {
+            while (c4.moveToNext()) {
+                Fol f4 = m4.get(c4.getLong(0));
+                if (f4 == null) {
+                    RcsClient.p("store: skipped fmem row of gone folder " + c4.getLong(0));
+                    continue;
+                }
+                (c4.getInt(2) == 1 ? f4.inc : f4.exc).add(c4.getLong(1));
+            }
+        }
+        return r4;
+    }
+
+    /**
+     * Reads a folder.
+     * @param id the folder id
+     * @return the folder, or null when it's gone
+     */
+    Fol fol(long id) {
+        for (Fol f4 : fols()) if (f4.id == id) return f4;
+        return null;
+    }
+
+    /**
+     * Writes a folder and its chat lists. A folder w/ id 0 gets a new id, the last bar spot, and a new gen.
+     * @param f4 the folder, which gets its id, pos, and gen set when it's new
+     * @throws android.database.SQLException when the write fails
+     */
+    void fput(Fol f4) {
+        SQLiteDatabase d4 = getWritableDatabase();
+        d4.beginTransaction();
+        try {
+            if (f4.id == 0) {
+                f4.pos = (int) android.database.DatabaseUtils.longForQuery(d4,
+                        "SELECT COALESCE(MAX(pos), -1) + 1 FROM fold WHERE id != " + FCODE, null);
+                f4.gen = gi("fgen", 0) + 1;
+                sv("fgen", Integer.toString(f4.gen));
+            }
+            ContentValues cv = new ContentValues();
+            if (f4.id != 0) cv.put("id", f4.id);
+            cv.put("nm", f4.nm);
+            cv.put("pos", f4.pos);
+            cv.put("ty", f4.ty);
+            cv.put("unr", f4.unr ? 1 : 0);
+            cv.put("al", f4.al);
+            cv.put("qs", f4.qs);
+            cv.put("qe", f4.qe);
+            cv.put("qon", f4.qon ? 1 : 0);
+            cv.put("wd", f4.wd);
+            cv.put("mu", f4.mu);
+            cv.put("gen", f4.gen);
+            long r4 = d4.insertWithOnConflict("fold", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            if (r4 == -1) throw new android.database.SQLException("error writing folder " + f4.nm);
+            String[] a4 = {Long.toString(r4)};
+            d4.delete("fmem", "fid=?", a4);
+            for (int n4 = 0; n4 < 2; n4++) {
+                for (Long t4 : n4 == 1 ? f4.inc : f4.exc) {
+                    ContentValues mv = new ContentValues();
+                    mv.put("fid", r4);
+                    mv.put("tid", t4);
+                    mv.put("inc", n4);
+                    d4.insertOrThrow("fmem", null, mv);
+                }
+            }
+            d4.setTransactionSuccessful();
+            f4.id = r4;
+        } finally {
+            d4.endTransaction();
+        }
+    }
+
+    /**
+     * Deletes a folder w/ its chat lists.
+     * @param id the folder id
+     */
+    void fdel(long id) {
+        String[] a4 = {Long.toString(id)};
+        SQLiteDatabase d4 = getWritableDatabase();
+        d4.beginTransaction();
+        try {
+            d4.delete("fmem", "fid=?", a4);
+            d4.delete("fold", "id=?", a4);
+            d4.setTransactionSuccessful();
+        } finally {
+            d4.endTransaction();
+        }
+    }
+
+    /**
+     * Moves a user folder a spot in the bar.
+     * @param id the folder id
+     * @param dr -1 for left / up, 1 for right / down
+     * @throws IndexOutOfBoundsException when the folder sits at that end / is gone
+     */
+    void fmov(long id, int dr) {
+        ArrayList<Fol> ls = fols();
+        ls.removeIf(f4 -> f4.id == FCODE);
+        int k4 = -1;
+        for (int n4 = 0; n4 < ls.size(); n4++) if (ls.get(n4).id == id) k4 = n4;
+        Collections.swap(ls, k4, k4 + dr);
+        SQLiteDatabase d4 = getWritableDatabase();
+        d4.beginTransaction();
+        try {
+            for (int n4 = 0; n4 < ls.size(); n4++) {
+                ContentValues cv = new ContentValues();
+                cv.put("pos", n4);
+                d4.update("fold", cv, "id=?", new String[]{Long.toString(ls.get(n4).id)});
+            }
+            d4.setTransactionSuccessful();
+        } finally {
+            d4.endTransaction();
+        }
+    }
+
+    /**
+     * Reads the mute of a chat.
+     * @param t4 the thread id
+     * @return 0 for none, -1 for until it's turned back on, else the end time in ms
+     */
+    long cmu(long t4) {
+        return lv(gv("mu:" + t4));
+    }
+
+    /**
+     * Writes the mute of a chat.
+     * @param t4 the thread id
+     * @param v4 0 for none, -1 for until it's turned back on, else the end time in ms
+     */
+    void scmu(long t4, long v4) {
+        if (v4 == 0) del("mu:" + t4);
+        else sv("mu:" + t4, Long.toString(v4));
+    }
+
+    /**
+     * Reads a stored mute value.
+     * @param s4 the stored text, null / empty for none
+     * @return the value, 0 for none / an invalid value (which gets logged)
+     */
+    static long lv(String s4) {
+        if (s4 == null || s4.isEmpty()) return 0;
+        try {
+            return Long.parseLong(s4);
+        } catch (NumberFormatException e4) {
+            RcsClient.p("store: mute value has an invalid number: " + e4);
+            return 0;
+        }
+    }
+
+    /**
+     * Checks whether a mute value is on at a time.
+     * @param v4 0 for none, -1 for until it's turned back on, else the end time in ms
+     * @param ts the time in ms
+     * @return true when muted
+     */
+    static boolean muo(long v4, long ts) {
+        return v4 == -1 || v4 > ts;
+    }
+}

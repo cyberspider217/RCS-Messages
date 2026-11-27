@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.content.Context;
+import android.content.Intent;
+import android.provider.Telephony;
+import android.telephony.SmsMessage;
+import android.telephony.SubscriptionManager;
+
+/**
+ * Handles an incoming SMS_DELIVER broadcast for the default SMS app.
+ * Main.SmsRx calls receive and nothing else.
+ */
+final class SmsIn {
+    /**
+     * Not instantiable.
+     */
+    private SmsIn() {
+    }
+
+    /**
+     * Stores an incoming SMS in the system provider, hands it to the RCS keeper and posts
+     * its notification (skipped for RCS verification codes, which tag the chat as a code chat).
+     * @param cx the receiver context
+     * @param it the SMS_DELIVER intent
+     * @throws IllegalStateException when the provider refuses the insert
+     */
+    static void receive(Context cx, Intent it) {
+        SmsMessage[] m4 = Telephony.Sms.Intents.getMessagesFromIntent(it);
+        if (m4 == null) {
+            RcsClient.p("sms_deliver received with no pdus");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        String ad = "?";
+        boolean got = false;
+        for (SmsMessage s4 : m4) {
+            if (s4 == null) {
+                continue;
+            }
+            RcsClient.p("sms_deliver from " + s4.getOriginatingAddress()
+                    + " at " + s4.getTimestampMillis());
+            if (s4.getMessageBody() != null) {
+                sb.append(s4.getMessageBody());
+            }
+            if (!got && s4.getOriginatingAddress() != null) {
+                ad = s4.getOriginatingAddress();
+                got = true;
+            }
+        }
+        String bd = sb.toString();
+        RcsClient.p("sms_deliver body " + bd);
+        long ts = System.currentTimeMillis();
+        Db d4 = Db.one(cx);
+        long th = d4.tid(ad, 0);
+        int sn4 = it.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+        if (sn4 >= 0) {
+            d4.ssb(th, sn4);
+        }
+        String id = d4.add(th, 0, bd, ts, Db.WSMS, 0, null, null, null);
+        String[] rx = Tgm.smsReaction(bd);
+        if (rx != null) d4.reactText(th, id, ad, rx[0], rx[1], "1".equals(rx[2]), ts);
+        boolean kp = RcsKeep.onSms(cx, ad, bd, sn4);
+        if (kp) d4.sv("vc:" + th, "1");
+        if (!kp) Notify.message(cx, th, ad, bd, ts, id);
+    }
+}

@@ -1,0 +1,709 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 oddbyte
+package dev.oddbyte.jivingjibe;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Base64;
+import android.util.Xml;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.UUID;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
+
+/**
+ * Runs the RCS autoconfiguration (ACS) exchange against the operator server.
+ */
+final class Acs {
+    static final String METH = "goog-droidguard";
+    static final String MUPI = "goog-mls-upi";
+    static final String MREF = "goog-mls-config-refresh";
+    static final String PLBL = "MLS 1.0 ACS_Participant_Key_Proof";
+    static final long HKDS = 2L;
+    private final Context ctx;
+    private final Http h;
+    private final String host;
+    private String mtk;
+    private final String sid = UUID.randomUUID().toString();
+    private final Tel t;
+
+    /**
+     * Creates an ACS client.
+     * @param http    the http client
+     * @param tel     the telephony values
+     * @param str     the ACS host
+     * @param context the context
+     */
+    Acs(Http http, Tel tel, String str, Context context) {
+        this.h = http;
+        this.t = tel;
+        this.host = str;
+        this.ctx = context;
+    }
+
+    static final String[] RUNG = {"no auth", "imsi", "msisdn", "attestation", "msisdn token", "temp token"};
+    static final int ATT = 3;
+    static final int UPI = 4;
+    static final int TTK = 5;
+    static final int REFR = 6;
+    static final int RFA = 7;
+    private int rung;
+    private String rtk = "";
+    private String non = "";
+    private String rvr = "1";
+    private String dgt;
+    private String iid2;
+    private String st = "0";
+
+    /**
+     * Walks the auth rungs until the server answers w/ a full configuration.
+     * @param str  the as_temp_token (ts43 temp token), or null
+     * @param str2 the msisdn token, or null
+     * @param z    true to allow the droidguard routes
+     * @return the best configuration seen, or null when no rung got an answer
+     * @throws IOException when the transport fails
+     */
+    Cfg run(String str, String str2, boolean z) throws IOException {
+        this.mtk = str2;
+        SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
+        this.rtk = sp.getString(pky("acs_tok"), "");
+        this.rvr = sp.getString(pky("acs_ver"), "1");
+        Http.Rsp rsp = this.h.get("http://" + this.host + "/", pe());
+        RcsClient.blk("rcc.14 unsecured probe", rsp.head());
+        if (rsp.code == 511) {
+            RcsClient.p("probe answered 511, section 2.5.2 case " + (rsp.hd("set-cookie") == null ? "b, no cookie" : "c, cookie set"));
+        }
+        Cfg cfgSeen = rfr(str, z);
+        if (cfgSeen != null && full(cfgSeen)) {
+            return cfgSeen;
+        }
+        for (int n4 = 0; n4 < RUNG.length; n4++) {
+            if ((n4 == ATT || n4 == UPI) && !z) {
+                RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " needs droidguard, dg=0 skips it");
+                continue;
+            }
+            this.rung = n4;
+            RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4]);
+            Cfg cfg = once(str, z);
+            if (cfg == null) {
+                continue;
+            }
+            cfgSeen = cfg;
+            if (full(cfg)) {
+                RcsClient.p("rcc.14: rung " + RUNG[n4] + " answered version " + cfg.pick(Cfg.VKEY));
+                if (z && cfg.pick(Cfg.MKEY) == null) {
+                    this.rtk = sp.getString(pky("acs_tok"), "");
+                    this.rvr = sp.getString(pky("acs_ver"), "1");
+                    RcsClient.p("rcc.14: this configuration carries no mls proof, running the refresh pair");
+                    Cfg c5 = rfr(str, z);
+                    if (c5 != null && full(c5)) {
+                        return c5;
+                    }
+                }
+                return cfg;
+            }
+            RcsClient.p("rcc.14: rung " + RUNG[n4] + " carried no configuration, climbing");
+        }
+        return cfgSeen;
+    }
+
+    /**
+     * Runs the refresh rung(s) w/ the stored provisioning token.
+     * @param str the as_temp_token, or null
+     * @param z   true to send the refresh attestation request first
+     * @return the configuration the server sent, or null when there's no stored token
+     * @throws IOException when the transport fails
+     */
+    Cfg rfr(String str, boolean z) throws IOException {
+        if (this.rtk.isEmpty()) {
+            return null;
+        }
+        if (z) {
+            this.rung = RFA;
+            RcsClient.p("rcc.14: rung " + RFA + ", refresh attestation, advertising " + MREF);
+            once(str, z);
+        }
+        this.rung = REFR;
+        RcsClient.p("rcc.14: rung " + REFR + ", refresh, vers " + this.rvr + ", token " + this.rtk.length() + " chars");
+        Cfg c4 = once(str, z);
+        if (c4 != null && full(c4)) {
+            RcsClient.p("rcc.14: rung refresh answered version " + c4.pick(Cfg.VKEY));
+            return c4;
+        }
+        RcsClient.p("rcc.14: rung refresh carried no configuration, climbing");
+        return c4;
+    }
+
+    /**
+     * Sends the ACS request Bugle sends when the user turns RCS off (doer.c, elwd.e).
+     *
+     * @param s4 the rcs_state value, -4 for RCS off in the settings
+     * @return the answer code, version, and validity
+     * @throws IOException           when the transport fails
+     * @throws IllegalStateException when this line has no config token
+     */
+    String off(String s4) throws IOException {
+        SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
+        this.rtk = sp.getString(pky("acs_tok"), "");
+        this.rvr = sp.getString(pky("acs_ver"), "1");
+        if (this.rtk.isEmpty()) {
+            throw new IllegalStateException("no config token for " + this.t.msis);
+        }
+        this.rung = REFR;
+        this.st = s4;
+        RcsClient.p("rcc.14: rcs_state " + s4 + ", vers " + this.rvr + ", token " + this.rtk.length() + " chars");
+        try {
+            Cfg c4 = once(null, false);
+            if (c4 == null) {
+                return "rcs_state " + s4 + " sent, no configuration came back";
+            }
+            return "rcs_state " + s4 + " sent, version " + Cid.nz(c4.pick(Cfg.VKEY))
+                    + ", validity " + Cid.nz(c4.pick(Cfg.WKEY)) + ", " + c4.m.size() + " values";
+        } finally {
+            this.st = "0";
+        }
+    }
+
+    /**
+     * Checks that a configuration carries a usable version and more than the version/validity pair.
+     * @param cfg the configuration to check
+     * @return true when the config is full
+     */
+    static boolean full(Cfg cfg) {
+        String v4 = cfg.pick(Cfg.VKEY);
+        return v4 != null && !v4.isEmpty() && !"0".equals(v4) && v4.charAt(0) != '-' && cfg.m.size() > 2;
+    }
+
+    /**
+     * Picks the request path for the current rung.
+     * @return {@code /provision} for the msisdn token and temp token rungs, else {@code /}
+     */
+    String pth() {
+        return (this.rung == UPI || this.rung == TTK) ? "/provision" : "/";
+    }
+
+    /**
+     * Sends one config request for the current rung and handles the answer.
+     * @param str the as_temp_token, or null
+     * @param z   true to allow the droidguard routes
+     * @return the parsed configuration, or null when the rung got no configuration
+     * @throws IOException when the transport fails / the server asks for an unsupported auth method
+     */
+    Cfg once(String str, boolean z) throws IOException {
+        if (this.iid2 == null) {
+            this.iid2 = RcsClient.NOIID ? "" : new Cid(this.ctx).aiid(this.h);
+        }
+        LinkedHashMap<String, String> hd4 = pe();
+        hd4.put("rcs_engine_session_id", this.sid);
+        String strTok = RcsClient.MTK.isEmpty() ? this.mtk : RcsClient.MTK;
+        if ((this.rung == UPI || this.rung == TTK) && strTok != null && !strTok.isEmpty()) {
+            hd4.put("rcs_msisdn_token", strTok);
+            RcsClient.p("rcc.14: rcs_msisdn_token header attached, " + strTok.length() + " chars");
+        }
+        if (this.rung == TTK && str != null && !str.isEmpty()) {
+            hd4.put("as_temp_token", str);
+            RcsClient.p("rcc.14: as_temp_token (ts43 temp token) attached, " + str.length() + " chars");
+        }
+        String strGid = RcsClient.NOIID ? null : new Cid(this.ctx).get("iid");
+        if (strGid != null && !strGid.isEmpty()) {
+            hd4.put("gmscore_instance_id_token", strGid);
+            RcsClient.p("rcc.14: gmscore_instance_id_token header attached, " + strGid.length() + " chars");
+        }
+        hd4.put("supported_provisioning_types", RcsClient.SPT);
+        RcsClient.p("rcc.14: supported_provisioning_types header = \"" + RcsClient.SPT + "\"");
+        String tik = tik();
+        if (tik != null) {
+            hd4.put("tachyon_identity_key", tik);
+            RcsClient.p("rcc.14: tachyon_identity_key header attached, " + tik.length() + " chars");
+        }
+        if (!RcsClient.DGH.isEmpty() && this.rung != ATT && this.rung != RFA && this.rung != UPI) {
+            if (this.dgt == null) {
+                this.dgt = "auto".equals(RcsClient.DGH) ? Base64.encodeToString(new Dg(this.ctx).tok(this.mtk).run(null, this.sid, str, this.t), 11) : RcsClient.DGH;
+                RcsClient.p("rcc.14: Droid-Guard header " + this.dgt.length() + " chars");
+            }
+            hd4.put("Droid-Guard", this.dgt);
+            hd4.put("Droid-Guard-Salt", this.sid);
+            if (!RcsClient.CK.isEmpty()) {
+                hd4.put("Cookie", RcsClient.CK);
+            }
+        }
+        LinkedHashMap<String, String> hh4 = hd4;
+        boolean zUpi = (this.rung == UPI || this.rung == REFR) && !this.non.isEmpty() && strTok != null && !strTok.isEmpty();
+        String base = "https://" + this.host + pth() + "?"
+                + Http.qs(pars(str, false)) + (zUpi ? mpar(this.non) : "");
+        String str3 = base;
+        byte[] bod4 = new byte[0];
+        String strCty = null;
+        if (zUpi) {
+            bod4 = ubod(str, strTok);
+            strCty = "text/plain";
+        }
+        boolean pst = zUpi || this.rung == UPI || this.rung == TTK;
+        Http.Rsp rs4 = pst
+            ? this.h.post(str3, hh4, bod4, strCty)
+            : this.h.get(str3, hh4);
+        RcsClient.blk("rcc.14 config request", str3);
+        RcsClient.blk("rcc.14 config answer", rs4.head());
+        RcsClient.blk("rcc.14 config body", rs4.text());
+        if (zUpi) {
+            this.non = "";
+            RcsClient.p("upi: the nonce is single use, cleared");
+        }
+        if (this.rung == ATT || this.rung == RFA) {
+            if (rs4.code == 200 && cla(rs4.text())) {
+                this.non = nce(rs4.text());
+                RcsClient.p("attestation: held the nonce, " + this.non.length() + " chars, next rung "
+                        + (this.rung == RFA ? "refresh" : "msisdn token"));
+                return null;
+            }
+            if (this.rung == ATT) {
+                RcsClient.p("attestation request answered " + rs4.code + " " + rs4.why
+                        + " and carried no client authenticity document");
+                return null;
+            }
+        }
+        if (rs4.code == 426) {
+            if (!z) {
+                throw new IOException("server demands a client authenticity method and the droidguard route is switched off");
+            }
+            RcsClient.p("426 upgrade required, advertising " + RcsClient.AMETH);
+            base = "https://" + this.host + pth() + "?" + Http.qs(pars(str, true));
+            str3 = base;
+            rs4 = pst ? this.h.post(str3, hh4, bod4, strCty) : this.h.get(str3, hh4);
+            RcsClient.blk("rcc.14 advertised request", str3);
+            RcsClient.blk("rcc.14 advertised answer", rs4.head());
+            RcsClient.blk("rcc.14 advertised body", rs4.text());
+        }
+        String strText = rs4.text();
+        if (rs4.code == 200 && cla(strText)) {
+            Http.Rsp rspAtt = clau(base, strText, str, z, hh4);
+            if (rspAtt == null) {
+                RcsClient.p("rcc.14: rung " + this.rung + " drew a upi challenge, climbing to the msisdn token rung");
+                return null;
+            }
+            rs4 = rspAtt;
+            RcsClient.blk("rcc.14 attested answer", rs4.head());
+            RcsClient.blk("rcc.14 attested body", rs4.text());
+            strText = rs4.text();
+        }
+        if (rs4.code != 200) {
+            RcsClient.p("autoconfiguration answered " + rs4.code + " " + rs4.why);
+            return null;
+        }
+        if (strText.trim().isEmpty()) {
+            RcsClient.p("autoconfiguration answered 200 with an empty body");
+            return null;
+        }
+        Cfg cfgXml = strText.trim().startsWith("<") ? Cfg.xml(strText) : Cfg.json(strText);
+        String strPick = cfgXml.pick(Cfg.VKEY);
+        if (strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-') {
+            if (RcsClient.LOGS) {
+                try {
+                    java.io.File f4 = new java.io.File(this.ctx.getExternalFilesDir(null), "cfg.xml");
+                    try (java.io.FileOutputStream o4 = new java.io.FileOutputStream(f4)) {
+                        o4.write(strText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    RcsClient.p("acs: dumped version " + strPick + " config to " + f4);
+                } catch (java.io.IOException e4) {
+                    RcsClient.p("acs: config dump failed " + e4);
+                }
+            }
+            sav(cfgXml);
+        }
+        String strPick2 = cfgXml.pick(Cfg.WKEY);
+        String strRsn = cfgXml.pick(new String[]{"InvalidConfigReason"});
+        if (strRsn != null && !strRsn.isEmpty()) {
+            RcsClient.p("acs: the server named reason " + strRsn);
+        }
+        if ("-1".equals(strPick) && "-1".equals(strPick2)) {
+            RcsClient.p("version/validity -1/-1: the operator has disabled rcs for this line");
+        }
+        if ("-2".equals(strPick) && "-2".equals(strPick2)) {
+            RcsClient.p("version/validity -2/-2: disabled pending user action, which is what a failed attestation looks like");
+        }
+        if ("0".equals(strPick) && cfgXml.m.size() <= 2) {
+            RcsClient.p("version 0 and nothing else: the server holds no configuration for this line, and asks for a retry in " + strPick2 + " seconds");
+        }
+        return cfgXml;
+    }
+
+    /**
+     * Checks whether a response body is a client authenticity document.
+     * @param str the response body, or null
+     * @return true when the body has a {@code method} element w/ a name
+     */
+    static boolean cla(String str) {
+        return str != null && str.contains("<method") && str.contains("name=");
+    }
+
+    /**
+     * Answers a client authenticity challenge and posts the result.
+     * @param str  the request url
+     * @param str2 the challenge document
+     * @param str3 the as_temp_token, or null
+     * @param z    true to allow droidguard
+     * @param hd4  the request headers
+     * @return the answer, or null when the document is an UPI / refresh method
+     * @throws IOException when the method is unknown / dg is off / the document has no challenge / the transport fails
+     */
+    Http.Rsp clau(String str, String str2, String str3, boolean z, LinkedHashMap<String, String> hd4) throws IOException {
+        String[] mt4 = meth(str2);
+        RcsClient.p("client authenticity: method " + mt4[0] + " id " + mt4[1]);
+        if (MUPI.equals(mt4[0]) || MREF.equals(mt4[0])) {
+            RcsClient.p("upi: rung " + this.rung + " drew a " + mt4[0]
+                    + " document, the attestation rung mints its own nonce");
+            return null;
+        }
+        if (!METH.equals(mt4[0])) {
+            throw new IOException("unknown method: " + mt4[0]);
+        }
+        if (!z) {
+            throw new IOException("server asked for droidguard client authenticity, dg=0 blocks that route");
+        }
+        if (mt4[2] != null && !mt4[2].isEmpty()) {
+            byte[] rn4 = new Dg(this.ctx).run(mt4[2], this.sid, str3, this.t);
+            Http.Mp mp = new Http.Mp();
+            if (str3 != null && !str3.isEmpty()) {
+                mp.add("as_temp_token", str3);
+            }
+            mp.add("client_authenticity_result_" + mt4[1], Base64.encodeToString(Dg.env(rn4, this.sid), 2));
+            return this.h.post(str, hd4, mp.fin(), mp.ct());
+        }
+        throw new IOException("client authenticity document carries no challenge");
+    }
+
+    /**
+     * Writes a byte array w/ an MLS style variable length prefix.
+     * @param o4 the stream to write to
+     * @param b4 the bytes
+     * @throws IllegalArgumentException when the data is 2^30 bytes or longer
+     */
+    static void vec(ByteArrayOutputStream o4, byte[] b4) {
+        int n4 = b4.length;
+        if (n4 < 64) {
+            o4.write(n4);
+        } else if (n4 < 16384) {
+            int v4 = n4 | 0x4000;
+            o4.write(v4 >>> 8);
+            o4.write(v4);
+        } else if (n4 < 0x40000000) {
+            int v4 = n4 | 0x80000000;
+            o4.write(v4 >>> 24);
+            o4.write(v4 >>> 16);
+            o4.write(v4 >>> 8);
+            o4.write(v4);
+        } else {
+            throw new IllegalArgumentException("data length is too large: " + n4);
+        }
+        o4.write(b4, 0, n4);
+    }
+
+    /**
+     * Builds a section of two length prefixed vectors.
+     * @param str the label
+     * @param b4  the content
+     * @return the encoded section
+     */
+    static byte[] sctn(String str, byte[] b4) {
+        ByteArrayOutputStream o4 = new ByteArrayOutputStream();
+        vec(o4, str.getBytes(StandardCharsets.UTF_8));
+        vec(o4, b4);
+        return o4.toByteArray();
+    }
+
+    /**
+     * Builds the MLS proof query params for a nonce.
+     * @param str the nonce
+     * @return the query string tail, starting w/ {@code &}
+     * @throws IOException when the participant key / signature fails
+     */
+    String mpar(String str) throws IOException {
+        Cid c4 = new Cid(this.ctx);
+        byte[] pk4 = c4.cpk();
+        byte[] tb4 = sctn(PLBL, str.getBytes(StandardCharsets.UTF_8));
+        byte[] sg4 = c4.csg(tb4);
+        RcsClient.p("mls proof: nonce " + str.length() + " chars, signed content " + tb4.length
+                + " bytes, participant key " + pk4.length + " bytes, signature " + sg4.length + " bytes");
+        return "&participant_public_key=" + Base64.encodeToString(pk4, 11)
+                + "&participant_key_signed_nonce=" + Base64.encodeToString(sg4, 11)
+                + "&home_kds=" + HKDS;
+    }
+
+    /**
+     * Builds the UPI request body.
+     * @param str  the as_temp_token, or null
+     * @param str2 the msisdn token
+     * @return the base64 body
+     * @throws IOException when there's no instance id token / the cookie jar is empty
+     */
+    byte[] ubod(String str, String str2) throws IOException {
+        String strIid = RcsClient.NOIID ? "" : Cid.nz(new Cid(this.ctx).get("iid"));
+        if (strIid.isEmpty()) {
+            throw new IOException("upi needs a gmscore instance id token for envelope field 9, and none is available");
+        }
+        String strCk = this.h.ckh();
+        if (strCk.isEmpty()) {
+            throw new IOException("upi needs the cookie that the challenge set, and the jar is empty");
+        }
+        byte[] tk4 = new Dg(this.ctx).tok(str2).cke(strCk).vrs(1).run(null, this.sid, str, this.t);
+        if (RcsClient.UBAD) {
+            for (int n4 = 0; n4 < 32 && n4 < tk4.length; n4++) {
+                tk4[n4] = (byte) (tk4[n4] ^ 0xff);
+            }
+            RcsClient.p("upi body: ubad=1 flipped the first 32 droidguard bytes");
+        }
+        Pbw p4 = new Pbw();
+        p4.num(1, 1L);
+        p4.raw(2, Dg.env1(tk4, this.sid, this.t, str2, strCk, strIid, this.sid));
+        byte[] ou4 = Base64.encode(p4.out(), 2);
+        RcsClient.p("upi body: eligibility 1, envelope version 1, droidguard " + tk4.length
+                + " bytes, cookie " + strCk.length() + " chars, body " + ou4.length + " chars base64");
+        return ou4;
+    }
+
+    /**
+     * Reads the method name, id, challenge, and nonce from a client authenticity document.
+     * @param str the document
+     * @return an array of name, id, challenge, and nonce (entries are null when absent)
+     * @throws IOException when the xml doesn't parse
+     */
+    static String[] meth(String str) throws IOException {
+        String[] strArr = new String[4];
+        try {
+            XmlPullParser xmlPullParserNewPullParser = Xml.newPullParser();
+            xmlPullParserNewPullParser.setInput(new StringReader(str));
+            boolean z = false;
+            boolean y4 = false;
+            for (int eventType = xmlPullParserNewPullParser.getEventType(); eventType != 1; eventType = xmlPullParserNewPullParser.next()) {
+                if (eventType == 2 && "method".equals(xmlPullParserNewPullParser.getName())) {
+                    strArr[0] = xmlPullParserNewPullParser.getAttributeValue(null, "name");
+                    strArr[1] = xmlPullParserNewPullParser.getAttributeValue(null, "id");
+                } else if (eventType == 2 && "nonce".equals(xmlPullParserNewPullParser.getName())) {
+                    y4 = true;
+                } else if (eventType == 2 && "param".equals(xmlPullParserNewPullParser.getName())) {
+                    boolean zEqualsIgnoreCase = "challenge".equalsIgnoreCase(xmlPullParserNewPullParser.getAttributeValue(null, "name"));
+                    String attributeValue = xmlPullParserNewPullParser.getAttributeValue(null, "value");
+                    if (zEqualsIgnoreCase && attributeValue != null) {
+                        strArr[2] = attributeValue;
+                        z = false;
+                    } else {
+                        z = zEqualsIgnoreCase;
+                    }
+                } else if (eventType == 4 && (z || y4)) {
+                    String text = xmlPullParserNewPullParser.getText();
+                    if (text != null && !text.trim().isEmpty()) {
+                        if (z) {
+                            strArr[2] = text.trim();
+                            z = false;
+                        } else {
+                            strArr[3] = text.trim();
+                            y4 = false;
+                        }
+                    }
+                }
+            }
+            return strArr;
+        } catch (XmlPullParserException e) {
+            throw new IOException("client authenticity xml failed to parse: " + String.valueOf(e), e);
+        }
+    }
+
+    /**
+     * Reads the nonce from an attestation answer.
+     * @param str the answer document
+     * @return the trimmed nonce
+     * @throws IOException when the xml doesn't parse / there's no nonce
+     */
+    static String nce(String str) throws IOException {
+        try {
+            XmlPullParser x4 = Xml.newPullParser();
+            x4.setInput(new StringReader(str));
+            for (int e4 = x4.getEventType(); e4 != XmlPullParser.END_DOCUMENT; e4 = x4.next()) {
+                if (e4 == XmlPullParser.START_TAG && "nonce".equals(x4.getName())) {
+                    String t4 = x4.nextText();
+                    if (t4 != null && !t4.trim().isEmpty()) {
+                        return t4.trim();
+                    }
+                }
+            }
+        } catch (XmlPullParserException e) {
+            throw new IOException("attestation response failed to parse: " + String.valueOf(e), e);
+        }
+        throw new IOException("attestation response does not include a nonce");
+    }
+
+    /**
+     * Builds the tachyon identity key header value.
+     * @return the base64 value, or null when the line has no public key
+     */
+    String tik() {
+        String s4 = new Cid(this.ctx).get("xpub");
+        if (s4 == null || s4.isEmpty()) {
+            return null;
+        }
+        Pbw p4 = new Pbw();
+        p4.num(1, 1L);
+        p4.raw(2, Base64.decode(s4, 2));
+        return Base64.encodeToString(p4.out(), 2);
+    }
+
+    /**
+     * Stores the proof, token, and the other values from a configuration.
+     * @param cfg the configuration
+     */
+    void sav(Cfg cfg) {
+        String m5 = cfg.pick(Cfg.MKEY);
+        if (m5 != null && !m5.isEmpty()) {
+            byte[] d5 = prf(m5);
+            this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_proof"), m5).commit();
+            RcsClient.p("acs: stored the mls identity proof, expiry " + pex(m5)
+                    + ", signature " + d5.length + " bytes, " + Sip.hex(d5));
+        }
+        String f4 = cfg.pick(Cfg.FKEY);
+        if (f4 != null && !f4.isEmpty()) {
+            this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_fts"), f4).commit();
+        }
+        String h5 = cfg.pick(Cfg.IKEY);
+        if (h5 != null && !h5.isEmpty()) {
+            this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_imh"), h5).commit();
+        }
+        String k5 = cfg.pick(Cfg.DKEY);
+        if (k5 != null && !k5.isEmpty()) {
+            this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_kdh"), k5).commit();
+        }
+        String t4 = cfg.pick(Cfg.TKEY);
+        String v4 = cfg.pick(Cfg.VKEY);
+        if (t4 == null || t4.isEmpty() || v4 == null || v4.isEmpty()) {
+            return;
+        }
+        this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_tok"), t4)
+                .putString(pky("acs_ver"), v4).commit();
+        RcsClient.p("acs: stored the provisioning token, " + t4.length() + " chars, version " + v4);
+    }
+
+    /**
+     * Builds the store key for this line.
+     *
+     * @param n4 the base key name
+     * @return the key name for this line
+     */
+    String pky(String n4) {
+        return n4 + "_" + this.t.msis;
+    }
+
+    /**
+     * Reads the expiry (8 byte big endian, seconds since the epoch) from a stored ACS value.
+     *
+     * @param str the stored value, base64url
+     * @return the expiry time in seconds since the epoch
+     * @throws IllegalArgumentException       when the text isn't base64url
+     * @throws ArrayIndexOutOfBoundsException when the value is shorter than 8 bytes
+     */
+    static long pex(String str) {
+        byte[] b4 = Base64.decode(str, 11);
+        long v4 = 0;
+        for (int n4 = 0; n4 < 8; n4++) {
+            v4 = (v4 << 8) | (b4[n4] & 0xff);
+        }
+        return v4;
+    }
+
+    /**
+     * Reads the DER signature (QUIC varint length after the 8 byte expiry) from a stored ACS identity proof.
+     *
+     * @param str the stored value, base64url
+     * @return the signature bytes that follow the length prefix
+     * @throws IllegalArgumentException when the text isn't base64url / the value is shorter than 10 bytes / the length prefix doesn't match the rest of the value
+     */
+    static byte[] prf(String str) {
+        byte[] b4 = Base64.decode(str, 11);
+        if (b4.length < 10) {
+            throw new IllegalArgumentException("identity proof is " + b4.length
+                    + " bytes, shorter than an 8 byte expiry plus a length prefix");
+        }
+        int w4 = 1 << ((b4[8] & 0xff) >>> 6);
+        long n5 = b4[8] & 0x3f;
+        for (int k4 = 1; k4 < w4; k4++) {
+            n5 = (n5 << 8) | (b4[8 + k4] & 0xff);
+        }
+        int o4 = 8 + w4;
+        if (b4.length - o4 != n5) {
+            throw new IllegalArgumentException("identity proof declares " + n5
+                    + " signature bytes and carries " + (b4.length - o4));
+        }
+        byte[] d4 = new byte[(int) n5];
+        System.arraycopy(b4, o4, d4, 0, (int) n5);
+        return d4;
+    }
+
+    /**
+     * Builds the base headers every ACS request sends.
+     * @return a new header map
+     */
+    static LinkedHashMap<String, String> pe() {
+        LinkedHashMap<String, String> m4 = new LinkedHashMap<>();
+        m4.put("rcs-pe-version", "3");
+        m4.put("rcs-pe-location", "3");
+        return m4;
+    }
+
+    /**
+     * Puts a header or param into a map when the value is set.
+     * @param linkedHashMap the map
+     * @param str           the key
+     * @param str2          the value, or null
+     */
+    static void opt(LinkedHashMap<String, String> linkedHashMap, String str, String str2) {
+        if (str2 != null && !str2.isEmpty()) {
+            linkedHashMap.put(str, str2);
+        }
+    }
+
+    /**
+     * Builds the query params for the current rung.
+     * @param str the as_temp_token, or null
+     * @param z   true to advertise the droidguard method
+     * @return the ordered params
+     */
+    LinkedHashMap<String, String> pars(String str, boolean z) {
+        LinkedHashMap<String, String> m4 = new LinkedHashMap<>();
+        m4.put("vers", this.rung == REFR ? this.rvr : "0");
+        m4.put("rcs_state", this.st);
+        RcsClient.p("rcc.14: acs iid read " + (this.iid2 == null ? "null" : this.iid2.length() + " chars"));
+        opt(m4, "instance_id_token", this.iid2);
+        if (this.rung >= 1 && !this.t.imsi.isEmpty()) {
+            m4.put("IMSI", this.t.imsi);
+        }
+        if (!this.t.imei.isEmpty()) {
+            m4.put("IMEI", this.t.imei);
+        }
+        opt(m4, "GID1", this.t.gid);
+        opt(m4, "device_type", RcsClient.DTYP);
+        opt(m4, "terminal_model", RcsClient.pick(RcsClient.TMOD, this.t.modl()));
+        opt(m4, "terminal_vendor", RcsClient.pick(RcsClient.TVEN, this.t.vend()));
+        opt(m4, "terminal_sw_version", RcsClient.pick(RcsClient.TSWV, this.t.swv()));
+        opt(m4, "client_vendor", RcsClient.CVEN);
+        opt(m4, "client_version", RcsClient.CVRS);
+        opt(m4, "rcs_profile", RcsClient.RPRO);
+        opt(m4, "rcs_version", RcsClient.RVER);
+        if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !this.t.msis.isEmpty()) {
+            m4.put("msisdn", this.t.msis);
+        }
+        m4.put("token", this.rung == REFR ? this.rtk : "");
+        m4.put("SMS_port", "-1");
+        if (this.rung == ATT) {
+            m4.put("client_authenticity_support", MUPI);
+        }
+        if (this.rung == RFA) {
+            m4.put("client_authenticity_support", MREF);
+        }
+        if (z) {
+            m4.put("client_authenticity_support", RcsClient.AMETH);
+        }
+        return m4;
+    }
+}
