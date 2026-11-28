@@ -1,10 +1,8 @@
 # JivingJibe
 
-JivingJibe is an SMS, MMS, and RCS messages app for Android. It talks to Google's Jibe RCS backend directly, so you get RCS chats (and end-to-end encrypted MLS chats) with Google Messages users w/o Google Messages or Play services on the phone.
+JivingJibe is an SMS, MMS, and RCS messaging app for Android. It can register with Google's Jibe RCS backend, so you get RCS (and e2ee MLS chats) with Google Messages / Crapple users, all w/o Google Messages or Play services on the phone.
 
-DroidGuard runs inside droidbard, which gets cloned from https://oddbyte.dev/git/oddbyte/droidbard.git at build time.
-
-RCS messages get stored in the normal telephony SMS/MMS database and tagged as RCS, so they survive a data wipe or a switch to another messages app.
+RCS messages get stored in the android SMS/MMS database and get tagged, so this should work cross-profile (for Graphene users, this is assuming your secondary user has access to sms/calling).
 
 ## Build
 First, set ANDROID_HOME and ANDROID_NDK. Then, run:
@@ -12,7 +10,10 @@ First, set ANDROID_HOME and ANDROID_NDK. Then, run:
 ./build.sh
 ```
 
-The script clones droidbard, builds libdroidbard.so per ABI, builds the MLS engine in `mls/` (Rust, mls-rs 0.58.0) per ABI, and packs a signed APK per ABI (arm64-v8a, armeabi-v7a, x86_64, x86) into `out/`.
+### Droidbard
+DroidGuard is required by Jibe to register. In Messages, DG runs inside droidbard, which you can find here: https://oddbyte.dev/git/oddbyte/droidbard.git
+
+The build script clones droidbard, builds libdroidbard.so, builds the MLS engine in `mls/` (Rust, mls-rs 0.58.0), and packs signed APKs (for arm64-v8a, armeabi-v7a, x86_64, x86) into `out/`.
 
 ## License
 

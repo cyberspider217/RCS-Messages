@@ -46,11 +46,11 @@ done
 T=build/apk
 rm -rf "$T"
 mkdir -p "$T/cls" "$T/dex" "$T/gen"
-"$BT/aapt2" compile --dir res -o "$T/res.zip"
-"$BT/aapt2" link -I "$AJ" --manifest AndroidManifest.xml -o "$T/base.apk" --java "$T/gen" \
+"$BT/aapt2" compile --dir src/res -o "$T/res.zip"
+"$BT/aapt2" link -I "$AJ" --manifest src/AndroidManifest.xml -o "$T/base.apk" --java "$T/gen" \
     --min-sdk-version 30 --target-sdk-version 36 --version-code "${VERSION_CODE:-1}" --version-name "${VERSION_NAME:-0}" \
-    -A assets "$T/res.zip"
-mapfile -t JS < <({ ls ./*.java; find "$DB/java" "$T/gen" -name '*.java'; } | LC_ALL=C sort)
+    -A src/assets "$T/res.zip"
+mapfile -t JS < <({ ls src/*.java; find "$DB/java" "$T/gen" -name '*.java'; } | LC_ALL=C sort)
 javac -nowarn --release 17 -cp "$AJ" -d "$T/cls" "${JS[@]}"
 find "$T/cls" -name '*.class' | LC_ALL=C sort > "$T/cls.txt"
 "$BT/d8" --output "$T/dex" --lib "$AJ" --min-api 30 @"$T/cls.txt"
