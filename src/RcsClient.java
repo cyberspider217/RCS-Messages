@@ -1420,7 +1420,8 @@ public class RcsClient {
         try {
             Tel line = asub(cx,db,th);
             byte[] tk = areg(sp,line.msis);
-            if (mgok(md,fp,tk) && !mgid(cx,db,th,line,sp).isEmpty())
+            String mg = mgok(md,fp,tk) ? mgid(cx,db,th,line,sp) : "";
+            if (!mg.isEmpty() && !ended(cx,line,mg))
                 return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
             int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE);
             switch (RcsAuto.pick(md,fp,seen,alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
@@ -1432,7 +1433,7 @@ public class RcsClient {
                 case MMS: return "MMS for text and files.";
                 default: return md == Db.RCS ? "Waiting for RCS registration" : "Waiting for encryption. Your message stays in drafts.";
             }
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
             if (md == Db.E2EE || mlock(md,fp) || seen && md == Db.AUTO) return "Waiting for encryption. Your message stays in drafts.";
             return "Check the sending line and phone permissions.";
         }
@@ -1495,13 +1496,18 @@ public class RcsClient {
             String[] pe = db.rec(th);
             boolean many = pe.length > 1 || db.grp(th);
             String mg = mgok(md,fp,tk) ? mgid(cx,db,th,ln,sp) : "";
+            boolean end = ended(cx,ln,mg);
+            if (end) {
+                p("mls group " + mg + " carries end_mls, sending without MLS");
+                mg = "";
+            }
             int cp = -1;
-            if (mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+            if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
                 cp = RcsAuto.caps(db,ln.msis,new String[]{to},tk);
                 if ((cp & 4) != 0) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
             }
-            if (mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+            if (!end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String gi = gidt(db,th);
                 String[] gp = gi.isEmpty() || pe.length > 1 ? RcsAuto.nums(cx,ln,pe) : RcsAuto.ros(gi,ln.msis,tk);
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
@@ -1588,6 +1594,19 @@ public class RcsClient {
         String[] pe = db.rec(th);
         if (pe.length != 1 || db.grp(th)) return "";
         return db.gv("mg:" + ln.msis + ":" + RcsAuto.nums(cx,ln,pe)[0]);
+    }
+
+    /**
+     * Checks whether an MLS group of a line carries end_mls, so sends skip MLS until the group revives.
+     * @param cx any context
+     * @param ln the line
+     * @param mg the group id text, or an empty string for none
+     * @return true when the group ended MLS
+     * @throws IOException                            when the line has no MLS cert / the group controls don't parse
+     * @throws java.security.GeneralSecurityException when the MLS store fails
+     */
+    static boolean ended(Context cx, Tel ln, String mg) throws IOException, java.security.GeneralSecurityException {
+        return !mg.isEmpty() && Mtg.over(MlsIn.open(cx,ln.msis),mg.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     /**

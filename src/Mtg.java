@@ -220,6 +220,23 @@ final class Mtg {
     }
 
     /**
+     * Checks whether a group carries the end_mls extension.
+     * @param lin  the line inputs
+     * @param gpid the group id
+     * @return true when the group ended MLS
+     * @throws IOException              when the native output framing is invalid
+     * @throws GeneralSecurityException when the store fails
+     * @throws IllegalStateException    when the native engine refuses an input
+     */
+    static boolean over(MlsIn.Lin lin, byte[] gpid) throws IOException, GeneralSecurityException {
+        synchronized (MlsIn.lk(lin.line)) {
+            byte[][] ctls = MlsNative.exe(MlsNative.GCT, inpt(lin, lin.stor.load(lin.line, MlsIn.CHAT).state(), gpid));
+            if (ctls.length != 3 || ctls[2].length != 1) throw new IOException("MLS group controls framing is invalid");
+            return ctls[2][0] != 0;
+        }
+    }
+
+    /**
      * Marks one sent message as acknowledged in the outbox.
      * @param lin the line inputs
      * @param msid the entry id
