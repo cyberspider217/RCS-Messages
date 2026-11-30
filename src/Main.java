@@ -139,6 +139,8 @@ public final class Main extends Activity implements Chat.Host {
     private int pfr = CHAT;
     private int dfr = CHAT;
     private FrameLayout pop;
+    private boolean arcv;
+    private LinearLayout arow;
     private long tab;
     private int efr = INBOX;
     private Db.Fol fcp;
@@ -210,6 +212,7 @@ public final class Main extends Activity implements Chat.Host {
             pnum = st.getString("pnum");
             pfr = st.getInt("pfr", CHAT);
             dfr = st.getInt("dfr", CHAT);
+            arcv = st.getBoolean("arcv");
             tab = st.getLong("tab");
             efr = st.getInt("efr", INBOX);
             if (st.containsKey("fid")) {
@@ -302,6 +305,7 @@ public final class Main extends Activity implements Chat.Host {
         out.putString("pnum", pnum);
         out.putInt("pfr", pfr);
         out.putInt("dfr", dfr);
+        out.putBoolean("arcv", arcv);
         out.putLong("tab", tab);
         out.putInt("efr", efr);
         if (fcp != null) {
@@ -659,7 +663,7 @@ public final class Main extends Activity implements Chat.Host {
      * @return true on the inbox without search and on onboarding pages
      */
     private boolean root() {
-        return vw == INBOX && !srch && pop == null || vw >= WELCOME && vw != INFO;
+        return vw == INBOX && !srch && !arcv && pop == null || vw >= WELCOME && vw != INFO;
     }
 
     /** Goes one step back: closes a chat layer, ends search or opens the parent screen. */
@@ -670,6 +674,11 @@ public final class Main extends Activity implements Chat.Host {
                 break;
             case INBOX:
                 if (unpop()) break;
+                if (arcv) {
+                    arcv = false;
+                    inbox();
+                    break;
+                }
                 srch = false;
                 ft = "";
                 inbox();
@@ -1202,6 +1211,8 @@ public final class Main extends Activity implements Chat.Host {
             cl.addView(br);
             sf.requestFocus();
             hd.post(() -> getSystemService(InputMethodManager.class).showSoftInput(sf, 0));
+        } else if (arcv) {
+            cl.addView(UiHelper.bar(this, this::back, "Back", null, "Archived"));
         } else {
             cl.addView(UiHelper.bar(this, null, null, null, "Messages",
                     UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
@@ -1211,6 +1222,7 @@ public final class Main extends Activity implements Chat.Host {
                     UiHelper.iconButton(this, "cog", "Settings", 0, UiHelper.TEXT, this::settings)));
         }
         tbx = UiHelper.column(this);
+        if (arcv) tbx.setVisibility(View.GONE);
         cl.addView(tbx);
         fls = db.fols();
         tbr = null;
@@ -1223,6 +1235,10 @@ public final class Main extends Activity implements Chat.Host {
         nfold.setPadding(16 * u, 16 * u, 16 * u, 16 * u);
         nfold.addView(UiHelper.text(this, "No chats match this folder", UiHelper.DIM, false));
         put(nfold, UiHelper.button(this, "Edit folder", null, UiHelper.PRIMARY, UiHelper.LINK, () -> fedit(tab, INBOX)), 12, false);
+        arow = UiHelper.row(this, "Archived chats", "", chev(), () -> {
+            arcv = true;
+            inbox();
+        });
         cwarn = null;
         pl = new UiHelper.Pull(this, "Check for new messages", "Checking for new messages", this::pull);
         pl.addView(box, new FrameLayout.LayoutParams(-1, -2));
@@ -1238,7 +1254,7 @@ public final class Main extends Activity implements Chat.Host {
         add.setMinHeight(48 * u);
         FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         ap.setMargins(0, 0, 16 * u, 16 * u);
-        if (!srch) fr.addView(add, ap);
+        if (!srch && !arcv) fr.addView(add, ap);
         cl.addView(fr, new LinearLayout.LayoutParams(-1, 0, 1f));
         show(INBOX, cl);
         if (lst != null) fill(box, lst, lerr, lfs);
@@ -1302,7 +1318,9 @@ public final class Main extends Activity implements Chat.Host {
                         fc = Chat.fill(nm);
                     }
                     int kn = !ck || gp || pe.length != 1 ? -1 : Contacts.name(this, pe[0]) != null ? 1 : 0;
-                    rows.add(new Object[]{t, nm, pv, rs.getLong(3), uc, pe, ph, fc, fs.kind(t, gp, pe, kn)});
+                    long ts = rs.getLong(3);
+                    rows.add(new Object[]{t, nm, pv, ts, uc, pe, ph, fc, fs.kind(t, gp, pe, kn),
+                            f4 != null && f4[1] > 0 && ts <= f4[1]});
                 }
             } catch (RuntimeException ex) {
                 er = ex.toString();
@@ -1329,7 +1347,7 @@ public final class Main extends Activity implements Chat.Host {
     /**
      * Builds the inbox rows and the folder tabs from the read data, reusing the row views that didn't change.
      * @param dest the row column
-     * @param rows each {tid, title, preview, ts, unread count, members, photo or null, avatar fill, folder type bits}
+     * @param rows each {tid, title, preview, ts, unread count, members, photo or null, avatar fill, folder type bits, archived}
      * @param err  the read error, or empty
      * @param fz   the folder snapshot, or null when the read failed before it
      */
@@ -1351,8 +1369,10 @@ public final class Main extends Activity implements Chat.Host {
             long t = (Long) r[0];
             String nm = (String) r[1], pv = ((String) r[2]).replaceAll("[\u200a\u200b]", "");
             int uc = (Integer) r[4], kd = (Integer) r[8];
-            if (!hidn(kd, t)) tct.merge(0L, uc, Integer::sum);
-            for (Db.Fol f : fls) if (f.has(kd, t, uc)) tct.merge(f.id, uc, Integer::sum);
+            if (!(Boolean) r[9]) {
+                if (!hidn(kd, t)) tct.merge(0L, uc, Integer::sum);
+                for (Db.Fol f : fls) if (f.has(kd, t, uc)) tct.merge(f.id, uc, Integer::sum);
+            }
             String tm = udate((Long) r[3]);
             String sg = nm + "\u001f" + pv + "\u001f" + tm + "\u001f" + uc + "\u001f" + r[7] + "\u001f"
                     + System.identityHashCode(r[6]);
@@ -1369,12 +1389,13 @@ public final class Main extends Activity implements Chat.Host {
                 rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : ""));
                 rvw.put(t, new Object[]{sg, rw});
             }
-            rw.setTag(new Object[]{(nm + " " + pv).toLowerCase(Locale.ROOT), r[5], t, kd, uc});
+            rw.setTag(new Object[]{(nm + " " + pv).toLowerCase(Locale.ROOT), r[5], t, kd, uc, r});
             seen.add(t);
             dest.addView(rw);
         }
         rvw.keySet().retainAll(seen);
         lok = err.isEmpty();
+        dest.addView(arow);
         dest.addView(none);
         dest.addView(nfold);
         tset();
@@ -1427,11 +1448,14 @@ public final class Main extends Activity implements Chat.Host {
         Object[] tg = (Object[]) rw.getTag();
         String[] pe = (String[]) tg[1];
         int kd = (Integer) tg[3], uc = (Integer) tg[4];
-        boolean mu = (kd & Db.TMU) != 0;
+        boolean mu = (kd & Db.TMU) != 0, ar = (Boolean) ((Object[]) tg[5])[9];
+        long ts = (Long) ((Object[]) tg[5])[3];
         LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
         if (uc > 0) m.put("Mark as read", () -> lact("marking chat read", () -> markRead(t)));
         else m.put("Mark as unread", () -> lact("marking chat unread", () -> db.sunr(t, true)));
         m.put(mu ? "Unmute" : "Mute", () -> lact(mu ? "unmuting chat" : "muting chat", () -> db.scmu(t, mu ? 0 : -1)));
+        m.put(ar ? "Unarchive" : "Archive", () -> lact(ar ? "unarchiving chat" : "archiving chat",
+                () -> db.sarc(t, ar ? 0 : Math.max(System.currentTimeMillis(), ts))));
         if (ac) m.put("Add contact", () -> addc(pe[0]));
         if (pe.length > 0) m.put("Add to group", () -> {
             to.clear();
@@ -1564,18 +1588,20 @@ public final class Main extends Activity implements Chat.Host {
         return false;
     }
 
-    /** Hides the rows outside the picked folder / the search text, and shows the empty line that fits. */
+    /** Hides the rows outside the picked folder / the archived view / the search text, and shows the empty line that fits. */
     private void filt() {
         if (box == null) return;
-        Db.Fol f = ffind(tab);
+        Db.Fol f = arcv ? null : ffind(tab);
         String q = ft.trim().toLowerCase(Locale.ROOT);
-        int n = 0, all = 0, tot = 0;
+        int n = 0, all = 0, tot = 0, na = 0;
         for (int k = 0; k < box.getChildCount(); k++) {
             View v = box.getChildAt(k);
             if (!(v.getTag() instanceof Object[])) continue;
             tot++;
             Object[] tg = (Object[]) v.getTag();
-            boolean in = f == null ? !hidn((Integer) tg[3], (Long) tg[2]) : f.has((Integer) tg[3], (Long) tg[2], (Integer) tg[4]);
+            boolean ar = (Boolean) ((Object[]) tg[5])[9];
+            if (ar) na++;
+            boolean in = arcv ? ar : !ar && (f == null ? !hidn((Integer) tg[3], (Long) tg[2]) : f.has((Integer) tg[3], (Long) tg[2], (Integer) tg[4]));
             if (in) all++;
             boolean ok = in && (!srch || q.isEmpty() || ((String) tg[0]).contains(q) || mnum(ft.trim(), (String[]) tg[1]) != null);
             v.setVisibility(ok ? View.VISIBLE : View.GONE);
@@ -1583,7 +1609,10 @@ public final class Main extends Activity implements Chat.Host {
         }
         if (cwarn != null) cwarn.setVisibility(f != null && (f.ty & 12) != 0 ? View.VISIBLE : View.GONE);
         nfold.setVisibility(f != null && all == 0 ? View.VISIBLE : View.GONE);
-        none.setText(f == null && tot == 0 && lok ? "Texts and RCS chats on this phone show here."
+        rv(arow, na + (na == 1 ? " chat" : " chats"));
+        arow.setVisibility(!arcv && !srch && f == null && na > 0 ? View.VISIBLE : View.GONE);
+        none.setText(arcv && all == 0 ? "Chats you archive show here. To archive a chat, long press it in the inbox."
+                : f == null && tot == 0 && lok ? "Texts and RCS chats on this phone show here."
                 : srch && all > 0 && n == 0 && !q.isEmpty() ? "No chat matches \"" + ft.trim() + "\"." : "");
         none.setVisibility(none.length() > 0 ? View.VISIBLE : View.GONE);
     }
