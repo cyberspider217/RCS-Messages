@@ -69,6 +69,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -392,7 +393,11 @@ final class Chat {
     private int panel, sending, pack, ano;
     private String ank;
     private long[] wlo, whi;
-    private boolean again;
+    private int aq = -1, jnw;
+    private boolean jpl;
+    private long[] nwb;
+    private UiHelper.Press jmp;
+    private UiHelper.Glyph jgl;
     private final List<Msg> win = new ArrayList<>();
     private final Map<String, Msg> refs = new HashMap<>();
     private final Map<String, View> ivw = new HashMap<>();
@@ -432,6 +437,7 @@ final class Chat {
         list.setFillViewport(true);
         list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> {
             stick = wend && !list.canScrollVertically(1);
+            jvis();
             egr();
         });
         View.OnLayoutChangeListener ll = (vw, lf, tp, rt, bt, ol, ot, or, ob) -> {
@@ -443,7 +449,22 @@ final class Chat {
         };
         rows.addOnLayoutChangeListener(ll);
         list.addOnLayoutChangeListener(ll);
-        col.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
+        FrameLayout lf = new FrameLayout(ac);
+        lf.addView(list, new FrameLayout.LayoutParams(-1, -1));
+        jmp = UiHelper.chip(ac, "", UiHelper.PRIMARY, UiHelper.LINK, () -> pull(3));
+        jgl = new UiHelper.Glyph(ac, "chevron-down", UiHelper.TEXT, 1);
+        jmp.setMinWidth(32 * unit + 2 * unit);
+        jmp.setMinimumWidth(32 * unit + 2 * unit);
+        jmp.setFontFeatureSettings("tnum");
+        jmp.setTooltipText("Go to bottom");
+        jmp.setContentDescription("Go to bottom");
+        jmp.setVisibility(View.GONE);
+        jlab();
+        FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        jp.rightMargin = 12 * unit;
+        jp.bottomMargin = 8 * unit;
+        lf.addView(jmp, jp);
+        col.addView(lf, new LinearLayout.LayoutParams(-1, 0, 1f));
         col.addView(composer(), new LinearLayout.LayoutParams(-1, -2));
         slot = new FrameLayout(ac);
         slot.setVisibility(View.GONE);
@@ -653,7 +674,7 @@ final class Chat {
     /**
      * Reads a part of the thread on a worker and redraws the list.
      * While the hold layer is open, a refresh waits for it to close.
-     * @param md 0 to read the window again, 1 to add older rows, 2 to add newer rows
+     * @param md 0 to read the window again, 1 to add older rows, 2 to add newer rows, 3 to read the newest rows
      */
     private void pull(int md) {
         if (!on) return;
@@ -662,17 +683,17 @@ final class Chat {
             return;
         }
         if (pbsy) {
-            if (md == 0) again = true;
+            if (md == 0 || md == 3) aq = Math.max(aq, md);
             return;
         }
         pbsy = true;
         int sz = win.size();
-        long[] lo = wlo, hi = whi;
+        long[] lo = wlo, hi = whi, nb = stick ? null : nwb;
         boolean tp = wtop, en = wend;
         WORK.execute(() -> {
             Page pg;
             try {
-                pg = load(md, lo, hi, tp, en, sz);
+                pg = load(md, lo, hi, tp, en, sz, nb);
             } catch (SecurityException | android.database.SQLException | IllegalArgumentException
                     | IllegalStateException ex) {
                 MAIN.post(() -> {
@@ -689,9 +710,10 @@ final class Chat {
                     return;
                 }
                 show(pg);
-                if (again) {
-                    again = false;
-                    pull(0);
+                if (aq >= 0) {
+                    int q = aq;
+                    aq = -1;
+                    pull(q);
                 }
             });
         });
@@ -705,12 +727,16 @@ final class Chat {
      * @param tp true when the window starts at the first message
      * @param en true when the window ends at the newest message
      * @param sz the window row count
+     * @param nb the newest bound seen at the end of the list, or null to skip the new row count
      * @return the page
      */
-    private Page load(int md, long[] lo, long[] hi, boolean tp, boolean en, int sz) {
+    private Page load(int md, long[] lo, long[] hi, boolean tp, boolean en, int sz, long[] nb) {
         Page pg = new Page();
         pg.md = md;
-        if (md == 1) {
+        if (md == 3) {
+            pg.top = read(pg, null, null, OPEN, true) < OPEN;
+            pg.end = true;
+        } else if (md == 1) {
             pg.top = read(pg, null, lo, STEP + 1, true) < STEP + 1;
             pg.end = en;
         } else if (md == 2) {
@@ -727,6 +753,7 @@ final class Chat {
                 pg.top = tp && ct < n;
                 pg.end = en;
             }
+            if (nb != null) jcnt(pg, nb);
         }
         pg.lat = Later.items(ac, tid);
         pg.title = host.title(tid);
@@ -779,6 +806,16 @@ final class Chat {
      * @param pg the page
      */
     private void show(Page pg) {
+        boolean al = pg.md == 0 || pg.md == 3;
+        if (pg.md == 3) {
+            stick = true;
+            jnw = 0;
+            jpl = false;
+        }
+        if (pg.nw >= 0 && !stick) {
+            jnw = pg.nw;
+            jpl = pg.np;
+        }
         int[] vr = vis();
         String fv = vr == null ? null : msgs.get(vr[0]).key, lv = vr == null ? null : msgs.get(vr[1]).key;
         if (!stick && fv != null) {
@@ -789,9 +826,9 @@ final class Chat {
         for (Msg mg : win) had.add(mg.key);
         List<Msg> nl = new ArrayList<>();
         if (pg.md == 2) nl.addAll(win);
-        for (Msg mg : pg.all) if (pg.md == 0 || !had.contains(mg.key)) nl.add(mg);
+        for (Msg mg : pg.all) if (al || !had.contains(mg.key)) nl.add(mg);
         if (pg.md == 1) nl.addAll(win);
-        if (pg.md == 0) {
+        if (al) {
             wlo = pg.lo;
             whi = pg.hi;
             late.clear();
@@ -884,6 +921,46 @@ final class Chat {
         }
         typing();
         strips();
+        jvis();
+    }
+
+    /**
+     * Counts the incoming rows past the newest row seen at the end of the list.
+     * @param pg the page to fill
+     * @param nb the newest bound seen at the end of the list
+     */
+    private void jcnt(Page pg, long[] nb) {
+        int ct = 0, nw = 0;
+        try (Cursor cr = host.messages(tid, nb, null, 100, false)) {
+            while (cr.moveToNext()) {
+                if (cr.getInt(14) == 1) continue;
+                ct++;
+                if (cr.getInt(1) == 0 && cr.isNull(12) && !Arrays.equals(nb, Db.mkey(cr.getString(10), cr.getLong(3)))) nw++;
+            }
+        }
+        pg.nw = nw;
+        pg.np = ct == 100;
+    }
+
+    /** Shows the go to bottom button while the newest row is out of view, w/ the new row count. */
+    private void jvis() {
+        if (stick) {
+            nwb = whi;
+            jnw = 0;
+            jpl = false;
+        }
+        jmp.setVisibility(stick ? View.GONE : View.VISIBLE);
+        jlab();
+    }
+
+    /** Sets the go to bottom label: the glyph alone, or the glyph and the new row count. */
+    private void jlab() {
+        String s = jnw == 0 ? "" : jnw > 99 ? "99+ new" : jnw + (jpl ? "+ new" : " new");
+        if (s.contentEquals(jmp.getText())) return;
+        jmp.setText(s);
+        jmp.setPadding(s.isEmpty() ? 0 : 12 * unit, 8 * unit, (s.isEmpty() ? 0 : 12 * unit) + 2 * unit, 8 * unit + 2 * unit);
+        jmp.setCompoundDrawablesRelative(null, null, null, null);
+        jmp.glyph(jgl, UiHelper.TEXT, UiHelper.TEXT);
     }
 
     /**
@@ -3001,8 +3078,8 @@ final class Chat {
         List<Later.Item> lat;
         String title, hint;
         long[] lo, hi;
-        int md;
-        boolean ur, top, end;
+        int md, nw = -1;
+        boolean ur, top, end, np;
     }
 
     /** What one attachment holds: a picture, a voice length or a file name. */
