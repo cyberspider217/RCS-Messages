@@ -2923,7 +2923,7 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Sends or removes a reaction over RCS.
+     * Sends or removes a reaction over RCS, or as SMS / MMS text.
      * @param t      the thread id
      * @param key    the row key
      * @param wire   the wire id
@@ -2934,7 +2934,7 @@ public final class Main extends Activity implements Chat.Host {
      */
     @Override
     public String react(long t, String key, String wire, String emoji, String body, boolean remove) {
-        return RcsClient.rea(getApplicationContext(), db, t, wire, body, emoji, remove);
+        return RcsClient.rea(getApplicationContext(), db, t, key, wire == null ? "" : wire, body, emoji, remove);
     }
 
     /**

@@ -1356,6 +1356,34 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Reads the attachment type of a message.
+     * @param key the row key
+     * @return the mime type, null for a message w/ no attachment, or empty when the type is unknown
+     */
+    String rmt(String key) {
+        String id = key.substring(2);
+        boolean mm = key.startsWith("n:");
+        String mt = gv(mm ? "t:n" + id : "t:" + id);
+        if (!mt.isEmpty()) return mt;
+        if (!mm) {
+            String[] mv = gv(key).split(",", 4);
+            return mv.length > 2 && !mv[2].isEmpty() ? "" : null;
+        }
+        Cursor c4 = this.cx.getContentResolver().query(Uri.parse("content://mms/" + id + "/part"),
+                new String[]{"ct"}, null, null, null);
+        if (c4 == null) return "";
+        try {
+            while (c4.moveToNext()) {
+                String ct = Cid.nz(c4.getString(0));
+                if (!ct.equals("text/plain") && !ct.equals("application/smil")) return ct;
+            }
+        } finally {
+            c4.close();
+        }
+        return null;
+    }
+
+    /**
      * Reads the newest message body of one thread.
      * @param t4 the system thread id
      * @return the body, or an empty string when the thread holds no message

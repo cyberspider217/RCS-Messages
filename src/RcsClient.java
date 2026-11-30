@@ -1184,14 +1184,21 @@ public class RcsClient {
      * @param cx  any context
      * @param db  the local store
      * @param t4  the thread row id
-     * @param tg  the wire message id the reaction points at
+     * @param key the row key of the target message
+     * @param tg  the wire message id the reaction points at, empty for none
      * @param tx  the body of the target message, which lands in the fallback text
      * @param bd  the emoji
      * @param rem true to take the reaction back, false to add it
      * @return one line naming what happened, shown in the user interface
      */
-    static synchronized String rea(Context cx, Db db, long t4, String tg, String tx, String bd, boolean rem) {
+    static synchronized String rea(Context cx, Db db, long t4, String key, String tg, String tx, String bd, boolean rem) {
         if (db.loc(t4) || db.seen(t4) || mlock(db.mode(t4),db.fp(t4))) return "No encrypted reaction channel. Nothing sent.";
+        try {
+            if (tg.isEmpty() || xway(cx,db,t4)) return xrea(cx,db,t4,key,tx,bd,rem);
+        } catch (IOException | RuntimeException e4) {
+            err("reaction failed", e4);
+            return "reaction failed: " + e4;
+        }
         String oa = Tgm.RAP;
         String oi = Tgm.RIP;
         mrc();
@@ -1202,8 +1209,7 @@ public class RcsClient {
             Tgm.WIRE = 2;
             Http.Rsp r4 = g4.rct(ad, tg, bd, tx, rem, tk);
             int gs = Tgm.gst(r4);
-            String key = db.gv("x:" + tg);
-            if (gs == 0 && !key.isEmpty()) {
+            if (gs == 0) {
                 if (rem) db.clearReaction(key, "");
                 else db.setReaction(key, "", bd, System.currentTimeMillis());
             }
@@ -1216,6 +1222,52 @@ public class RcsClient {
             Tgm.RAP = oa;
             Tgm.RIP = oi;
         }
+    }
+
+    /**
+     * Tells if a thread sends as SMS / MMS right now, from the cached caps.
+     * @param cx any context
+     * @param db the local store
+     * @param t4 the thread row id
+     * @return true when the transport pick gives SMS or MMS
+     * @throws IOException when no active sending line exists
+     */
+    static boolean xway(Context cx, Db db, long t4) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
+        int fp = db.fp(t4);
+        boolean seen = db.seen(t4);
+        int md = amod(db.mode(t4),fp,seen,sp.getInt("defmode",Db.AUTO));
+        Tel ln = asub(cx,db,t4);
+        byte[] tk = areg(sp,ln.msis);
+        int cp = !db.rgid(t4).isEmpty() || !db.loc(t4) && db.addr(t4).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(t4),Long.MAX_VALUE);
+        RcsAuto.Way w4 = RcsAuto.pick(md,fp,seen,alive(db,t4,ln.msis,tk,sp),tk != null,db.grp(t4) || db.rec(t4).length > 1,false,cp);
+        return w4 == RcsAuto.Way.SMS || w4 == RcsAuto.Way.MMS;
+    }
+
+    /**
+     * Sends a reaction in the Bugle text form, as SMS in a direct chat / MMS in a group, and stores it.
+     * @param cx  any context
+     * @param db  the local store
+     * @param t4  the thread row id
+     * @param key the row key of the target message
+     * @param tx  the body of the target message
+     * @param bd  the emoji
+     * @param rem true to take the reaction back, false to add it
+     * @return the SMS / MMS result line, or the raw error
+     * @throws IOException when the thread has no recipients / no active sending line exists / the SMS send fails
+     */
+    private static String xrea(Context cx, Db db, long t4, String key, String tx, String bd, boolean rem) throws IOException {
+        String[] pe = db.rec(t4);
+        if (pe.length == 0) throw new IOException("thread " + t4 + " has an invalid recipient list");
+        boolean many = pe.length > 1 || db.grp(t4);
+        Tel ln = asub(cx,db,t4);
+        String xt = Tgm.xrt(rem,db.rmt(key),bd,tx);
+        String res = many ? MmsOut.send(cx,db,t4,ln,pe,xt,null) : sms(cx,ln,pe[0],xt);
+        if (!Later.sent(res)) return res;
+        if (many) db.sv("rx:n:" + res.substring("MMS queued: ".length()),key);
+        if (rem) db.clearReaction(key,"");
+        else db.setReaction(key,"",bd,System.currentTimeMillis());
+        return res;
     }
 
     static final String MWAIT = "No accepted MLS group for this conversation. Nothing sent.";
