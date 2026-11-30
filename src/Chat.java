@@ -1076,13 +1076,22 @@ final class Chat {
         rg.setTranslationX(-24 * unit);
         wp.addView(rg, new FrameLayout.LayoutParams(rg.getLayoutParams().width, rg.getLayoutParams().height,
                 Gravity.START | Gravity.CENTER_VERTICAL));
-        touch(wp, rg, mg);
+        if (rply(mg)) touch(wp, rg, mg);
         wp.setOnClickListener(vw -> tap(mg));
         wp.setOnLongClickListener(vw -> {
             lift(mg, wp);
             return true;
         });
         return wp;
+    }
+
+    /**
+     * Tells if a message takes a reply.
+     * @param mg the message
+     * @return true for an RCS message w/ a wire id in an RCS chat
+     */
+    private boolean rply(Msg mg) {
+        return rcs && mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WRCS || mg.xp == Db.WETF || mg.xp == Db.WMLS);
     }
 
     /**
@@ -1647,7 +1656,8 @@ final class Chat {
             copy = copy(mg);
             collect(((ViewGroup) copy.getChildAt(0)).getChildAt(0));
             bar = reactions();
-            menu = UiHelper.menu(ac, new String[]{"Reply", "Copy", "Forward", "Delete", "Info"}, this::pick);
+            menu = UiHelper.menu(ac, rply(mg) ? new String[]{"Reply", "Copy", "Forward", "Delete", "Info"}
+                    : new String[]{"Copy", "Forward", "Delete", "Info"}, this::pick);
             int un = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
             bar.measure(un, un);
             menu.measure(un, un);
@@ -1792,10 +1802,11 @@ final class Chat {
         private void pick(int ix) {
             if (closing) return;
             shut();
-            if (ix == 0) reply(msg.key);
-            else if (ix == 1) copyMessage(msg);
-            else if (ix == 2) host.forward(msg.body, msg.uri);
-            else if (ix == 3) delete(msg);
+            int k4 = rply(msg) ? ix : ix + 1;
+            if (k4 == 0) reply(msg.key);
+            else if (k4 == 1) copyMessage(msg);
+            else if (k4 == 2) host.forward(msg.body, msg.uri);
+            else if (k4 == 3) delete(msg);
             else info(msg);
         }
 
@@ -2265,13 +2276,13 @@ final class Chat {
         sending++;
         sendState();
         job(() -> {
-            boolean ok = false;
+            String res = null;
             try {
-                String res = host.send(tid, tx, ur);
-                ok = Later.sent(res);
+                res = host.send(tid, tx, ur);
                 return res;
             } finally {
-                if (rq && rk.equals(host.replyDraft(tid))) host.replyDraft(tid, "");
+                boolean ok = Later.sent(res);
+                if (rq && !RcsClient.NORP.equals(res) && rk.equals(host.replyDraft(tid))) host.replyDraft(tid, "");
                 if (lid >= 0 && ok) Later.cancel(ac, lid);
                 else if (lid >= 0) Later.free(ac, lid);
             }
@@ -2279,6 +2290,13 @@ final class Chat {
             if (!on) return;
             sending--;
             if (lid >= 0) gone.remove("later" + lid);
+            if (RcsClient.NORP.equals(res) && lid < 0) {
+                if (field.getText().length() == 0) field.setText(tx);
+                if (attach == null) attach = ur;
+                if (rq) reply(rk);
+                else strips();
+                save();
+            }
             if (!Later.sent(res) || res.contains(RcsAuto.ESAV)) host.notice(res == null ? "Send failed. The app gave no result." : esv(res));
             sendState();
             refresh();

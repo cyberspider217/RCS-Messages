@@ -93,6 +93,7 @@ public class RcsClient {
     static boolean ISSAT = true;
     static final long RGAP = 3600L;
     static final long CPT = 3600000L;
+    static final String NORP = "Trouble with RCS chats. Try sending without a reply.";
     static final int RMAX = 7;
     static String DGENC;
 
@@ -1494,6 +1495,7 @@ public class RcsClient {
                 db.setReplyDraft(th,"");
                 return res;
             }
+            if (!db.replyDraft(th).isEmpty()) return NORP;
             if (id) throw new IOException("Carrier messaging needs the phone numbers for this group.");
             if (way == RcsAuto.Way.MMS) return MmsOut.send(cx,db,th,ln,pe,tx,ur);
             if (way != RcsAuto.Way.SMS || pe.length != 1 || ur != null) throw new IOException("No transport for this message.");

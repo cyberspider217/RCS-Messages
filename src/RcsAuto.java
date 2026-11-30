@@ -457,7 +457,7 @@ final class RcsAuto {
      */
     static String send(Context cx, Db db, long th, long row, Tel line, String ad, boolean grp, String tx, String ur, byte[] tk, String rq) throws IOException {
         String wq = rq.isEmpty() ? "" : db.gv("w:" + rq);
-        if (!rq.isEmpty() && wq.isEmpty()) throw new IOException("The message " + rq + " has no RCS id to answer.");
+        if (!rq.isEmpty() && wq.isEmpty()) throw new IOException("message " + rq + " has an invalid reply target");
         String key = keep(db,th,row,tx,ur,type(cx,ur),Db.WRCS,rq);
         try {
             return rship(cx,db,th,key,line,ad,grp,tx,ur,wq,tk);
@@ -628,7 +628,7 @@ final class RcsAuto {
                 tx = db.mtx(Long.parseLong(key.substring(2)));
                 String rq = db.replyTo(key);
                 wq = rq.isEmpty() ? "" : db.gv("w:" + rq);
-                if (!rq.isEmpty() && wq.isEmpty()) throw new IOException("The message " + rq + " has no RCS id to answer.");
+                if (!rq.isEmpty() && wq.isEmpty()) throw new IOException("message " + rq + " has an invalid reply target");
                 String[] pe = db.rec(th);
                 many = pe.length > 1 || db.grp(th);
                 ad = db.addr(th);
