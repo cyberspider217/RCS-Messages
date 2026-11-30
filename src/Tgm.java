@@ -1018,8 +1018,7 @@ final class Tgm {
     byte[] rctb(String to, String tgt, String emo, String rtx, boolean rem, byte[] tok) {
         Pbw p4 = new Pbw();
         p4.raw(1, did(to));
-        String bd = rtx.isEmpty() ? emo
-                : "\u200a\u200b" + emo + "\u200b to \u201c\u200a" + rtx + "\u200a\u201d\u200a";
+        String bd = rtx.isEmpty() ? emo : xrt(rem, null, emo, rtx);
         byte[] ct = grch(grcc("text/plain", bd.getBytes(StandardCharsets.UTF_8)),
                 grca(RNS, "In-Reply-To-Message-Id", tgt),
                 grca(RNS, "Message-Reply-Type",
@@ -1029,6 +1028,23 @@ final class Tgm {
         p4.raw(3, ahdr(UUID.randomUUID().toString(), tok));
         p4.num(15, 0L);
         return p4.out();
+    }
+
+    /**
+     * Builds the Bugle text form of a reaction.
+     * @param rem true for a removal
+     * @param mt  the mime type of the target, null for a text target, or empty when unknown
+     * @param emo the emoji
+     * @param bd  the body of a text target
+     * @return the reaction text
+     */
+    static String xrt(boolean rem, String mt, String emo, String bd) {
+        String m4 = mt == null ? null : mt.toLowerCase(Locale.ROOT);
+        String tl = m4 == null ? "\u201c\u200a" + bd + "\u200a\u201d" : m4.equals("image/gif") ? "a GIF"
+                : m4.startsWith("image/") ? "a photo" : m4.startsWith("video/") ? "a video"
+                : m4.startsWith("audio/") ? "an audio file" : m4.contains("vcard") ? "a contact"
+                : m4.isEmpty() ? "an unknown message type" : "a file";
+        return "\u200a" + (rem ? "Removed \u200c" + emo + "\u200c from " : "\u200b" + emo + "\u200b to ") + tl + "\u200a";
     }
 
     /**
@@ -2786,6 +2802,12 @@ final class Tgm {
                 th.setDaemon(true);
                 return th;
             });
+    private static final java.util.regex.Pattern XRA = java.util.regex.Pattern.compile(
+            "(?s)^\u200a[^\u200b\u200a]*\u200b([^\u200b]*)\u200b[^\u200b\u200a]*\u200a(.*)\u200a[^\u200b\u200a]*\u200a\\Z",
+            java.util.regex.Pattern.UNICODE_CASE);
+    private static final java.util.regex.Pattern XRR = java.util.regex.Pattern.compile(
+            "(?s)^\u200a[^\u200c\u200a]*\u200c([^\u200c]*)\u200c[^\u200c\u200a]*\u200a(.*)\u200a[^\u200c\u200a]*\u200a\\Z",
+            java.util.regex.Pattern.UNICODE_CASE);
     private static final java.util.regex.Pattern SRA = java.util.regex.Pattern.compile(
             "(Loved|Liked|Disliked|Laughed at|Emphasized|Emphasised|Questioned) "
                     + "[\u201c\"](.*)[\u201d\"]", java.util.regex.Pattern.DOTALL);
@@ -3314,13 +3336,19 @@ final class Tgm {
     }
 
     /**
-     * Reads a reaction that Crapple's Messages sent as SMS text, such as Loved and a quote.
+     * Reads a reaction that Bugle / Crapple's Messages sent as SMS text.
      * @param bd the SMS body
      * @return the emoji, the quoted text and "1" for a removal or "0" for an add, or null when
      *         the body is no reaction text
      */
     static String[] smsReaction(String bd) {
         String t4 = bd.trim();
+        for (String s4 : new String[]{bd, t4}) {
+            java.util.regex.Matcher x4 = XRA.matcher(s4);
+            if (x4.find()) return new String[]{x4.group(1), x4.group(2), "0"};
+            x4 = XRR.matcher(s4);
+            if (x4.find()) return new String[]{x4.group(1), x4.group(2), "1"};
+        }
         java.util.regex.Matcher m4 = SRA.matcher(t4);
         boolean rem = false;
         if (!m4.matches()) {
