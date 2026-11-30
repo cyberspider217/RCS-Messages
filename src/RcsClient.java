@@ -1421,7 +1421,7 @@ public class RcsClient {
             int cp = -1;
             if (mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
-                cp = RcsAuto.caps(new String[]{to},tk);
+                cp = RcsAuto.caps(ln.msis,new String[]{to},tk);
                 if ((cp & 4) != 0) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
             }
             if (mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
@@ -1429,7 +1429,7 @@ public class RcsClient {
                 String[] gp = gi.isEmpty() || pe.length > 1 ? RcsAuto.nums(cx,ln,pe) : RcsAuto.ros(gi,ln.msis,tk);
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
                 if (!gi.isEmpty()) db.gadd(gi,false,gp);
-                cp = RcsAuto.caps(gp,tk);
+                cp = RcsAuto.caps(ln.msis,gp,tk);
                 if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk),gp);
             }
             if (!mg.isEmpty()) {
@@ -1450,7 +1450,7 @@ public class RcsClient {
             String[] np = null;
             if (way == RcsAuto.Way.LOOK) {
                 np = RcsAuto.nums(cx,ln,pe);
-                if (cp < 0) cp = RcsAuto.caps(np,tk);
+                if (cp < 0) cp = RcsAuto.caps(ln.msis,np,tk);
                 way = RcsAuto.pick(md,fp,db.seen(th),alive(db,th,ln.msis,tk,sp),true,many,ur!=null,cp);
             }
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
@@ -1579,7 +1579,7 @@ public class RcsClient {
             byte[] tk = areg(sp, t4.msis);
             if (tk == null || t4.msis.equals(e)) continue;
             try {
-                return RcsAuto.caps(new String[]{e}, tk);
+                return RcsAuto.caps(t4.msis, new String[]{e}, tk);
             } catch (IOException ex) {
                 la = ex;
             }

@@ -18,7 +18,6 @@ final class RcsAuto {
     enum Way { MLS, ETF, WAIT, RCS, SMS, MMS, LOOK }
     static final String AFB = "afb";
     static final String ESAV = ", error saving the send state: ";
-    private static final String HOST = "instantmessaging-pa-jms-us.googleapis.com";
     private static final long CAP = 3600000L;
     private static final long DAY = 86400000L;
     private static final long FB = 300000L;
@@ -87,6 +86,7 @@ final class RcsAuto {
 
     /**
      * Sends a unary request to an RCS service.
+     * @param ms   the line number
      * @param svc  the service path
      * @param fn   the method name
      * @param body the request
@@ -94,8 +94,8 @@ final class RcsAuto {
      * @throws RcsClient.RegFail when the service refuses the call, with the gRPC status mapped from HTTP when the answer names none
      * @throws IOException       when the connection fails / the TachyonError trailer doesn't decode
      */
-    private static byte[] post(String svc, String fn, byte[] body) throws IOException {
-        Http.Rsp rsp = Tgm.jpost(svc,fn,body);
+    private static byte[] post(String ms, String svc, String fn, byte[] body) throws IOException {
+        Http.Rsp rsp = Tgm.jpost(ms,svc,fn,body);
         int gs = Tgm.gst(rsp);
         if (rsp.code != 200 || gs != 0) throw new RcsClient.RegFail(Tgm.why(fn,rsp),rsp.code,gs < 0 ? hgs(rsp.code) : gs,RcsClient.tce(rsp));
         return rsp.body == null || rsp.body.length == 0 ? new byte[0] : Tgm.dfr5(rsp.body);
@@ -134,17 +134,18 @@ final class RcsAuto {
 
     /**
      * Uses one lookup for the whole membership. Never guesses support for a missing member.
+     * @param ms the line number
      * @param pe the phone numbers
      * @param tk the registration token
      * @return the capability bits all members share
      * @throws IOException when the lookup fails
      */
-    static int caps(String[] pe, byte[] tk) throws IOException {
+    static int caps(String ms, String[] pe, byte[] tk) throws IOException {
         Pbw p = new Pbw(); p.raw(1,head(tk));
         for (String n : pe) p.raw(2,dest(n,false));
         p.bit(3,true);
         if (pe.length == 0) return 0;
-        byte[] r = post(Tgm.REG,"LookupRegistered",p.out());
+        byte[] r = post(ms,Tgm.REG,"LookupRegistered",p.out());
         int all = 7;
         for (String n : pe) all &= RcsClient.cbits(r,n);
         return all;
@@ -197,7 +198,7 @@ final class RcsAuto {
         }
         p.raw(4,dest(tel.msis,false));
         for (String n : pe) { if (!n.equals(tel.msis)) p.raw(4,dest(n,false)); }
-        post(Tgm.GRP,"CreateGroup",p.out());
+        post(tel.msis,Tgm.GRP,"CreateGroup",p.out());
         db.sv("rgl:" + th,tel.msis); db.rgid(th,id);
         String[] al = java.util.Arrays.copyOf(pe,pe.length + 1); al[pe.length] = tel.msis; db.gadd(id,true,al);
         return id;
@@ -213,7 +214,7 @@ final class RcsAuto {
      */
     static String[] ros(String gi, String self, byte[] tk) throws IOException {
         Pbw p = new Pbw(); p.raw(1,head(tk)); p.raw(2,dest(gi,true));
-        byte[] g = Tgm.fld(post(Tgm.GRP,"GetGroupInfo",p.out()),2);
+        byte[] g = Tgm.fld(post(self,Tgm.GRP,"GetGroupInfo",p.out()),2);
         if (g == null) throw new IOException("GetGroupInfo gave no group for " + gi);
         java.util.ArrayList<String> out = new java.util.ArrayList<>();
         Pbr r = new Pbr(g);
@@ -353,10 +354,10 @@ final class RcsAuto {
      */
     private static void out(Context cx, Tel line, byte[] to, byte[] wr, byte[] tk) throws IOException {
         try {
-            post(Tgm.MSG,"SendMessage",req(to,wr,tk));
+            post(line.msis,Tgm.MSG,"SendMessage",req(to,wr,tk));
         } catch (RcsClient.RegFail ex) {
             if (kind(ex) != 2) throw ex;
-            post(Tgm.MSG,"SendMessage",req(to,wr,RcsClient.rtb(cx,line)));
+            post(line.msis,Tgm.MSG,"SendMessage",req(to,wr,RcsClient.rtb(cx,line)));
         }
     }
 
@@ -452,7 +453,7 @@ final class RcsAuto {
      * @throws IOException           when the upload / the post fails
      */
     private static String rship(Context cx, Db db, long th, String key, Tel line, String ad, boolean grp, String tx, String ur, String wq, byte[] tk) throws IOException {
-        Tgm wire = new Tgm(HOST,"",line.msis,true);
+        Tgm wire = new Tgm(Tgm.jms(line.msis),"",line.msis,true);
         byte[] part = Tgm.grcc("text/plain",tx.getBytes(StandardCharsets.UTF_8));
         byte[] body;
         if (ur == null) body = wq.isEmpty() ? Tgm.grcd(part) : Tgm.replyBlock(wq,part);
@@ -492,7 +493,7 @@ final class RcsAuto {
     private static String eship(Context cx, Db db, long th, String key, Tel line, String ad, String tx, byte[] tk) throws IOException {
         byte[] pt = Etf.env(Tgm.ginst(cx),"text/plain",tx.getBytes(StandardCharsets.UTF_8));
         byte[] body = Tgm.grcd(Tgm.grcc(Etf.MT,RcsClient.etf(cx,db).enc(ad,pt)));
-        Tgm wire = new Tgm(HOST,"",line.msis,true);
+        Tgm wire = new Tgm(Tgm.jms(line.msis),"",line.msis,true);
         String id = db.gv("w:" + key);
         out(cx,line,dest(ad,false),wire.destWrap(dest(line.msis,false),body,0,id),tk);
         return done(cx,db,th,key,Db.WETF,ad,"etouffee grpc-status 0, " + id);

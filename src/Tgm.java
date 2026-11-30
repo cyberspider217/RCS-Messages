@@ -577,10 +577,31 @@ final class Tgm {
     static byte[] pay(Http.Rsp r4, String mth) throws IOException {
         int g4 = gst(r4);
         if (r4.code != 200 || g4 != 0) {
-            throw new IOException(mth + " HTTP " + r4.code + ", gRPC " + g4 + ", "
-                    + Cid.nz(r4.hd("grpc-message")));
+            int tc = RcsClient.tce(r4);
+            int me = mle(r4);
+            throw new RcsClient.RegFail(mth + " HTTP " + r4.code + ", gRPC " + g4 + ", "
+                    + Cid.nz(r4.hd("grpc-message")) + (tc < 0 ? "" : ", TachyonError " + tc)
+                    + (me < 0 ? "" : ", MlsError " + me), r4.code, g4, tc);
         }
         return dfr5(r4.body);
+    }
+
+    /**
+     * Reads the MlsError number from the mlserror-bin trailer (Bugle bs6/dbza.smali L23).
+     * @param r4 the answer
+     * @return the number, or a value below zero when the answer carries no such trailer
+     * @throws IOException when the trailer doesn't decode
+     */
+    static int mle(Http.Rsp r4) throws IOException {
+        String v4 = Cid.nz(r4.hd("google.internal.communications.instantmessaging.v1.mlserror-bin")).trim();
+        if (v4.isEmpty()) return -1;
+        Pbr p5 = new Pbr(android.util.Base64.decode(v4, android.util.Base64.NO_WRAP));
+        while (p5.more()) {
+            p5.next();
+            if (p5.fld == 1 && p5.wt == 0) return (int) p5.vi();
+            p5.skip();
+        }
+        return -1;
     }
 
     /**
@@ -2436,15 +2457,26 @@ final class Tgm {
     static final String JMS = "instantmessaging-pa-jms-us.googleapis.com";
 
     /**
-     * Posts one unary gRPC call to the Tachygram host with the same headers as rpc.
-     * @param svc the service name
-     * @param mth the method name
+     * Gets the Tachygram host of a line from its ACS config (the ImUrl region host).
+     * @param ms the line number
+     * @return the host, {@code JMS} when the config names none
+     */
+    static String jms(String ms) {
+        String h4 = bare(RcsClient.CTX.getSharedPreferences(Cid.PRF, 0).getString("acs_imh_" + ms, ""));
+        return h4.isEmpty() ? JMS : h4;
+    }
+
+    /**
+     * Posts a unary gRPC call to the Tachygram host of a line with the same headers as rpc.
+     * @param ms   the line number
+     * @param svc  the service name
+     * @param mth  the method name
      * @param body the serialized request, without the gRPC frame
      * @return the raw response
      * @throws IOException when the call fails on the wire
      */
-    static Http.Rsp jpost(String svc, String mth, byte[] body) throws IOException {
-        return hpost(JMS, svc, mth, body);
+    static Http.Rsp jpost(String ms, String svc, String mth, byte[] body) throws IOException {
+        return hpost(jms(ms), svc, mth, body);
     }
 
     /**
@@ -2712,7 +2744,7 @@ final class Tgm {
             byte[] tk = RcsClient.areg(cx.getSharedPreferences(Cid.PRF, 0), ln.msis);
             if (tk == null) throw new IOException("This line has no RCS registration.");
             String to = tdst(cx, db, tid, ln);
-            Http.Rsp r4 = jpost(MSG, "SendMessage", typingBody(to, to.matches("[0-9a-f]{32}"), ln.msis, tk, on));
+            Http.Rsp r4 = jpost(ln.msis, MSG, "SendMessage", typingBody(to, to.matches("[0-9a-f]{32}"), ln.msis, tk, on));
             if (r4.code != 200 || gst(r4) != 0) {
                 throw new IOException(why("typing", r4));
             }

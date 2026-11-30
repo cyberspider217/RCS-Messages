@@ -213,7 +213,7 @@ final class Mtg {
                     RcsMls.encodeApp(rdu32(stas[3]), text)));
             if (encs.length != 6 || !Arrays.equals(encs[3], stas[3])) throw new IOException("MLS key generation differs from the status");
             byte[] part = part(encs[1], era, encs[5]);
-            byte[] body = new Tgm(Tgm.JMS, "", lin.line, true).mbody(peer, msid, part, tokn);
+            byte[] body = new Tgm(Tgm.jms(lin.line), "", lin.line, true).mbody(peer, msid, part, tokn);
             lin.stor.send(lin.line, MlsIn.CHAT, snap.revision(), encs[0], msid.getBytes(StandardCharsets.UTF_8), part);
             return new Snd(msid, part, body);
         }
@@ -233,7 +233,7 @@ final class Mtg {
     }
 
     /**
-     * Seals one text, posts SendMessage to the JMS host and marks the send done after gRPC status 0.
+     * Seals one text, posts SendMessage to the Tachygram host of the line and marks the send done after gRPC status 0.
      * A failed post leaves the part in the outbox.
      * @param lin the line inputs
      * @param tokn the RCS-scope token
@@ -247,7 +247,7 @@ final class Mtg {
      */
     static String send(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text) throws IOException, GeneralSecurityException {
         Snd snd = seal(lin, tokn, peer, gpid, text);
-        Tgm.pay(Tgm.jpost(Tgm.MSG, "SendMessage", snd.body), "SendMessage");
+        Tgm.pay(Tgm.jpost(lin.line, Tgm.MSG, "SendMessage", snd.body), "SendMessage");
         done(lin, snd.msid);
         return snd.msid;
     }
