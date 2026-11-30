@@ -306,7 +306,7 @@ final class RcsAuto {
      */
     private static String txt(Exception ex) {
         String m = ex.getMessage();
-        return m == null ? ex.getClass().getName() : m;
+        return m == null ? ex.getClass().getName() : ex instanceof java.net.UnknownHostException || ex instanceof java.net.SocketTimeoutException ? ex.toString() : m;
     }
 
     /**
@@ -556,11 +556,11 @@ final class RcsAuto {
             db.del("rt:" + key);
             fail(db,key);
             plan(cx,db);
-            return "Send failed: " + msg;
+            return "Send failed: " + Tgm.fe(cx,msg);
         }
         db.sv("rt:" + key,th + "," + fst + "," + (n + 1) + "," + (now + Math.min(1000L << Math.min(n,12),CAP)));
         plan(cx,db);
-        return "Not sent, trying again: " + msg;
+        return "Not sent, trying again: " + Tgm.fe(cx,msg);
     }
 
     /**
@@ -640,7 +640,7 @@ final class RcsAuto {
                 Tel ln = RcsClient.asub(cx,db,th);
                 res = ur == null ? RcsClient.sms(cx,ln,pe[0],tx) : MmsOut.send(cx,db,th,ln,pe,tx,ur);
             } catch (IOException | RuntimeException ex) {
-                return "Send failed: " + txt(ex);
+                return "Send failed: " + Tgm.fe(cx,txt(ex));
             }
             if (!Later.sent(res)) return res;
             try {
