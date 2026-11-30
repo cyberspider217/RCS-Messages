@@ -58,6 +58,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -136,6 +137,8 @@ public final class Main extends Activity implements Chat.Host {
     private TextView res;
     private String pnum;
     private int pfr = CHAT;
+    private int dfr = CHAT;
+    private FrameLayout pop;
     private long tab;
     private int efr = INBOX;
     private Db.Fol fcp;
@@ -206,6 +209,7 @@ public final class Main extends Activity implements Chat.Host {
             fwdUri = st.getString("fwdu");
             pnum = st.getString("pnum");
             pfr = st.getInt("pfr", CHAT);
+            dfr = st.getInt("dfr", CHAT);
             tab = st.getLong("tab");
             efr = st.getInt("efr", INBOX);
             if (st.containsKey("fid")) {
@@ -297,6 +301,7 @@ public final class Main extends Activity implements Chat.Host {
         out.putString("fwdu", fwdUri);
         out.putString("pnum", pnum);
         out.putInt("pfr", pfr);
+        out.putInt("dfr", dfr);
         out.putLong("tab", tab);
         out.putInt("efr", efr);
         if (fcp != null) {
@@ -620,6 +625,7 @@ public final class Main extends Activity implements Chat.Host {
             chat = null;
         }
         vw = v;
+        pop = null;
         int u = UiHelper.unit(this);
         FrameLayout fr = new FrameLayout(this);
         fr.setBackgroundColor(UiHelper.DEEP);
@@ -653,7 +659,7 @@ public final class Main extends Activity implements Chat.Host {
      * @return true on the inbox without search and on onboarding pages
      */
     private boolean root() {
-        return vw == INBOX && !srch || vw >= WELCOME && vw != INFO;
+        return vw == INBOX && !srch && pop == null || vw >= WELCOME && vw != INFO;
     }
 
     /** Goes one step back: closes a chat layer, ends search or opens the parent screen. */
@@ -663,11 +669,15 @@ public final class Main extends Activity implements Chat.Host {
                 if (!chat.back()) inbox();
                 break;
             case INBOX:
+                if (unpop()) break;
                 srch = false;
                 ft = "";
                 inbox();
                 break;
-            case DETAILS: chat(tid); break;
+            case DETAILS:
+                if (dfr == INBOX) inbox();
+                else chat(tid);
+                break;
             case PERSON:
                 if (pfr == DETAILS) details(tid);
                 else chat(tid);
@@ -1251,6 +1261,7 @@ public final class Main extends Activity implements Chat.Host {
             try (Cursor rs = db.thrs()) {
                 er = Cid.nz(rs.getExtras().getString("error"));
                 fs = new Db.Fs(db);
+                HashMap<Long, long[]> fl = db.tfl();
                 boolean ck = fs.ctc() && has(android.Manifest.permission.READ_CONTACTS);
                 while (rs.moveToNext()) {
                     String ms = Cid.nz(rs.getString(10));
@@ -1263,6 +1274,8 @@ public final class Main extends Activity implements Chat.Host {
                     else if (!rs.isNull(5) && rs.getInt(5) == 1 && !pv.isEmpty()) pv = "You: " + pv;
                     int uc = rs.isNull(11) ? 0 : rs.getInt(11);
                     if (uc == 0 && !rs.isNull(4) && rs.getInt(4) == 1) uc = 1;
+                    long[] f4 = fl.get(t);
+                    if (uc == 0 && f4 != null && f4[2] == 1) uc = 1;
                     Bitmap ph = null;
                     Uri pu = !gp && pe.length == 1 ? photo(pe[0]) : null;
                     if (pu != null) {
@@ -1352,7 +1365,7 @@ public final class Main extends Activity implements Chat.Host {
                 View lead = r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
                         : UiHelper.avatar(this, nm, (Integer) r[7], 44);
                 rw = UiHelper.listRow(this, lead, nm, pv, null, tm, uc, UiHelper.PRIMARY,
-                        () -> chat(t), null);
+                        () -> chat(t), () -> hold(t));
                 rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : ""));
                 rvw.put(t, new Object[]{sg, rw});
             }
@@ -1366,6 +1379,144 @@ public final class Main extends Activity implements Chat.Host {
         dest.addView(nfold);
         tset();
         filt();
+    }
+
+    /**
+     * Finds the row of a chat in the chat list.
+     * @param t the thread id
+     * @return the row, or null when the list has none for {@code t}
+     */
+    private View rfind(long t) {
+        for (int k = 0; k < box.getChildCount(); k++) {
+            View v = box.getChildAt(k);
+            if (v.getTag() instanceof Object[] && (Long) ((Object[]) v.getTag())[2] == t) return v;
+        }
+        return null;
+    }
+
+    /**
+     * Handles a long press on a chat row.
+     * @param t the thread id
+     */
+    private void hold(long t) {
+        Object[] tg = (Object[]) rfind(t).getTag();
+        String[] pe = (String[]) tg[1];
+        boolean one = pe.length == 1 && ((Integer) tg[3] & 1) != 0;
+        work.execute(() -> {
+            boolean ac = false;
+            try {
+                ac = one && !(has(android.Manifest.permission.READ_CONTACTS) && Contacts.name(this, pe[0]) != null);
+            } catch (IllegalStateException ex) {
+                hd.post(() -> notice("error reading contact " + pe[0] + ": " + ex));
+            }
+            final boolean ac2 = ac;
+            hd.post(() -> {
+                if (!isDestroyed() && vw == INBOX) hmenu(t, ac2);
+            });
+        });
+    }
+
+    /**
+     * Opens the chat menu at the row of a chat.
+     * @param t  the thread id
+     * @param ac true to offer Add contact
+     */
+    private void hmenu(long t, boolean ac) {
+        View rw = rfind(t);
+        if (rw == null) return;
+        Object[] tg = (Object[]) rw.getTag();
+        String[] pe = (String[]) tg[1];
+        int kd = (Integer) tg[3], uc = (Integer) tg[4];
+        boolean mu = (kd & Db.TMU) != 0;
+        LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
+        if (uc > 0) m.put("Mark as read", () -> lact("marking chat read", () -> markRead(t)));
+        else m.put("Mark as unread", () -> lact("marking chat unread", () -> db.sunr(t, true)));
+        m.put(mu ? "Unmute" : "Mute", () -> lact(mu ? "unmuting chat" : "muting chat", () -> db.scmu(t, mu ? 0 : -1)));
+        if (ac) m.put("Add contact", () -> addc(pe[0]));
+        if (pe.length > 0) m.put("Add to group", () -> {
+            to.clear();
+            to.addAll(Arrays.asList(pe));
+            newChat();
+        });
+        m.put("Details", () -> {
+            dfr = INBOX;
+            details(t);
+        });
+        popm(rw, m);
+    }
+
+    /**
+     * Opens a menu at a row of the chat list.
+     * @param rw the row
+     * @param m  the item labels, each to its action
+     */
+    private void popm(View rw, LinkedHashMap<String, Runnable> m) {
+        unpop();
+        int u = UiHelper.unit(this);
+        FrameLayout fr = (FrameLayout) notes.getParent();
+        Runnable[] gs = m.values().toArray(new Runnable[0]);
+        View mn = UiHelper.scroll(this, UiHelper.menu(this, m.keySet().toArray(new String[0]), ix -> {
+            unpop();
+            gs[ix].run();
+        }));
+        int[] a = new int[2], b = new int[2];
+        rw.getLocationInWindow(a);
+        fr.getLocationInWindow(b);
+        int top = a[1] - b[1] - fr.getPaddingTop(), dn = top + rw.getHeight();
+        int ah = fr.getHeight() - fr.getPaddingTop() - fr.getPaddingBottom();
+        mn.measure(View.MeasureSpec.makeMeasureSpec(fr.getWidth() - fr.getPaddingLeft() - fr.getPaddingRight() - 68 * u,
+                View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(ah, View.MeasureSpec.AT_MOST));
+        int h = mn.getMeasuredHeight();
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        lp.setMarginStart(68 * u);
+        lp.topMargin = dn + h <= ah ? dn : top >= h ? top - h : Math.max(0, ah - h);
+        FrameLayout ly = new FrameLayout(this);
+        ly.setClickable(true);
+        ly.setOnClickListener(v -> unpop());
+        ly.addView(mn, lp);
+        pop = ly;
+        fr.addView(ly, fr.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+        backs();
+    }
+
+    /**
+     * Closes the chat menu.
+     * @return true when a menu was open
+     */
+    private boolean unpop() {
+        if (pop == null) return false;
+        ((ViewGroup) pop.getParent()).removeView(pop);
+        pop = null;
+        backs();
+        return true;
+    }
+
+    /**
+     * Runs a store change on a worker and redraws the screen.
+     * @param wh what the change does, for the error text (for example "muting chat")
+     * @param go the change
+     */
+    private void lact(String wh, Runnable go) {
+        work.execute(() -> {
+            try {
+                go.run();
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                hd.post(() -> notice("error " + wh + ": " + ex));
+            }
+            hd.post(this::reload);
+        });
+    }
+
+    /**
+     * Opens the contacts app to save a number as a new contact.
+     * @param n the number
+     */
+    private void addc(String n) {
+        Intent in = new Intent(ContactsContract.Intents.Insert.ACTION);
+        in.setType(ContactsContract.RawContacts.CONTENT_TYPE);
+        in.putExtra(ContactsContract.Intents.Insert.PHONE, n);
+        startActivity(in);
     }
 
     /**
@@ -1538,11 +1689,13 @@ public final class Main extends Activity implements Chat.Host {
     private void chat(long t) {
         if (chat != null) chat.close();
         tid = t;
+        dfr = CHAT;
         chat = new Chat(this, this, t);
         View v = chat.view();
         show(CHAT, v);
         work.execute(() -> {
             try {
+                db.sunr(t, false);
                 Notify.clear(getApplicationContext(), t);
                 RcsClient.gfill(getApplicationContext(), db, t);
             } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
@@ -3155,12 +3308,7 @@ public final class Main extends Activity implements Chat.Host {
                 hd.post(() -> notice("error opening chat with " + n + ": " + ex));
             }
         }));
-        if (!kn) pact(acts, "contact", "Add contact", () -> {
-            Intent in = new Intent(ContactsContract.Intents.Insert.ACTION);
-            in.setType(ContactsContract.RawContacts.CONTENT_TYPE);
-            in.putExtra(ContactsContract.Intents.Insert.PHONE, n);
-            startActivity(in);
-        });
+        if (!kn) pact(acts, "contact", "Add contact", () -> addc(n));
         bd.addView(acts);
         LinearLayout rr = UiHelper.row(this, "RCS chats", "Checking", null, null);
         TextView rv = (TextView) rr.getChildAt(1);
