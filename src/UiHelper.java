@@ -1159,9 +1159,15 @@ final class UiHelper {
      * @return the row
      */
     static LinearLayout choiceRow(Context cx, String title, String[] options, int sel, IntConsumer pick) {
-        int s = sel < 0 || sel >= options.length ? 0 : sel;
-        return row(cx, title, options[s], glyphView(cx, "chevron", DIM, 1),
-                () -> choose(cx, title, options, s, pick));
+        int[] s = {sel < 0 || sel >= options.length ? 0 : sel};
+        LinearLayout[] rw = new LinearLayout[1];
+        rw[0] = row(cx, title, options[s[0]], glyphView(cx, "chevron", DIM, 1),
+                () -> choose(cx, title, options, s[0], k -> {
+                    s[0] = k;
+                    ((TextView) rw[0].getChildAt(1)).setText(options[k]);
+                    pick.accept(k);
+                }));
+        return rw[0];
     }
 
     /**
