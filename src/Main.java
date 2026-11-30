@@ -61,11 +61,13 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
 /**
@@ -145,6 +147,10 @@ public final class Main extends Activity implements Chat.Host {
     private LinearLayout arow;
     private final HashSet<Long> dels = new HashSet<>();
     private final HashSet<Long> dgo = new HashSet<>();
+    private final LinkedHashSet<Long> pks = new LinkedHashSet<>();
+    private LinearLayout hbx;
+    private View nbar;
+    private View fab;
     private long tab;
     private int efr = INBOX;
     private Db.Fol fcp;
@@ -217,6 +223,7 @@ public final class Main extends Activity implements Chat.Host {
             pfr = st.getInt("pfr", CHAT);
             dfr = st.getInt("dfr", CHAT);
             arcv = st.getBoolean("arcv");
+            for (long x : st.getLongArray("pks")) pks.add(x);
             tab = st.getLong("tab");
             efr = st.getInt("efr", INBOX);
             if (st.containsKey("fid")) {
@@ -310,6 +317,7 @@ public final class Main extends Activity implements Chat.Host {
         out.putInt("pfr", pfr);
         out.putInt("dfr", dfr);
         out.putBoolean("arcv", arcv);
+        out.putLongArray("pks", pks.stream().mapToLong(Long::longValue).toArray());
         out.putLong("tab", tab);
         out.putInt("efr", efr);
         if (fcp != null) {
@@ -634,6 +642,7 @@ public final class Main extends Activity implements Chat.Host {
         }
         vw = v;
         pop = null;
+        if (v != INBOX) pks.clear();
         int u = UiHelper.unit(this);
         FrameLayout fr = new FrameLayout(this);
         fr.setBackgroundColor(UiHelper.DEEP);
@@ -664,10 +673,10 @@ public final class Main extends Activity implements Chat.Host {
 
     /**
      * Tells if Back leaves the app from this screen.
-     * @return true on the inbox without search and on onboarding pages
+     * @return true on the inbox w/o search, the archived view, a menu, and the select mode, and on onboarding pages
      */
     private boolean root() {
-        return vw == INBOX && !srch && !arcv && pop == null || vw >= WELCOME && vw != INFO;
+        return vw == INBOX && !srch && !arcv && pop == null && pks.isEmpty() || vw >= WELCOME && vw != INFO;
     }
 
     /** Goes one step back: closes a chat layer, ends search or opens the parent screen. */
@@ -678,6 +687,10 @@ public final class Main extends Activity implements Chat.Host {
                 break;
             case INBOX:
                 if (unpop()) break;
+                if (!pks.isEmpty()) {
+                    sclr();
+                    break;
+                }
                 if (arcv) {
                     arcv = false;
                     inbox();
@@ -1212,19 +1225,21 @@ public final class Main extends Activity implements Chat.Host {
             br.setMinimumHeight(56 * u);
             br.addView(UiHelper.iconButton(this, "back", "Close search", 0, UiHelper.TEXT, this::back));
             br.addView(sf, lp);
-            cl.addView(br);
+            nbar = br;
             sf.requestFocus();
             hd.post(() -> getSystemService(InputMethodManager.class).showSoftInput(sf, 0));
         } else if (arcv) {
-            cl.addView(UiHelper.bar(this, this::back, "Back", null, "Archived"));
+            nbar = UiHelper.bar(this, this::back, "Back", null, "Archived");
         } else {
-            cl.addView(UiHelper.bar(this, null, null, null, "Messages",
+            nbar = UiHelper.bar(this, null, null, null, "Messages",
                     UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
                         srch = true;
                         inbox();
                     }),
-                    UiHelper.iconButton(this, "cog", "Settings", 0, UiHelper.TEXT, this::settings)));
+                    UiHelper.iconButton(this, "cog", "Settings", 0, UiHelper.TEXT, this::settings));
         }
+        hbx = UiHelper.column(this, nbar);
+        cl.addView(hbx);
         tbx = UiHelper.column(this);
         if (arcv) tbx.setVisibility(View.GONE);
         cl.addView(tbx);
@@ -1258,7 +1273,8 @@ public final class Main extends Activity implements Chat.Host {
         add.setMinHeight(48 * u);
         FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         ap.setMargins(0, 0, 16 * u, 16 * u);
-        if (!srch && !arcv) fr.addView(add, ap);
+        fab = srch || arcv ? null : add;
+        if (fab != null) fr.addView(fab, ap);
         cl.addView(fr, new LinearLayout.LayoutParams(-1, 0, 1f));
         show(INBOX, cl);
         if (lst != null) fill(box, lst, lerr, lfs);
@@ -1359,7 +1375,7 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Builds the inbox rows and the folder tabs from the read data, reusing the row views that didn't change.
+     * Builds the inbox rows, the folder tabs, and the select bar from the read data, reusing the row views that didn't change.
      * @param dest the row column
      * @param rows each {tid, title, preview, ts, unread count, members, photo or null, avatar fill, folder type bits, archived, pin time in ms or 0}
      * @param err  the read error, or empty
@@ -1389,23 +1405,29 @@ public final class Main extends Activity implements Chat.Host {
                 for (Db.Fol f : fls) if (f.has(kd, t, uc)) tct.merge(f.id, uc, Integer::sum);
             }
             String tm = udate((Long) r[3]);
-            boolean pn = (Long) r[10] > 0;
+            boolean pn = (Long) r[10] > 0, pk = pks.contains(t);
+            String st = pks.isEmpty() ? null : pk ? "Selected" : "Not selected";
             String sg = nm + "\u001f" + pv + "\u001f" + tm + "\u001f" + uc + "\u001f" + r[7] + "\u001f"
-                    + System.identityHashCode(r[6]) + "\u001f" + pn;
+                    + System.identityHashCode(r[6]) + "\u001f" + pn + "\u001f" + pk;
             Object[] hv = rvw.get(t);
             View rw;
             if (hv != null && sg.equals(hv[0])) {
                 rw = (View) hv[1];
                 if (rw.getParent() != null) ((ViewGroup) rw.getParent()).removeView(rw);
             } else {
-                View lead = r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
+                View lead = pk ? ptile() : r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
                         : UiHelper.avatar(this, nm, (Integer) r[7], 44);
                 rw = UiHelper.listRow(this, lead, nm, pv, pn ? UiHelper.glyphView(this, "pin", UiHelper.DIM, 1) : null,
-                        tm, uc, UiHelper.PRIMARY, () -> chat(t), () -> hold(t));
+                        tm, uc, UiHelper.PRIMARY, () -> {
+                            if (pks.isEmpty()) chat(t);
+                            else ptog(t);
+                        }, () -> hold(t));
                 rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : "")
                         + (pn ? ", pinned" : ""));
+                if (pk) rw.setBackgroundColor(UiHelper.RAISED);
                 rvw.put(t, new Object[]{sg, rw});
             }
+            rw.setStateDescription(st);
             rw.setTag(new Object[]{(nm + " " + pv).toLowerCase(Locale.ROOT), r[5], t, kd, uc, r});
             seen.add(t);
             dest.addView(rw);
@@ -1417,6 +1439,126 @@ public final class Main extends Activity implements Chat.Host {
         dest.addView(nfold);
         tset();
         filt();
+        sdraw(rows);
+    }
+
+    /**
+     * Builds the pick mark that takes the avatar slot of a picked row.
+     * @return the mark, w/ its layout params set
+     */
+    private View ptile() {
+        int u = UiHelper.unit(this);
+        FrameLayout tl = new FrameLayout(this);
+        tl.setBackground(new UiHelper.Box(this, UiHelper.PRIMARY, 0, UiHelper.DEEP, false));
+        tl.addView(UiHelper.glyphView(this, "done", UiHelper.TEXT, 1), new FrameLayout.LayoutParams(16 * u, 16 * u, Gravity.CENTER));
+        tl.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tl.setLayoutParams(new LinearLayout.LayoutParams(44 * u, 44 * u));
+        return tl;
+    }
+
+    /**
+     * Draws the select mode over the inbox bar, the folder tabs, and the New chat button.
+     * @param rows the read rows
+     */
+    private void sdraw(List<Object[]> rows) {
+        HashSet<Long> vis = new HashSet<>();
+        for (int k = 0; k < box.getChildCount(); k++) {
+            View v = box.getChildAt(k);
+            if (v.getVisibility() == View.VISIBLE && v.getTag() instanceof Object[]) vis.add((Long) ((Object[]) v.getTag())[2]);
+        }
+        if (pks.retainAll(vis)) {
+            refl();
+            return;
+        }
+        boolean on = !pks.isEmpty(), was = hbx.getChildAt(0) != nbar;
+        if (on || was) {
+            hbx.removeAllViews();
+            hbx.addView(on ? sbar(rows) : nbar);
+        }
+        if (on == was) return;
+        if (on) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(hbx.getWindowToken(), 0);
+        if (fab != null) fab.setVisibility(on ? View.GONE : View.VISIBLE);
+        tbx.setVisibility(on || arcv ? View.GONE : View.VISIBLE);
+        backs();
+    }
+
+    /**
+     * Builds the select bar: the close button, the pick count, and the actions for the picked chats.
+     * @param rows the read rows
+     * @return the bar
+     */
+    private View sbar(List<Object[]> rows) {
+        int u = UiHelper.unit(this);
+        ArrayList<Object[]> ps = new ArrayList<>();
+        LinkedHashMap<Long, String> dm = new LinkedHashMap<>();
+        for (Object[] r : rows) {
+            if (!pks.contains((Long) r[0])) continue;
+            ps.add(r);
+            dm.put((Long) r[0], (String) r[1]);
+        }
+        boolean ur = ps.stream().anyMatch(r -> (Integer) r[4] > 0);
+        boolean pa = ps.stream().allMatch(r -> (Long) r[10] > 0);
+        boolean aa = ps.stream().allMatch(r -> (Boolean) r[9]);
+        boolean ma = ps.stream().allMatch(r -> ((Integer) r[8] & Db.TMU) != 0);
+        LinearLayout br = UiHelper.across(this);
+        br.setMinimumHeight(56 * u);
+        br.setPadding(0, 0, 4 * u, 0);
+        br.addView(UiHelper.iconButton(this, "close", "Close selection", 0, UiHelper.TEXT, this::sclr));
+        TextView tt = UiHelper.line(this, pks.size() + " selected", UiHelper.TEXT, true);
+        tt.setFontFeatureSettings("tnum");
+        tt.setAccessibilityHeading(true);
+        br.addView(tt, new LinearLayout.LayoutParams(0, -2, 1f));
+        UiHelper.Flow fw = new UiHelper.Flow(this, 8);
+        fw.setPadding(12 * u, 0, 12 * u, 8 * u);
+        fw.addView(sact(ur ? "Mark as read" : "Mark as unread", ur ? "marking chats read" : "marking chats unread", ps, r -> {
+            if (!ur) db.sunr((Long) r[0], true);
+            else if ((Integer) r[4] > 0) markRead((Long) r[0]);
+        }));
+        fw.addView(sact(pa ? "Unpin" : "Pin", pa ? "unpinning chats" : "pinning chats", ps, r -> {
+            if (pa || (Long) r[10] == 0) db.spin((Long) r[0], !pa);
+        }));
+        fw.addView(sact(aa ? "Unarchive" : "Archive", aa ? "unarchiving chats" : "archiving chats", ps, r -> {
+            if (aa) db.sarc((Long) r[0], 0);
+            else if (!(Boolean) r[9]) db.sarc((Long) r[0], Math.max(System.currentTimeMillis(), (Long) r[3]));
+        }));
+        fw.addView(sact(ma ? "Unmute" : "Mute", ma ? "unmuting chats" : "muting chats", ps, r -> {
+            if (ma || ((Integer) r[8] & Db.TMU) == 0) db.scmu((Long) r[0], ma ? 0 : -1);
+        }));
+        fw.addView(UiHelper.chip(this, "Delete", UiHelper.RAISED, UiHelper.BORDER, () -> {
+            pks.clear();
+            drop(dm, "Deleted " + (dm.size() == 1 ? dm.values().iterator().next() : dm.size() + " chats"));
+        }));
+        return UiHelper.column(this, br, fw);
+    }
+
+    /**
+     * Builds a select bar chip that runs a store change on each picked chat and ends the select mode.
+     * @param lb the chip label
+     * @param wh what the change does, for the error text (for example "muting chats")
+     * @param ps the picked rows
+     * @param go the change for a row
+     * @return the chip
+     */
+    private View sact(String lb, String wh, List<Object[]> ps, Consumer<Object[]> go) {
+        return UiHelper.chip(this, lb, UiHelper.RAISED, UiHelper.BORDER, () -> {
+            lact(wh, () -> ps.forEach(go));
+            sclr();
+        });
+    }
+
+    /**
+     * Picks / unpicks a chat in the select mode.
+     * @param t the thread id
+     */
+    private void ptog(long t) {
+        if (!pks.remove(t)) pks.add(t);
+        refl();
+    }
+
+    /** Ends the select mode. */
+    private void sclr() {
+        pks.clear();
+        refl();
     }
 
     /**
@@ -1437,6 +1579,10 @@ public final class Main extends Activity implements Chat.Host {
      * @param t the thread id
      */
     private void hold(long t) {
+        if (!pks.isEmpty()) {
+            ptog(t);
+            return;
+        }
         Object[] tg = (Object[]) rfind(t).getTag();
         String[] pe = (String[]) tg[1];
         boolean one = pe.length == 1 && ((Integer) tg[3] & 1) != 0;
@@ -1499,6 +1645,7 @@ public final class Main extends Activity implements Chat.Host {
             dm.put(t, (String) ((Object[]) tg[5])[1]);
             drop(dm, "Deleted " + dm.get(t));
         });
+        m.put("Select more", () -> ptog(t));
         popm(rw, m);
     }
 
@@ -1723,7 +1870,7 @@ public final class Main extends Activity implements Chat.Host {
         if (cwarn != null) cwarn.setVisibility(f != null && (f.ty & 12) != 0 ? View.VISIBLE : View.GONE);
         nfold.setVisibility(f != null && all == 0 ? View.VISIBLE : View.GONE);
         rv(arow, na + (na == 1 ? " chat" : " chats"));
-        arow.setVisibility(!arcv && !srch && f == null && na > 0 ? View.VISIBLE : View.GONE);
+        arow.setVisibility(!arcv && !srch && f == null && na > 0 && pks.isEmpty() ? View.VISIBLE : View.GONE);
         none.setText(arcv && all == 0 ? "Chats you archive show here. To archive a chat, long press it in the inbox."
                 : f == null && tot == 0 && lok ? "Texts and RCS chats on this phone show here."
                 : srch && all > 0 && n == 0 && !q.isEmpty() ? "No chat matches \"" + ft.trim() + "\"." : "");
