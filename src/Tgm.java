@@ -509,12 +509,12 @@ final class Tgm {
     }
 
     /**
-     * Writes a wire dump to the dumps folder (app files dir) while the debug log switch is on.
+     * Writes a wire dump to the dumps folder (app files dir).
      * @param nm the file name
      * @param b4 the bytes, or null
      */
     static void dmp(String nm, byte[] b4) {
-        if (!RcsClient.LOGS || RcsClient.CTX == null || b4 == null || b4.length == 0) {
+        if (RcsClient.CTX == null || b4 == null || b4.length == 0) {
             return;
         }
         try {

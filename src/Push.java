@@ -171,7 +171,6 @@ final class Push {
             EX.schedule(() -> sync(cx), RTRY, TimeUnit.MILLISECONDS);
             return;
         }
-        RcsClient.LOGS = b4.getBoolean("logs");
         ArrayList<String> ms = b4.getStringArrayList("ms");
         for (Iterator<Map.Entry<String, Line>> it = LN.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, Line> e4 = it.next();
@@ -623,7 +622,6 @@ final class Push {
             }
             Bundle b4 = new Bundle();
             b4.putStringArrayList("ms", o4);
-            b4.putBoolean("logs", RcsClient.LOGS);
             return b4;
         }
 

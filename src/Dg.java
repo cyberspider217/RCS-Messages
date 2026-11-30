@@ -64,11 +64,11 @@ final class Dg {
             CFG = tel.cfgMap();
         }
         if (PROG != null && this.flw.equals(PROGFLOW) && SOF != null && SOF.exists()) {
-            RcsClient.p("droidguard: reusing cached program for " + this.flw);
+            Info.dg("droidguard: reusing cached program for " + this.flw);
             return shot(SOF, PROG, str, str2, str3, tel);
         }
         if (RcsClient.DGCACHE) {
-            File ced = this.ctx.getExternalFilesDir(null);
+            File ced = new File(this.ctx.getFilesDir(), "dg");
             File bcf = new File(ced, "bc_" + this.flw + ".bin");
             File vmf = new File(ced, "vm_" + this.flw + ".apk");
             if (bcf.exists() && vmf.exists()) {
@@ -89,14 +89,14 @@ final class Dg {
                 SOF = cso;
                 PROG = cprog;
                 PROGFLOW = this.flw;
-                RcsClient.p("droidguard: DGCACHE loaded bc " + cprog.length + "B + vm " + capk.length + "B from disk, skipping fetch");
+                Info.dg("droidguard: DGCACHE loaded bc " + cprog.length + "B + vm " + capk.length + "B from disk, skipping fetch");
                 return shot(cso, cprog, str, str2, str3, tel);
             }
-            RcsClient.p("droidguard: DGCACHE requested but bc/vm not on disk, fetching");
+            Info.dg("droidguard: DGCACHE requested but bc/vm not on disk, fetching");
         }
         Http http = new Http();
         byte[] bArrReq = req(tel);
-        RcsClient.p("droidguard: requesting flow " + this.flw + ", " + bArrReq.length + " byte request");
+        Info.dg("droidguard: requesting flow " + this.flw + ", " + bArrReq.length + " byte request");
         LinkedHashMap<String, String> linkedHashMap = new LinkedHashMap<>();
         linkedHashMap.put("User-Agent", "DroidGuard/" + GVC);
         Http.Rsp rspPost = http.post(EP, linkedHashMap, bArrReq, "application/x-protobuf");
@@ -121,7 +121,7 @@ final class Dg {
             throw new IOException("signed response carried no data field");
         }
         sigv(bArrBlob, bArrBlob2);
-        RcsClient.p("droidguard: response signature verifies against google's");
+        Info.dg("droidguard: response signature verifies against google's");
         Pbr pbr2 = new Pbr(bArrBlob);
         byte[] bArrBlob3 = null;
         String str4 = null;
@@ -141,7 +141,7 @@ final class Dg {
                 pbr2.skip();
             }
         }
-        RcsClient.p("droidguard: bytecode " + (bArrBlob5 == null ? 0 : bArrBlob5.length) + " bytes, apk " + (bArrBlob3 == null ? 0 : bArrBlob3.length) + " bytes, vmUrl " + str4);
+        Info.dg("droidguard: bytecode " + (bArrBlob5 == null ? 0 : bArrBlob5.length) + " bytes, apk " + (bArrBlob3 == null ? 0 : bArrBlob3.length) + " bytes, vmUrl " + str4);
         if (bArrBlob5 == null || bArrBlob5.length == 0) {
             throw new IOException("response carried no bytecode program");
         }
@@ -154,7 +154,7 @@ final class Dg {
                 throw new IOException("vm download answered " + rsp.code + " " + rsp.why);
             }
             bArrBlob3 = rsp.body;
-            RcsClient.p("droidguard: fetched " + bArrBlob3.length + " byte host apk from vmUrl");
+            Info.dg("droidguard: fetched " + bArrBlob3.length + " byte host apk from vmUrl");
         }
         File file = new File(this.ctx.getDir("dg", 0), bArrBlob4 == null ? "nosum" : Sip.hex(bArrBlob4));
         File file2 = new File(file, "the.apk");
@@ -171,23 +171,18 @@ final class Dg {
         if (soFile == null) {
             throw new IOException("vm apk carried no droidguard .so");
         }
-        RcsClient.p("droidguard: extracted vm .so " + soFile.getName());
+        Info.dg("droidguard: extracted vm .so " + soFile.getName());
         SOF = soFile;
         PROG = bArrBlob5;
         PROGFLOW = this.flw;
-        if (RcsClient.LOGS) {
-            try {
-                File ed = this.ctx.getExternalFilesDir(null);
-                FileOutputStream bo = new FileOutputStream(new File(ed, "bc_" + this.flw + ".bin"));
-                bo.write(bArrBlob5);
-                bo.close();
-                FileOutputStream ao = new FileOutputStream(new File(ed, "vm_" + this.flw + ".apk"));
-                ao.write(bArrBlob3);
-                ao.close();
-                RcsClient.p("droidguard: dumped bytecode " + bArrBlob5.length + "B + vm apk " + bArrBlob3.length + "B to " + ed);
-            } catch (IOException e) {
-                RcsClient.p("droidguard: artifact dump failed " + e);
-            }
+        File ed = new File(this.ctx.getFilesDir(), "dg");
+        try (FileOutputStream bo = new FileOutputStream(new File(ed, "bc_" + this.flw + ".bin"));
+             FileOutputStream ao = new FileOutputStream(new File(ed, "vm_" + this.flw + ".apk"))) {
+            bo.write(bArrBlob5);
+            ao.write(bArrBlob3);
+            Info.dg("droidguard: dumped bytecode " + bArrBlob5.length + "B + vm apk " + bArrBlob3.length + "B to " + ed);
+        } catch (IOException e) {
+            Info.dg("droidguard: error dumping the program: " + e);
         }
         return shot(soFile, bArrBlob5, str, str2, str3, tel);
     }
@@ -326,24 +321,20 @@ final class Dg {
             cv2[cq] = ce.getValue();
             cq++;
         }
-        Droidbard.logs(RcsClient.LOGS);
+        Droidbard.logs(true);
         Droidbard.configure(ck2, cv2);
-        RcsClient.p("droidguard: running droidbard on " + soFile.getName() + " flow " + this.flw + ", " + sz + " snapshot bindings");
+        Info.dg("droidguard: running droidbard on " + soFile.getName() + " flow " + this.flw + ", " + sz + " snapshot bindings");
         byte[] bArr2 = Droidbard.run(soFile.getAbsolutePath(), bArr, ks, vs, this.flw);
         if (bArr2 == null || bArr2.length == 0) {
             throw new IOException("droidbard produced no token for flow " + this.flw);
         }
-        RcsClient.p("droidguard: result is " + bArr2.length + " bytes");
-        if (RcsClient.LOGS) {
-            try {
-                File tf = new File(this.ctx.getExternalFilesDir(null), "tok_" + this.flw + ".bin");
-                FileOutputStream to = new FileOutputStream(tf);
-                to.write(bArr2);
-                to.close();
-                RcsClient.p("droidguard: dumped token " + bArr2.length + "B to " + tf);
-            } catch (IOException e) {
-                RcsClient.p("droidguard: token dump failed " + String.valueOf(e));
-            }
+        Info.dg("droidguard: result is " + bArr2.length + " bytes");
+        File tf = new File(new File(this.ctx.getFilesDir(), "dg"), "tok_" + this.flw + ".bin");
+        try (FileOutputStream to = new FileOutputStream(tf)) {
+            to.write(bArr2);
+            Info.dg("droidguard: dumped token " + bArr2.length + "B to " + tf);
+        } catch (IOException e) {
+            Info.dg("droidguard: error dumping the token: " + e);
         }
         return bArr2;
     }
@@ -486,7 +477,7 @@ final class Dg {
             if (primary == null) {
                 primary = first;
             }
-            RcsClient.p("droidguard: unpacked " + nn + " native libraries, library.txt " + (want == null ? "absent" : want) + ", abi " + abi() + ", arch " + arch());
+            Info.dg("droidguard: unpacked " + nn + " native libraries, library.txt " + (want == null ? "absent" : want) + ", abi " + abi() + ", arch " + arch());
         } finally {
             zipFile.close();
         }

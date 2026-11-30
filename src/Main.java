@@ -1903,6 +1903,7 @@ public final class Main extends Activity implements Chat.Host {
                     .putExtra(Intent.EXTRA_TITLE, "messages-dump-" + System.currentTimeMillis() / 1000L + ".zip");
             startActivityForResult(it, DUMP);
         }));
+        if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
         cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(SETTINGS, cl);
         lines(sims);
@@ -2500,12 +2501,6 @@ public final class Main extends Activity implements Chat.Host {
             }
             grp(bd, "Carrier sign-in test (TS.43)", tv);
         }
-        bd.addView(UiHelper.switchRow(this, "Debug logs", sp.getBoolean("logs", false), v -> {
-            sp.edit().putBoolean("logs", v).apply();
-            RcsClient.LOGS = v;
-            UiHelper.LOGS = v;
-            Push.poke(this);
-        }));
         put(bd, UiHelper.choiceRow(this, "Default transport", magic(Db.XN), sp.getInt("defmode", Db.AUTO),
                 k -> sp.edit().putInt("defmode", k).apply()), 16, true);
         caps(bd, "Sign-in features, fixed after Register", "cap16", RcsClient.XV, RcsClient.XN, Tgm.C16);
@@ -3251,16 +3246,14 @@ public final class Main extends Activity implements Chat.Host {
         inbox();
     }
 
-    /** Sets the shared context and the debug log switch in each process of the app. */
+    /** Sets the shared context and opens the logs in each process of the app. */
     public static final class App extends Application {
-        /** Reads the debug log switch from the settings before any component starts. */
+        /** Sets the shared context and opens the logs before any component starts. */
         @Override
         public void onCreate() {
             super.onCreate();
             RcsClient.CTX = this;
-            boolean lg = getSharedPreferences(Cid.PRF, 0).getBoolean("logs", false);
-            RcsClient.LOGS = lg;
-            UiHelper.LOGS = lg;
+            Info.open(this);
         }
     }
 

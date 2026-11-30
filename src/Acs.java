@@ -301,17 +301,7 @@ final class Acs {
         Cfg cfgXml = strText.trim().startsWith("<") ? Cfg.xml(strText) : Cfg.json(strText);
         String strPick = cfgXml.pick(Cfg.VKEY);
         if (strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-') {
-            if (RcsClient.LOGS) {
-                try {
-                    java.io.File f4 = new java.io.File(this.ctx.getExternalFilesDir(null), "cfg.xml");
-                    try (java.io.FileOutputStream o4 = new java.io.FileOutputStream(f4)) {
-                        o4.write(strText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    }
-                    RcsClient.p("acs: dumped version " + strPick + " config to " + f4);
-                } catch (java.io.IOException e4) {
-                    RcsClient.p("acs: config dump failed " + e4);
-                }
-            }
+            Tgm.dmp("cfg.xml", strText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             sav(cfgXml);
         }
         String strPick2 = cfgXml.pick(Cfg.WKEY);

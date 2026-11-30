@@ -36,7 +36,6 @@ public class RcsClient {
     static String DEV = "";
     static String ERLM = "nai.epc";
     static Context CTX;
-    static volatile boolean LOGS;
     static boolean CLOAK;
     static String DTYP;
     static String RPRO;
@@ -97,24 +96,19 @@ public class RcsClient {
     static String DGENC;
 
     /**
-     * Writes one info line to the rcsc log while the debug log switch is on.
+     * Writes a line to the app log.
      * @param str the text
      */
     static void p(String str) {
-        if (LOGS) {
-            Log.i(TAG, str);
-        }
+        Info.LOG.put(str);
     }
 
     /**
-     * Writes a titled block of lines to the rcsc log while the debug log switch is on.
+     * Writes a titled block of lines to the app log.
      * @param str  the title
      * @param str2 the lines, or null
      */
     static void blk(String str, String str2) {
-        if (!LOGS) {
-            return;
-        }
         p("--- " + str + " ---");
         if (str2 == null || str2.isEmpty()) {
             return;
@@ -125,13 +119,12 @@ public class RcsClient {
     }
 
     /**
-     * Writes one error line with the stack trace and its causes to the rcsc log.
-     * It writes at error level, so the debug log switch does not stop it.
+     * Writes an error line w/ the stack trace and its causes to the app log.
      * @param str the text
      * @param th  the failure, or null
      */
     static void err(String str, Throwable th) {
-        Log.e(TAG, str, th);
+        p("error " + str + (th == null ? "" : "\n" + Log.getStackTraceString(th)));
     }
 
     /**

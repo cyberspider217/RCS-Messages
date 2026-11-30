@@ -19,7 +19,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.text.TextUtils;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -58,7 +57,6 @@ final class UiHelper {
     private UiHelper() {
     }
 
-    static boolean LOGS;
     static final int DEEP = 0xff121212;
     static final int GROUND = 0xff1e1e1e;
     static final int RAISED = 0xff2a2a2a;
@@ -618,7 +616,7 @@ final class UiHelper {
             String k = n;
             String d = DEPRECATED.get(k);
             if (d != null) {
-                if (LOGS) Log.w("UiHelper", "Glyph " + k + " is deprecated. Use " + d + ".");
+                RcsClient.p("glyph " + k + " is deprecated, use " + d);
                 k = d;
             }
             String a = ALIASES.get(k);

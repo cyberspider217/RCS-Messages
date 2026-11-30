@@ -11,13 +11,18 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.telephony.TelephonyManager;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -26,8 +31,119 @@ import java.util.zip.ZipOutputStream;
 
 /** Builds the Advanced info text and the debug dump zip. */
 final class Info {
+    static final long CAP = 32L << 20;
+    static final Ring LOG = new Ring();
+    static final Ring DG = new Ring();
+    static volatile String ERR;
+
     /** Not instantiable. */
     private Info() {}
+
+    /**
+     * Opens and reserves the app log and the dg log.
+     * @param cx any context
+     */
+    static void open(Context cx) {
+        File fd = cx.getApplicationContext().getFilesDir();
+        LOG.open(new File(fd, "app.log"));
+        DG.open(new File(new File(fd, "dg"), "dg.log"));
+    }
+
+    /**
+     * Writes a line to the dg log.
+     * @param s the text
+     */
+    static void dg(String s) {
+        DG.put(s);
+    }
+
+    /** A ring log file with a fixed size, shared by every process of the app. */
+    static final class Ring {
+        private static final int HDR = 8;
+        private File f;
+        private RandomAccessFile rf;
+
+        /**
+         * Opens the file and reserves {@code CAP} bytes for it.
+         * @param f4 the log file
+         */
+        synchronized void open(File f4) {
+            f = f4;
+            try {
+                File d4 = f4.getParentFile();
+                if (!d4.isDirectory() && !d4.mkdirs()) throw new IOException("error creating " + d4);
+                RandomAccessFile r4 = new RandomAccessFile(f4, "rw");
+                if (r4.length() < CAP) Os.posix_fallocate(r4.getFD(), 0, CAP);
+                rf = r4;
+            } catch (IOException | ErrnoException e4) {
+                ERR = "error reserving " + f4.getName() + ": " + e4;
+            }
+        }
+
+        /**
+         * Writes a line w/ the time and the pid at the ring position.
+         * @param s the text
+         */
+        synchronized void put(String s) {
+            if (rf == null) return;
+            byte[] b4 = (Instant.now() + " " + android.os.Process.myPid() + " " + s + "\n").getBytes(StandardCharsets.UTF_8);
+            try (FileLock lk = rf.getChannel().lock()) {
+                rf.seek(0);
+                long ps = rf.readLong();
+                if (ps < HDR || ps >= CAP) ps = HDR;
+                int o = 0;
+                while (o < b4.length) {
+                    int n = (int) Math.min(b4.length - o, CAP - ps);
+                    rf.seek(ps);
+                    rf.write(b4, o, n);
+                    o += n;
+                    ps += n;
+                    if (ps >= CAP) ps = HDR;
+                }
+                rf.seek(0);
+                rf.writeLong(ps);
+            } catch (IOException e4) {
+                ERR = "error writing " + f.getName() + ": " + e4;
+            }
+        }
+
+        /**
+         * Copies the log, oldest line first, into a stream.
+         * @param os the stream
+         * @throws IOException when the log isn't open / a read or the write fails
+         */
+        synchronized void copy(OutputStream os) throws IOException {
+            if (rf == null) throw new IOException("log " + (f == null ? "" : f.getName()) + " isn't open: " + ERR);
+            try (FileLock lk = rf.getChannel().lock()) {
+                rf.seek(0);
+                long ps = rf.readLong();
+                if (ps < HDR || ps >= CAP) ps = HDR;
+                span(os, ps, CAP);
+                span(os, HDR, ps);
+            }
+        }
+
+        /**
+         * Copies a byte range from the log, minus the unwritten zero bytes.
+         * @param os the stream
+         * @param a  the start
+         * @param z  the end
+         * @throws IOException when a read or the write fails
+         */
+        private void span(OutputStream os, long a, long z) throws IOException {
+            byte[] b4 = new byte[1 << 16];
+            rf.seek(a);
+            long left = z - a;
+            while (left > 0) {
+                int n = rf.read(b4, 0, (int) Math.min(b4.length, left));
+                if (n < 0) throw new IOException("log ended early");
+                left -= n;
+                int w = 0;
+                for (int k = 0; k < n; k++) if (b4[k] != 0) b4[w++] = b4[k];
+                os.write(b4, 0, w);
+            }
+        }
+    }
 
     /**
      * Builds the raw info lines for the app and every active SIM.
@@ -43,6 +159,7 @@ final class Info {
         sb.append("android ").append(Build.VERSION.RELEASE).append(" sdk ").append(Build.VERSION.SDK_INT)
                 .append(' ').append(Build.FINGERPRINT).append('\n');
         sb.append("time ").append(System.currentTimeMillis() / 1000L).append('\n');
+        if (ERR != null) sb.append("log ").append(ERR).append('\n');
         sb.append("sms role ").append(ap.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_SMS)).append('\n');
         sb.append("rcs off ").append(RcsKeep.off(ap)).append('\n');
         sb.append("icc appop ").append(RcsKeep.icc(ap)).append('\n');
@@ -77,7 +194,7 @@ final class Info {
     }
 
     /**
-     * Writes the debug dump zip: info, prefs, perms, logcat, wire dumps, and the app databases.
+     * Writes the debug dump zip: info, prefs, perms, logcat, the app and dg logs, wire and dg dumps, and the app databases.
      * Tokens and keys go in raw.
      * @param cx  any context
      * @param os  the stream the zip goes to, which this closes
@@ -100,12 +217,18 @@ final class Info {
                 in.transferTo(zo);
             }
             zo.closeEntry();
+            zo.putNextEntry(new ZipEntry("app.log"));
+            LOG.copy(zo);
+            zo.closeEntry();
+            zo.putNextEntry(new ZipEntry("dg/dg.log"));
+            DG.copy(zo);
+            zo.closeEntry();
             File dd = ap.getDataDir();
-            for (String nm : new String[]{"files/dumps", "shared_prefs", "databases"}) {
+            for (String nm : new String[]{"files/dumps", "files/dg", "shared_prefs", "databases"}) {
                 File[] fs = new File(dd, nm).listFiles();
                 if (fs == null) continue;
                 for (File f4 : fs) {
-                    if (!f4.isFile()) continue;
+                    if (!f4.isFile() || f4.getName().endsWith(".log")) continue;
                     zo.putNextEntry(new ZipEntry(nm + "/" + f4.getName()));
                     Files.copy(f4.toPath(), zo);
                     zo.closeEntry();
