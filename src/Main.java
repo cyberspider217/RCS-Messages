@@ -1320,11 +1320,12 @@ public final class Main extends Activity implements Chat.Host {
                     int kn = !ck || gp || pe.length != 1 ? -1 : Contacts.name(this, pe[0]) != null ? 1 : 0;
                     long ts = rs.getLong(3);
                     rows.add(new Object[]{t, nm, pv, ts, uc, pe, ph, fc, fs.kind(t, gp, pe, kn),
-                            f4 != null && f4[1] > 0 && ts <= f4[1]});
+                            f4 != null && f4[1] > 0 && ts <= f4[1], f4 == null ? 0L : f4[0]});
                 }
             } catch (RuntimeException ex) {
                 er = ex.toString();
             }
+            rows.sort((a, b) -> Long.compare((Long) b[10], (Long) a[10]));
             final String err = er;
             final Db.Fs fz = fs;
             hd.post(() -> {
@@ -1347,7 +1348,7 @@ public final class Main extends Activity implements Chat.Host {
     /**
      * Builds the inbox rows and the folder tabs from the read data, reusing the row views that didn't change.
      * @param dest the row column
-     * @param rows each {tid, title, preview, ts, unread count, members, photo or null, avatar fill, folder type bits, archived}
+     * @param rows each {tid, title, preview, ts, unread count, members, photo or null, avatar fill, folder type bits, archived, pin time in ms or 0}
      * @param err  the read error, or empty
      * @param fz   the folder snapshot, or null when the read failed before it
      */
@@ -1374,8 +1375,9 @@ public final class Main extends Activity implements Chat.Host {
                 for (Db.Fol f : fls) if (f.has(kd, t, uc)) tct.merge(f.id, uc, Integer::sum);
             }
             String tm = udate((Long) r[3]);
+            boolean pn = (Long) r[10] > 0;
             String sg = nm + "\u001f" + pv + "\u001f" + tm + "\u001f" + uc + "\u001f" + r[7] + "\u001f"
-                    + System.identityHashCode(r[6]);
+                    + System.identityHashCode(r[6]) + "\u001f" + pn;
             Object[] hv = rvw.get(t);
             View rw;
             if (hv != null && sg.equals(hv[0])) {
@@ -1384,9 +1386,10 @@ public final class Main extends Activity implements Chat.Host {
             } else {
                 View lead = r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
                         : UiHelper.avatar(this, nm, (Integer) r[7], 44);
-                rw = UiHelper.listRow(this, lead, nm, pv, null, tm, uc, UiHelper.PRIMARY,
-                        () -> chat(t), () -> hold(t));
-                rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : ""));
+                rw = UiHelper.listRow(this, lead, nm, pv, pn ? UiHelper.glyphView(this, "pin", UiHelper.DIM, 1) : null,
+                        tm, uc, UiHelper.PRIMARY, () -> chat(t), () -> hold(t));
+                rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : "")
+                        + (pn ? ", pinned" : ""));
                 rvw.put(t, new Object[]{sg, rw});
             }
             rw.setTag(new Object[]{(nm + " " + pv).toLowerCase(Locale.ROOT), r[5], t, kd, uc, r});
@@ -1450,10 +1453,12 @@ public final class Main extends Activity implements Chat.Host {
         int kd = (Integer) tg[3], uc = (Integer) tg[4];
         boolean mu = (kd & Db.TMU) != 0, ar = (Boolean) ((Object[]) tg[5])[9];
         long ts = (Long) ((Object[]) tg[5])[3];
+        boolean pn = (Long) ((Object[]) tg[5])[10] > 0;
         LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
         if (uc > 0) m.put("Mark as read", () -> lact("marking chat read", () -> markRead(t)));
         else m.put("Mark as unread", () -> lact("marking chat unread", () -> db.sunr(t, true)));
         m.put(mu ? "Unmute" : "Mute", () -> lact(mu ? "unmuting chat" : "muting chat", () -> db.scmu(t, mu ? 0 : -1)));
+        m.put(pn ? "Unpin" : "Pin", () -> lact(pn ? "unpinning chat" : "pinning chat", () -> db.spin(t, !pn)));
         m.put(ar ? "Unarchive" : "Archive", () -> lact(ar ? "unarchiving chat" : "archiving chat",
                 () -> db.sarc(t, ar ? 0 : Math.max(System.currentTimeMillis(), ts))));
         if (ac) m.put("Add contact", () -> addc(pe[0]));

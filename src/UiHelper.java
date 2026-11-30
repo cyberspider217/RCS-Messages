@@ -564,6 +564,8 @@ final class UiHelper {
                     0x03fe, 0x7ff8, 0x7fe0, 0x7f80, 0x7e00, 0x7800, 0x6000, 0x0000);
             put("cog", 0x0000, 0x0000, 0x33cc, 0x3bdc, 0x1ff8, 0x0ff0, 0x3c3c, 0x3c3c,
                     0x3c3c, 0x3c3c, 0x0ff0, 0x1ff8, 0x3bdc, 0x33cc, 0x0000, 0x0000);
+            put("pin", 0x0000, 0x0ff0, 0x0ff0, 0x07e0, 0x07e0, 0x07e0, 0x07e0, 0x1ff8,
+                    0x1ff8, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0000);
             ALIASES.put("settings", "cog");
             ALIASES.put("add", "plus");
             ALIASES.put("attach", "plus");
@@ -1303,7 +1305,9 @@ final class UiHelper {
         if (mark != null || preview != null && preview.length() > 0) {
             LinearLayout pl = across(cx);
             if (mark != null) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                ViewGroup.LayoutParams op = mark.getLayoutParams();
+                LinearLayout.LayoutParams lp = op == null ? new LinearLayout.LayoutParams(-2, -2)
+                        : new LinearLayout.LayoutParams(op.width, op.height);
                 lp.setMarginEnd(6 * u);
                 pl.addView(mark, lp);
             }
