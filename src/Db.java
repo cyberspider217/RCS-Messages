@@ -1244,6 +1244,73 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Gives the row key of a page bound.
+     * @param b4 the bound as {@code {ts, src, id}}
+     * @return the row key, as {@link #mkey} takes it
+     */
+    static String bkey(long[] b4) {
+        return "mnl".charAt((int) b4[1]) + ":" + b4[2];
+    }
+
+    /**
+     * Finds the messages of a thread whose text holds a query.
+     * @param t4 the system thread id
+     * @param q  the text to find
+     * @return the bounds of the matching rows as {@code {ts, src, id}}, newest first, w/o reaction rows
+     * @throws SecurityException when the provider denies the read
+     */
+    java.util.List<long[]> find(long t4, String q) {
+        String pt = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        String lk = " LIKE ? ESCAPE '\\'";
+        HashSet<Long> mi = new HashSet<>();
+        Cursor p4 = cx.getContentResolver().query(Uri.parse("content://mms/part"), new String[]{"mid"},
+                "ct=? AND text" + lk, new String[]{"text/plain", pt}, null);
+        if (p4 != null) {
+            try {
+                while (p4.moveToNext()) mi.add(Long.valueOf(p4.getLong(0)));
+            } finally {
+                p4.close();
+            }
+        }
+        ArrayList<long[]> rs = new ArrayList<>();
+        for (long px : mapped(t4)) {
+            Cursor s4 = cx.getContentResolver().query(Telephony.Sms.CONTENT_URI, new String[]{"_id", "date"},
+                    "thread_id=" + px + " AND body" + lk, new String[]{pt}, null);
+            if (s4 != null) {
+                try {
+                    while (s4.moveToNext()) rs.add(new long[]{s4.getLong(1), 0, s4.getLong(0)});
+                } finally {
+                    s4.close();
+                }
+            }
+            if (mi.isEmpty()) continue;
+            Cursor m4 = cx.getContentResolver().query(MM, new String[]{"_id", "date"}, "thread_id=" + px, null, null);
+            if (m4 == null) continue;
+            try {
+                while (m4.moveToNext()) {
+                    if (mi.contains(Long.valueOf(m4.getLong(0)))) rs.add(new long[]{m4.getLong(1) * 1000L, 1, m4.getLong(0)});
+                }
+            } finally {
+                m4.close();
+            }
+        }
+        try (Cursor z4 = getReadableDatabase().query("local_msg", new String[]{"ts", "rowid"},
+                "tid=" + t4 + " AND body" + lk, new String[]{pt}, null, null, null)) {
+            while (z4.moveToNext()) rs.add(new long[]{z4.getLong(0), 2, z4.getLong(1)});
+        }
+        ArrayList<String> ks = new ArrayList<>();
+        for (long[] b4 : rs) ks.add("rx:" + bkey(b4));
+        java.util.Map<String, String> kv = kvs(ks);
+        rs.removeIf(b4 -> !Cid.nz(kv.get("rx:" + bkey(b4))).isEmpty());
+        rs.sort((a4, b4) -> {
+            int c4 = Long.compare(b4[0], a4[0]);
+            if (c4 == 0) c4 = Long.compare(b4[1], a4[1]);
+            return c4 != 0 ? c4 : Long.compare(b4[2], a4[2]);
+        });
+        return rs;
+    }
+
+    /**
      * Builds a selection term that keeps the rows on a side of a page bound.
      * @param cl the time column (in milliseconds)
      * @param ic the id column

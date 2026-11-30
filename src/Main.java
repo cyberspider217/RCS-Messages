@@ -3415,6 +3415,17 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
+     * Finds the messages of a thread whose text holds a query.
+     * @param t the thread id
+     * @param q the text to find
+     * @return the bounds of the matches as {@code {ts, src, id}}, newest first
+     */
+    @Override
+    public List<long[]> find(long t, String q) {
+        return db.find(t, q);
+    }
+
+    /**
      * Sends a message over the line that fits the thread.
      * @param t    the thread id
      * @param text the text, or empty

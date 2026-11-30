@@ -113,6 +113,14 @@ final class Chat {
         Cursor messages(long tid, long[] lo, long[] hi, int n, boolean nw);
 
         /**
+         * Finds the messages of a thread whose text holds a query. Blocking, worker thread.
+         * @param tid the thread id
+         * @param q   the text to find
+         * @return the bounds of the matches as {@code {ts, src, id}}, newest first
+         */
+        List<long[]> find(long tid, String q);
+
+        /**
          * Sends one message. Blocking, worker thread.
          * @param tid  the thread id
          * @param text the text, or empty
@@ -415,6 +423,15 @@ final class Chat {
     private final List<Msg> win = new ArrayList<>();
     private final Map<String, Msg> refs = new HashMap<>();
     private final Map<String, View> ivw = new HashMap<>();
+    private final List<long[]> hits = new ArrayList<>();
+    private final Runnable srun = this::sfire;
+    private View hbr, sbr;
+    private EditText sfd;
+    private TextView scn;
+    private UiHelper.Press sup, sdn;
+    private String hk;
+    private long[] jb;
+    private int hix = -1, sseq;
     private static final int OPEN = 30, STEP = 20, KEEP = 20, SLK = 10;
     private long recStart;
 
@@ -443,6 +460,7 @@ final class Chat {
         root.setBackgroundColor(UiHelper.DEEP);
         LinearLayout col = UiHelper.column(ac);
         col.addView(bar(), new LinearLayout.LayoutParams(-1, -2));
+        col.addView(sbar(), new LinearLayout.LayoutParams(-1, -2));
         rows = UiHelper.column(ac);
         rows.setGravity(Gravity.BOTTOM);
         rows.setClipChildren(false);
@@ -457,7 +475,11 @@ final class Chat {
         View.OnLayoutChangeListener ll = (vw, lf, tp, rt, bt, ol, ot, or, ob) -> {
             View av = ank == null ? null : ivw.get(ank);
             if (stick) list.scrollTo(0, rows.getHeight());
-            else if (av != null) list.scrollTo(0, av.getTop() - ano);
+            else if (av != null) {
+                list.scrollTo(0, av.getTop() - ano);
+                stick = wend && !list.canScrollVertically(1);
+                jvis();
+            }
             ank = null;
             egr();
         };
@@ -538,7 +560,7 @@ final class Chat {
     }
 
     /**
-     * Builds the top bar: back, avatar, title, call for a 1:1 thread and the more menu.
+     * Builds the top bar: back, avatar, title, search, call for a 1:1 thread and the more menu.
      * A tap on the title opens the thread details.
      * @return the bar
      */
@@ -550,8 +572,9 @@ final class Chat {
         bav = new FrameLayout(ac);
         face(bav, one, tt, 24);
         UiHelper.Press mr = UiHelper.iconButton(ac, "more", "More options", 0, UiHelper.TEXT, this::more);
-        LinearLayout br = one == null ? UiHelper.bar(ac, host::close, "Back", bav, tt, mr)
-                : UiHelper.bar(ac, host::close, "Back", bav, tt, UiHelper.iconButton(ac, "call", "Call", 0, UiHelper.TEXT,
+        UiHelper.Press sb = UiHelper.iconButton(ac, "search", "Search in chat", 0, UiHelper.TEXT, this::sopn);
+        LinearLayout br = one == null ? UiHelper.bar(ac, host::close, "Back", bav, tt, sb, mr)
+                : UiHelper.bar(ac, host::close, "Back", bav, tt, sb, UiHelper.iconButton(ac, "call", "Call", 0, UiHelper.TEXT,
                         () -> go(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", one, null)), -1)), mr);
         TextView tl = (TextView) br.getChildAt(2);
         btl = tl;
@@ -560,7 +583,199 @@ final class Chat {
         tl.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_pressed}, {}},
                 new int[]{UiHelper.LINK, UiHelper.TEXT}));
         tl.setOnClickListener(vw -> host.details(tid));
+        hbr = br;
         return br;
+    }
+
+    /**
+     * Builds the search bar that takes the place of the top bar: close, the field, the match count, and older / newer.
+     * @return the bar, hidden
+     */
+    private View sbar() {
+        sfd = UiHelper.field(ac, "Search this chat");
+        sfd.setSingleLine(true);
+        sfd.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        sfd.setContentDescription("Search this chat");
+        sfd.setOnEditorActionListener((vw, a4, ev) -> {
+            if (a4 != EditorInfo.IME_ACTION_SEARCH) return false;
+            root.removeCallbacks(srun);
+            sfire();
+            return true;
+        });
+        sfd.addTextChangedListener(new TextWatcher() {
+            /**
+             * Does nothing.
+             * @param cs the text
+             * @param st the start of the change
+             * @param ct the count of replaced characters
+             * @param af the count of new characters
+             */
+            @Override
+            public void beforeTextChanged(CharSequence cs, int st, int ct, int af) {
+            }
+
+            /**
+             * Does nothing.
+             * @param cs the text
+             * @param st the start of the change
+             * @param bf the count of replaced characters
+             * @param ct the count of new characters
+             */
+            @Override
+            public void onTextChanged(CharSequence cs, int st, int bf, int ct) {
+            }
+
+            /**
+             * Runs the search 300 ms after the last edit.
+             * @param ed the edited text
+             */
+            @Override
+            public void afterTextChanged(Editable ed) {
+                root.removeCallbacks(srun);
+                root.postDelayed(srun, 300);
+            }
+        });
+        scn = UiHelper.line(ac, "", UiHelper.DIM, false);
+        scn.setFontFeatureSettings("tnum");
+        sup = UiHelper.iconButton(ac, "up", "Older match", 0, UiHelper.TEXT, () -> sjmp(1));
+        sdn = UiHelper.iconButton(ac, "down", "Newer match", 0, UiHelper.TEXT, () -> sjmp(-1));
+        LinearLayout br = UiHelper.across(ac);
+        br.setMinimumHeight(56 * unit);
+        br.setPadding(0, 0, 4 * unit, 0);
+        br.addView(UiHelper.iconButton(ac, "back", "Close search", 0, UiHelper.TEXT, this::sshut));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.setMarginEnd(8 * unit);
+        br.addView(sfd, lp);
+        br.addView(scn);
+        br.addView(sup);
+        br.addView(sdn);
+        br.setVisibility(View.GONE);
+        sbr = br;
+        return br;
+    }
+
+    /** Shows the search bar in place of the top bar and opens the keyboard on its field. */
+    private void sopn() {
+        if (panel != 0) open(0);
+        hbr.setVisibility(View.GONE);
+        sbr.setVisibility(View.VISIBLE);
+        slab();
+        sfd.requestFocus();
+        sfd.post(() -> ac.getSystemService(InputMethodManager.class).showSoftInput(sfd, 0));
+    }
+
+    /** Hides the search bar, drops the matches and the frame, and shows the top bar again. */
+    private void sshut() {
+        sfd.setText("");
+        root.removeCallbacks(srun);
+        sseq++;
+        hits.clear();
+        hix = -1;
+        hoff();
+        ac.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(sfd.getWindowToken(), 0);
+        sbr.setVisibility(View.GONE);
+        hbr.setVisibility(View.VISIBLE);
+    }
+
+    /** Runs the search for the field text on a worker, then jumps to the newest match. */
+    private void sfire() {
+        String q = sfd.getText().toString().trim();
+        int sq = ++sseq;
+        if (q.isEmpty()) {
+            sset(Collections.<long[]>emptyList());
+            return;
+        }
+        WORK.execute(() -> {
+            List<long[]> rs;
+            try {
+                rs = host.find(tid, q);
+            } catch (SecurityException | android.database.SQLException | IllegalArgumentException
+                    | IllegalStateException ex) {
+                MAIN.post(() -> {
+                    if (on && sq == sseq) host.notice("error searching thread " + tid + ": " + ex);
+                });
+                return;
+            }
+            MAIN.post(() -> {
+                if (on && sq == sseq) sset(rs);
+            });
+        });
+    }
+
+    /**
+     * Takes a search result and jumps to the newest match.
+     * @param rs the match bounds, newest first
+     */
+    private void sset(List<long[]> rs) {
+        hits.clear();
+        for (long[] b4 : rs) if (!gone.contains(Db.bkey(b4))) hits.add(b4);
+        hix = hits.isEmpty() ? -1 : 0;
+        if (hix < 0) hoff();
+        else sto();
+        slab();
+    }
+
+    /**
+     * Moves to the next older or newer match.
+     * @param d 1 for older, -1 for newer
+     */
+    private void sjmp(int d) {
+        hix += d;
+        sto();
+        slab();
+    }
+
+    /** Frames the row of the current match and scrolls to it, or reads the window around it. */
+    private void sto() {
+        long[] b4 = hits.get(hix);
+        String ok = hk;
+        hk = Db.bkey(b4);
+        if (hold != null || !ivw.containsKey(hk)) {
+            jb = b4;
+            pull(4);
+            return;
+        }
+        stick = false;
+        ank = hk;
+        ano = list.getHeight() / 3;
+        hlit(ok);
+    }
+
+    /** Drops the match frame. */
+    private void hoff() {
+        String ok = hk;
+        hk = null;
+        hlit(ok);
+    }
+
+    /**
+     * Builds the rows of the last and the current match again, so the frame moves.
+     * @param ok the row key of the last match, or null for none
+     */
+    private void hlit(String ok) {
+        if (hold != null) {
+            stale = true;
+            return;
+        }
+        for (String k4 : Objects.equals(ok, hk) ? new String[]{hk} : new String[]{ok, hk}) {
+            View vw = k4 == null ? null : ivw.get(k4);
+            if (vw == null) continue;
+            int at = rows.indexOfChild(vw);
+            rows.removeViewAt(at);
+            View nv = item(kix(msgs, k4));
+            ivw.put(k4, nv);
+            rows.addView(nv, at);
+        }
+    }
+
+    /** Shows the match count and turns off older / newer at the ends of the matches. */
+    private void slab() {
+        String s = hits.isEmpty() ? sfd.getText().toString().trim().isEmpty() ? "" : "No matches"
+                : (hix + 1) + " of " + hits.size();
+        scn.setText(s);
+        scn.setContentDescription(hits.isEmpty() ? s : "Match " + s);
+        sup.setEnabled(hix < hits.size() - 1);
+        sdn.setEnabled(hix > 0);
     }
 
     /** Opens the more menu at the top right. */
@@ -690,22 +905,24 @@ final class Chat {
 
     /**
      * Reads a part of the thread on a worker and redraws the list.
-     * While the hold layer is open, a refresh waits for it to close.
-     * @param md 0 to read the window again, 1 to add older rows, 2 to add newer rows, 3 to read the newest rows
+     * While the hold layer is open, a refresh / a jump to a match waits for it to close.
+     * @param md 0 to read the window again, 1 to add older rows, 2 to add newer rows, 3 to read the newest rows, 4 to read the rows around the search match
      */
     private void pull(int md) {
         if (!on) return;
         if (hold != null) {
-            if (md == 0) stale = true;
+            if (md == 0 || md == 4) stale = true;
+            if (md == 4) aq = 4;
             return;
         }
         if (pbsy) {
-            if (md == 0 || md == 3) aq = Math.max(aq, md);
+            if (md >= 3) aq = md;
+            else if (md == 0) aq = Math.max(aq, 0);
             return;
         }
         pbsy = true;
         int sz = win.size();
-        long[] lo = wlo, hi = whi, nb = stick ? null : nwb;
+        long[] lo = md == 4 ? jb : wlo, hi = whi, nb = stick ? null : nwb;
         boolean tp = wtop, en = wend;
         WORK.execute(() -> {
             Page pg;
@@ -724,6 +941,7 @@ final class Chat {
                 if (!on) return;
                 if (hold != null) {
                     stale = true;
+                    if (md == 4) aq = 4;
                     return;
                 }
                 show(pg);
@@ -739,7 +957,7 @@ final class Chat {
     /**
      * Reads the rows for a pull, the scheduled items, the title, and the hint.
      * @param md the pull mode, as {@link #pull} says
-     * @param lo the oldest window bound, or null for an empty window
+     * @param lo the oldest window bound (the match bound for mode 4), or null for an empty window
      * @param hi the newest window bound, or null for an empty window
      * @param tp true when the window starts at the first message
      * @param en true when the window ends at the newest message
@@ -759,6 +977,9 @@ final class Chat {
         } else if (md == 2) {
             pg.end = read(pg, hi, null, STEP + 1, false) < STEP + 1;
             pg.top = tp;
+        } else if (md == 4) {
+            pg.top = read(pg, null, lo, STEP, true) < STEP;
+            pg.end = read(pg, new long[]{lo[0], lo[1], lo[2] + 1}, null, STEP, false) < STEP;
         } else {
             int n = en ? sz + OPEN : Integer.MAX_VALUE;
             int ct = lo == null ? 0 : read(pg, lo, en ? null : hi, n, true);
@@ -823,21 +1044,26 @@ final class Chat {
      * @param pg the page
      */
     private void show(Page pg) {
-        boolean al = pg.md == 0 || pg.md == 3;
+        boolean al = pg.md == 0 || pg.md >= 3;
         if (pg.md == 3) {
             stick = true;
             jnw = 0;
             jpl = false;
         }
+        if (pg.md == 4) stick = false;
         if (pg.nw >= 0 && !stick) {
             jnw = pg.nw;
             jpl = pg.np;
         }
-        int[] vr = vis();
+        int[] vr = pg.md == 4 ? null : vis();
         String fv = vr == null ? null : msgs.get(vr[0]).key, lv = vr == null ? null : msgs.get(vr[1]).key;
         if (!stick && fv != null) {
             ank = fv;
             ano = ivw.get(fv).getTop() - list.getScrollY();
+        }
+        if (pg.md == 4) {
+            ank = hk;
+            ano = list.getHeight() / 3;
         }
         Set<String> had = new HashSet<>();
         for (Msg mg : win) had.add(mg.key);
@@ -1023,7 +1249,7 @@ final class Chat {
 
     /**
      * Closes the top layer: the hold menu, the more menu, the sticker packs / Reactions
-     * screen, a recording, a panel or the reply preview, in that order.
+     * screen, a recording, a panel, the search bar, or the reply preview, in that order.
      * @return false when nothing is open
      */
     boolean back() {
@@ -1033,6 +1259,7 @@ final class Chat {
         else if (rpg != null) rshut();
         else if (rec != null) stopRec(false);
         else if (panel != 0) open(0);
+        else if (sbr.getVisibility() == View.VISIBLE) sshut();
         else if (!reply.isEmpty()) reply("");
         else return false;
         return true;
@@ -1066,13 +1293,14 @@ final class Chat {
         }
     }
 
-    /** Saves the draft and stops typing, timers, recording, playback and the typing listener. */
+    /** Saves the draft and stops typing, timers, search, recording, playback and the typing listener. */
     void close() {
         if (!on) return;
         on = false;
         root.removeCallbacks(receipt);
         root.removeCallbacks(saver);
         root.removeCallbacks(lag);
+        root.removeCallbacks(srun);
         if (rec != null) stopRec(false);
         if (player != null) play(null, null);
         save();
@@ -1328,6 +1556,10 @@ final class Chat {
         LinearLayout ln = UiHelper.across(ac);
         ln.setGravity(Gravity.BOTTOM);
         ln.setClipChildren(false);
+        if (mg.key.equals(hk)) {
+            ln.setBackground(new UiHelper.Box(ac, 0, UiHelper.LINK, UiHelper.LINK, false));
+            ln.setPadding(4 * unit, 4 * unit, 4 * unit, 4 * unit);
+        }
         if (grp) {
             FrameLayout av = new FrameLayout(ac);
             if (last) face(av, mg.sender, who(mg), 28);
