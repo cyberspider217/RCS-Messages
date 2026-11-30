@@ -297,7 +297,7 @@ final class Db extends SQLiteOpenHelper {
     private java.util.ArrayList<Long> mapped(long th) {
         java.util.ArrayList<Long> ids = new java.util.ArrayList<>();
         if (!loc(th)) { ids.add(th); return ids; }
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT k FROM kv WHERE k LIKE 'pxr:%' AND v=?",new String[]{Long.toString(th)})) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT k FROM kv WHERE k>='pxr:' AND k<'pxr;' AND v=?",new String[]{Long.toString(th)})) {
             while (c.moveToNext()) ids.add(Long.parseLong(c.getString(0).substring(4)));
         }
         return ids;
