@@ -141,6 +141,8 @@ public final class Main extends Activity implements Chat.Host {
     private FrameLayout pop;
     private boolean arcv;
     private LinearLayout arow;
+    private final HashSet<Long> dels = new HashSet<>();
+    private final HashSet<Long> dgo = new HashSet<>();
     private long tab;
     private int efr = INBOX;
     private Db.Fol fcp;
@@ -1332,6 +1334,15 @@ public final class Main extends Activity implements Chat.Host {
                 lbsy = false;
                 if (isDestroyed()) return;
                 lst = rows;
+                if (!dgo.isEmpty()) {
+                    HashSet<Long> rs4 = new HashSet<>();
+                    for (Object[] r : rows) rs4.add((Long) r[0]);
+                    dgo.removeIf(x -> {
+                        if (rs4.contains(x)) return false;
+                        dels.remove(x);
+                        return true;
+                    });
+                }
                 lerr = err;
                 lfs = fz;
                 if (ldty) {
@@ -1368,6 +1379,7 @@ public final class Main extends Activity implements Chat.Host {
         HashSet<Long> seen = new HashSet<>();
         for (Object[] r : rows) {
             long t = (Long) r[0];
+            if (dels.contains(t)) continue;
             String nm = (String) r[1], pv = ((String) r[2]).replaceAll("[\u200a\u200b]", "");
             int uc = (Integer) r[4], kd = (Integer) r[8];
             if (!(Boolean) r[9]) {
@@ -1471,7 +1483,53 @@ public final class Main extends Activity implements Chat.Host {
             dfr = INBOX;
             details(t);
         });
+        m.put("Delete chat", () -> {
+            LinkedHashMap<Long, String> dm = new LinkedHashMap<>();
+            dm.put(t, (String) ((Object[]) tg[5])[1]);
+            drop(dm, "Deleted " + dm.get(t));
+        });
         popm(rw, m);
+    }
+
+    /**
+     * Hides chats at once and deletes them when the Undo notice closes without Undo.
+     * @param ts the thread ids, each to its chat name
+     * @param tx the notice text
+     */
+    private void drop(LinkedHashMap<Long, String> ts, String tx) {
+        Context ap = getApplicationContext();
+        dels.addAll(ts.keySet());
+        refl();
+        Chat.undo(notes, tx, () -> {
+            dels.removeAll(ts.keySet());
+            refl();
+        }, () -> new Thread(() -> {
+            for (Map.Entry<Long, String> e : ts.entrySet()) {
+                long t = e.getKey();
+                try {
+                    db.tdel(t);
+                    Notify.clear(ap, t);
+                    hd.post(() -> dgo.add(t));
+                } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                    String er = "error deleting chat " + e.getValue() + ": " + ex;
+                    hd.post(() -> {
+                        dels.remove(t);
+                        if (isDestroyed()) {
+                            RcsClient.p(er);
+                            return;
+                        }
+                        notice(er);
+                        refl();
+                    });
+                }
+            }
+            hd.post(this::reload);
+        }, "jj-del").start());
+    }
+
+    /** Builds the inbox rows again from the last read list. */
+    private void refl() {
+        if (vw == INBOX && box != null && lst != null) fill(box, lst, lerr, lfs);
     }
 
     /**

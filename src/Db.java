@@ -2248,6 +2248,41 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Deletes a chat w/ its messages and its thread data.
+     * @param t4 the thread id
+     * @return the count of rows deleted
+     * @throws SecurityException when the provider refuses the delete, as it does for an app
+     *         that is not the default SMS app
+     */
+    int tdel(long t4) {
+        boolean l4 = loc(t4);
+        ArrayList<String> ks = new ArrayList<>();
+        ArrayList<Long> ts = mapped(t4);
+        int n4 = 0;
+        for (long px : ts) {
+            n4 += cx.getContentResolver().delete(ContentUris.withAppendedId(Telephony.Threads.CONTENT_URI, px), null, null);
+            if (l4) ks.add("pxr:" + px);
+        }
+        if (l4) ts.add(t4);
+        SQLiteDatabase d4 = getWritableDatabase();
+        if (l4) n4 += d4.delete("local_msg", "tid=?", new String[]{Long.toString(t4)});
+        for (long x : ts) {
+            for (String pf : new String[]{"lc:", "ad:", "pr:", "md:", "fp:", "nm:", "se:", "sb:", "rq:", "dr:", "du:",
+                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:"}) ks.add(pf + x);
+        }
+        d4.beginTransaction();
+        try {
+            for (String k4 : ks) d4.delete("kv", "k=?", new String[]{k4});
+            d4.delete("kv", "k>=? AND k<?", new String[]{"rgi:" + t4 + ":", "rgi:" + t4 + ";"});
+            d4.setTransactionSuccessful();
+        } finally {
+            d4.endTransaction();
+        }
+        fire();
+        return n4;
+    }
+
+    /**
      * Names one receipt state for the user interface.
      * @param r4 the receipt state
      * @return "delivered", "read", or an empty string when no receipt arrived
