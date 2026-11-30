@@ -820,7 +820,16 @@ final class Chat {
      * @param res the text, or null for nothing to show
      */
     private void shown(String res) {
-        if (res != null) host.notice(res);
+        if (res != null) host.notice(esv(res));
+    }
+
+    /**
+     * Names a send whose state didn't save.
+     * @param res the result text of a send
+     * @return the friendly text w/ the raw text after it when the switch is on, {@code res} as it is when the state saved
+     */
+    private String esv(String res) {
+        return res.contains(RcsAuto.ESAV) ? "Sent, but saving the send state failed" + (Tgm.raw(ac) ? " (" + res + ")" : "") : res;
     }
 
     /**
@@ -2259,7 +2268,7 @@ final class Chat {
             if (!on) return;
             sending--;
             if (lid >= 0) gone.remove("later" + lid);
-            if (!Later.sent(res) || res.contains(RcsAuto.ESAV)) host.notice(res == null ? "Send failed. The app gave no result." : res);
+            if (!Later.sent(res) || res.contains(RcsAuto.ESAV)) host.notice(res == null ? "Send failed. The app gave no result." : esv(res));
             sendState();
             refresh();
         });
