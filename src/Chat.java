@@ -371,6 +371,7 @@ final class Chat {
     private final Set<String> gone = new HashSet<>();
     private final Set<String> busy = new HashSet<>();
     private final Set<String> late = new HashSet<>();
+    private final float[] dwn = new float[2];
     private final Runnable receipt = this::receipt;
     private final Runnable saver = this::save;
     private final Runnable ticker = this::tick;
@@ -1340,7 +1341,7 @@ final class Chat {
         rg.setTranslationX(-24 * unit);
         wp.addView(rg, new FrameLayout.LayoutParams(rg.getLayoutParams().width, rg.getLayoutParams().height,
                 Gravity.START | Gravity.CENTER_VERTICAL));
-        if (rply(mg)) touch(wp, rg, mg);
+        touch(wp, rg, mg);
         wp.setOnClickListener(vw -> tap(mg));
         wp.setOnLongClickListener(vw -> {
             lift(mg, wp);
@@ -1674,8 +1675,7 @@ final class Chat {
     }
 
     /**
-     * Adds the drag to reply to a bubble frame. A drag to the right past 64 style pixels
-     * sets the reply target. The reply glyph shows beside the bubble while it moves.
+     * Adds the drag to reply (RCS rows) and the drag-to-react (open hold layer) to a bubble frame.
      * @param wp the bubble frame
      * @param rg the reply glyph
      * @param mg the message
@@ -1683,19 +1683,21 @@ final class Chat {
     private void touch(FrameLayout wp, View rg, Msg mg) {
         int sl = ViewConfiguration.get(ac).getScaledTouchSlop(), far = 64 * unit, cap = 96 * unit, show = 24 * unit;
         UiHelper.Glyph gl = (UiHelper.Glyph) rg.getBackground();
+        boolean rp = rply(mg);
         float[] st = new float[3];
         wp.setOnTouchListener((vw, ev) -> {
             int am = ev.getActionMasked();
             if (am == MotionEvent.ACTION_DOWN) {
-                st[0] = ev.getRawX();
-                st[1] = ev.getRawY();
+                st[0] = dwn[0] = ev.getRawX();
+                st[1] = dwn[1] = ev.getRawY();
                 st[2] = 0;
                 return false;
             }
+            if (hold != null && st[2] == 0) return hold.drag(ev);
             if (am == MotionEvent.ACTION_MOVE) {
                 float dx = ev.getRawX() - st[0], dy = ev.getRawY() - st[1];
                 if (st[2] == 0) {
-                    if (hold != null || dx < sl || dx < 2 * Math.abs(dy)) return false;
+                    if (!rp || dx < sl || dx < 2 * Math.abs(dy)) return false;
                     st[2] = 1;
                     st[0] += sl;
                     MotionEvent ce = MotionEvent.obtain(ev);
@@ -1774,6 +1776,7 @@ final class Chat {
         if (hold != null) return;
         if (panel != 0) open(0);
         hold = new Hold(mg, wp);
+        wp.getParent().requestDisallowInterceptTouchEvent(true);
     }
 
     /**
@@ -1887,7 +1890,8 @@ final class Chat {
      */
     private final class Hold {
         private final Msg msg;
-        private final View row, bar, menu;
+        private final View row, menu;
+        private final LinearLayout bar;
         private final FrameLayout layer = new FrameLayout(ac);
         private final View scrim = new View(ac);
         private final LinearLayout copy;
@@ -1895,10 +1899,11 @@ final class Chat {
         private final List<int[]> sizes = new ArrayList<>();
         private final List<View> boxes = new ArrayList<>();
         private final List<int[]> pads = new ArrayList<>();
-        private final float startX, startY, shift, up, down;
+        private final float startX, startY, shift, up, down, ox, oy;
         private ValueAnimator anim;
         private float eased;
-        private boolean closing;
+        private int hix = -1;
+        private boolean closing, esc;
 
         /**
          * Opens the layer over the screen and starts the motion.
@@ -1907,6 +1912,8 @@ final class Chat {
          */
         Hold(Msg mg, FrameLayout wp) {
             msg = mg;
+            ox = dwn[0];
+            oy = dwn[1];
             View rw = wp;
             while (rw.getParent() != rows) rw = (View) rw.getParent();
             row = rw;
@@ -2032,7 +2039,7 @@ final class Chat {
          * glyph that opens the emoji panel.
          * @return the bar
          */
-        private View reactions() {
+        private LinearLayout reactions() {
             String my = host.myReaction(msg.key);
             LinearLayout rb = UiHelper.across(ac);
             UiHelper.Box bx = new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.BORDER, UiHelper.GROUND, true);
@@ -2051,12 +2058,60 @@ final class Chat {
                 });
                 rb.addView(tv, new LinearLayout.LayoutParams(32 * unit, 44 * unit));
             }
-            rb.addView(UiHelper.iconButton(ac, "emoji", "More reactions", 0, UiHelper.DIM, () -> {
+            UiHelper.Press mr = UiHelper.iconButton(ac, "emoji", "More reactions", 0, UiHelper.DIM, () -> {
                 shut();
                 pickEmoji = em -> react(msg, em, em.equals(my));
                 open(2);
-            }));
+            });
+            mr.setBackground(press(0));
+            rb.addView(mr);
             return rb;
+        }
+
+        /**
+         * Runs drag-to-react for a touch event from the held bubble.
+         * @param ev the touch event
+         * @return true to take a move, false to hand a lift / cancel on to the bubble
+         */
+        boolean drag(MotionEvent ev) {
+            int am = ev.getActionMasked();
+            float x = ev.getRawX(), y = ev.getRawY();
+            esc |= Math.abs(x - ox) > 40 * unit || Math.abs(y - oy) > 40 * unit;
+            int nx = esc && !closing && am != MotionEvent.ACTION_CANCEL ? cell(x, y) : -1;
+            if (hix >= 0 && hix != nx) bar.getChildAt(hix).setPressed(false);
+            if (am != MotionEvent.ACTION_UP && am != MotionEvent.ACTION_CANCEL) {
+                if (nx >= 0 && nx != hix) {
+                    bar.getChildAt(nx).setPressed(true);
+                    bar.getChildAt(nx).performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                }
+                hix = nx;
+                return true;
+            }
+            hix = -1;
+            if (nx >= 0) {
+                bar.getChildAt(nx).setPressed(false);
+                bar.getChildAt(nx).performClick();
+            }
+            return false;
+        }
+
+        /**
+         * Finds the bar cell under a screen point.
+         * @param x the raw x
+         * @param y the raw y
+         * @return the cell index, or -1 when the point is out of the band / between cells
+         */
+        private int cell(float x, float y) {
+            int[] lc = new int[2];
+            bar.getLocationOnScreen(lc);
+            float sx = bar.getScaleX();
+            if (y < lc[1] || y > Math.max(oy + 30 * unit, lc[1] + bar.getHeight() * bar.getScaleY())) return -1;
+            for (int n = 0; n < bar.getChildCount(); n++) {
+                View cv = bar.getChildAt(n);
+                float lf = lc[0] + cv.getLeft() * sx;
+                if (x >= lf && x < lf + cv.getWidth() * sx) return n;
+            }
+            return -1;
         }
 
         /**
