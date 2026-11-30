@@ -2423,7 +2423,7 @@ public final class Main extends Activity implements Chat.Host {
                             try {
                                 RcsKeep.register(ac, sb);
                             } catch (RuntimeException ex) {
-                                hd.post(() -> notice("error registering sub " + sb + ": " + ex));
+                                hd.post(() -> notice("Register failed: " + Tgm.fe(ac, String.valueOf(ex))));
                                 return;
                             }
                             hd.post(() -> {
@@ -2516,6 +2516,9 @@ public final class Main extends Activity implements Chat.Host {
                 k -> sp.edit().putInt("defmode", k).apply()), 16, true);
         bd.addView(UiHelper.switchRow(this, "Show encryption pathway", Db.fpon(this),
                 v -> sp.edit().putBoolean("fpshow", v).apply()));
+        bd.addView(UiHelper.header(this, "Errors"));
+        bd.addView(UiHelper.switchRow(this, "Show raw errors", sp.getBoolean("rawerr", false),
+                v -> sp.edit().putBoolean("rawerr", v).apply()));
         caps(bd, "Sign-in features, fixed after Register", "cap16", RcsClient.XV, RcsClient.XN, Tgm.C16);
         caps(bd, "Device features, first list", "cap09", RcsClient.FV, RcsClient.FN, new long[0]);
         caps(bd, "Device features, second list", "cap30", RcsClient.FV, RcsClient.FN, new long[0]);
@@ -3058,7 +3061,7 @@ public final class Main extends Activity implements Chat.Host {
                 int cp = RcsClient.rcap(getApplicationContext(), n);
                 rs = cp < 0 ? "Unknown, RCS isn't set up on this phone" : (cp & 1) != 0 ? "Yes" : "No";
             } catch (IOException ex) {
-                rs = "error checking RCS: " + ex.getMessage();
+                rs = "Couldn't check RCS: " + Tgm.fe(getApplicationContext(), String.valueOf(ex.getMessage()));
             }
             String r2 = rs;
             hd.post(() -> {
