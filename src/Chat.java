@@ -50,6 +50,7 @@ import android.view.ContentInfo;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -65,6 +66,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.VideoView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -384,7 +386,8 @@ final class Chat {
         @Override
         protected int sizeOf(String ck, Att at) {
             if (at.an != null) return at.an.getIntrinsicWidth() * at.an.getIntrinsicHeight() * 12;
-            return at.image == null ? 1 : at.image.getAllocationByteCount();
+            Bitmap bm = at.image != null ? at.image : at.still;
+            return bm == null ? 1 : bm.getAllocationByteCount();
         }
     };
     private final Map<String, Bitmap> photos = new HashMap<>();
@@ -401,12 +404,13 @@ final class Chat {
     private ScrollView list;
     private LinearLayout rows, bars, recBar;
     private TextView recText, typingText, btl;
-    private View typingRow, packs, pop, rpg;
+    private View typingRow, packs, pop, rpg, vly;
     private EditText field;
     private UiHelper.Press plus, smile, sendButton, playing;
     private Hold hold;
     private MediaRecorder rec;
     private MediaPlayer player;
+    private VideoView vvw;
     private File recFile, shotFile;
     private Uri shot;
     private Consumer<String> pickEmoji;
@@ -1248,12 +1252,13 @@ final class Chat {
     }
 
     /**
-     * Closes the top layer: the hold menu, the more menu, the sticker packs / Reactions
+     * Closes the top layer: the video, the hold menu, the more menu, the sticker packs / Reactions
      * screen, a recording, a panel, the search bar, or the reply preview, in that order.
      * @return false when nothing is open
      */
     boolean back() {
-        if (hold != null) hold.shut();
+        if (vly != null) vshut();
+        else if (hold != null) hold.shut();
         else if (pop != null) unpop();
         else if (packs != null) shutPacks();
         else if (rpg != null) rshut();
@@ -1293,7 +1298,7 @@ final class Chat {
         }
     }
 
-    /** Saves the draft and stops typing, timers, search, recording, playback and the typing listener. */
+    /** Saves the draft and stops typing, timers, search, recording, playback, the video and the typing listener. */
     void close() {
         if (!on) return;
         on = false;
@@ -1303,6 +1308,7 @@ final class Chat {
         root.removeCallbacks(srun);
         if (rec != null) stopRec(false);
         if (player != null) play(null, null);
+        vshut();
         save();
         host.typingStop(tid);
         host.typingListen(null);
@@ -1624,7 +1630,7 @@ final class Chat {
      * @return the frame, with the bubble as child 0
      */
     private FrameLayout stack(Msg mg) {
-        boolean stk = mg.uri != null && mg.body.isEmpty() && mg.rp == null && sticker(mg.uri);
+        boolean stk = mg.uri != null && mg.body.isEmpty() && mg.rp == null && sticker(ac, mg.uri);
         FrameLayout wp = new FrameLayout(ac);
         wp.setClipChildren(false);
         Map<String, Integer> rc = mg.rc;
@@ -1646,13 +1652,14 @@ final class Chat {
 
     /**
      * Tells if a uri is a sticker file of this app.
+     * @param cx any context
      * @param us the uri text
      * @return true for a file under files/shared/stickers
      */
-    private boolean sticker(String us) {
+    private static boolean sticker(Context cx, String us) {
         Uri ur = Uri.parse(us);
         List<String> sg = ur.getPathSegments();
-        return Shared.authority(ac).equals(ur.getAuthority()) && !sg.isEmpty() && "stickers".equals(sg.get(0));
+        return Shared.authority(cx).equals(ur.getAuthority()) && !sg.isEmpty() && "stickers".equals(sg.get(0));
     }
 
     /**
@@ -1899,7 +1906,7 @@ final class Chat {
     }
 
     /**
-     * Fills an attachment frame: an image, a voice row with play, or a file tile.
+     * Fills an attachment frame: an image, a video frame w/ a play mark, a voice row with play, or a file tile.
      * @param bx  the frame
      * @param mg  the message
      * @param at  what the file holds
@@ -1912,6 +1919,17 @@ final class Chat {
         if (im != null) {
             bx.addView(im, new FrameLayout.LayoutParams(im.getLayoutParams().width, im.getLayoutParams().height));
             bx.setContentDescription(stk ? "Sticker" : "Photo " + at.name);
+            return;
+        }
+        if (at.still != null) {
+            View sv = sharp(ac, at.still, at.max);
+            bx.addView(sv, new FrameLayout.LayoutParams(sv.getLayoutParams().width, sv.getLayoutParams().height));
+            View gv = UiHelper.glyphView(ac, "chevron", UiHelper.TEXT, 1);
+            FrameLayout pm = new FrameLayout(ac);
+            pm.setBackground(new UiHelper.Box(ac, UiHelper.DEEP, 0, 0, false));
+            pm.addView(gv, new FrameLayout.LayoutParams(gv.getLayoutParams().width, gv.getLayoutParams().height, Gravity.CENTER));
+            bx.addView(pm, new FrameLayout.LayoutParams(32 * unit, 32 * unit, Gravity.CENTER));
+            bx.setContentDescription("Video " + at.name);
             return;
         }
         if (at.error != null || !at.type.startsWith("audio/")) {
@@ -2000,7 +2018,7 @@ final class Chat {
             fall(mg);
             return;
         }
-        if (mg.uri == null || sticker(mg.uri)) return;
+        if (mg.uri == null || sticker(ac, mg.uri)) return;
         Uri ur = Uri.parse(mg.uri);
         Att at = atts.get("176:" + mg.uri);
         if (at != null) {
@@ -2016,13 +2034,105 @@ final class Chat {
     }
 
     /**
-     * Opens a file in its viewer, except for audio, which plays in the row.
+     * Opens a file in its viewer, except for audio, which plays in the row, and video, which plays in the video layer.
      * @param ur the uri
      * @param ty the media type, or null
      */
     private void see(Uri ur, String ty) {
         if (ty != null && ty.startsWith("audio/")) return;
+        if (ty != null && ty.startsWith("video/")) {
+            vopn(ur);
+            return;
+        }
         go(new Intent(Intent.ACTION_VIEW).setDataAndType(ur, ty).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), -1);
+    }
+
+    /**
+     * Opens the video layer over the thread and plays a video.
+     * @param ur the video uri
+     */
+    private void vopn(Uri ur) {
+        vshut();
+        if (player != null) play(null, null);
+        if (panel != 0) open(0);
+        ac.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+        VideoView vv = new VideoView(ac);
+        boolean[] st = {true};
+        UiHelper.Press[] pp = new UiHelper.Press[1];
+        pp[0] = UiHelper.iconButton(ac, "pause", "Pause", UiHelper.PRIMARY, UiHelper.LINK, () -> {
+            st[0] = !st[0];
+            if (st[0]) vv.start();
+            else vv.pause();
+            mark(pp[0], st[0] ? "pause" : "chevron", st[0] ? "Pause" : "Play");
+        });
+        vv.setOnCompletionListener(mp -> {
+            st[0] = false;
+            mark(pp[0], "chevron", "Play");
+        });
+        vv.setOnErrorListener((mp, wh, ex) -> {
+            host.notice("error playing the video: MediaPlayer error " + wh + ", extra " + ex);
+            root.post(() -> {
+                if (vvw == vv) vshut();
+            });
+            return true;
+        });
+        vv.getHolder().addCallback(new SurfaceHolder.Callback() {
+            /**
+             * Does nothing.
+             * @param sh the surface holder
+             */
+            @Override
+            public void surfaceCreated(SurfaceHolder sh) {
+            }
+
+            /**
+             * Does nothing.
+             * @param sh the surface holder
+             * @param fm the pixel format
+             * @param wd the width
+             * @param ht the height
+             */
+            @Override
+            public void surfaceChanged(SurfaceHolder sh, int fm, int wd, int ht) {
+            }
+
+            /**
+             * Shows the play glyph while the layer is open, since the video stops when its surface goes away.
+             * @param sh the surface holder
+             */
+            @Override
+            public void surfaceDestroyed(SurfaceHolder sh) {
+                if (vvw != vv) return;
+                st[0] = false;
+                mark(pp[0], "chevron", "Play");
+            }
+        });
+        vv.setVideoURI(ur);
+        vv.start();
+        FrameLayout fv = new FrameLayout(ac);
+        fv.addView(vv, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        LinearLayout cr = UiHelper.across(ac, pp[0]);
+        cr.setGravity(Gravity.CENTER);
+        cr.setPadding(0, 8 * unit, 0, 16 * unit);
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setBackgroundColor(UiHelper.DEEP);
+        cl.setClickable(true);
+        cl.addView(UiHelper.bar(ac, this::vshut, "Close video", null, "Video"), new LinearLayout.LayoutParams(-1, -2));
+        cl.addView(fv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(cr, new LinearLayout.LayoutParams(-1, -2));
+        vvw = vv;
+        vly = cl;
+        root.addView(cl, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** Stops the video and closes the video layer. */
+    private void vshut() {
+        if (vly == null) return;
+        View ly = vly;
+        vvw.stopPlayback();
+        vvw = null;
+        vly = null;
+        root.removeView(ly);
     }
 
     /**
@@ -2433,6 +2543,7 @@ final class Chat {
             att(us, 40, at -> {
                 if (!us.equals(attach)) return;
                 View im = pic(at, true);
+                if (im == null && at.still != null) im = sharp(ac, at.still, at.max);
                 fr.addView(im != null ? im : fileTile(at));
             });
             bars.addView(strip(fr, "Remove attachment", () -> {
@@ -3683,7 +3794,7 @@ final class Chat {
 
     /** What one attachment holds: a picture, a voice length or a file name. */
     private static final class Att {
-        Bitmap image;
+        Bitmap image, still;
         AnimatedImageDrawable an;
         String type = "application/octet-stream", name = "File", error;
         long length = -1;
@@ -3693,7 +3804,7 @@ final class Chat {
          * Reads one attachment. Blocking, worker thread.
          * @param cx  any context
          * @param us  the uri text
-         * @param max the longest image side, in style pixels
+         * @param max the longest image / video frame side, in style pixels
          * @throws IOException when the file does not read
          */
         void load(Context cx, String us, int max) throws IOException {
@@ -3719,6 +3830,11 @@ final class Chat {
                     mr.setDataSource(cx, ur);
                     String dn = mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
                     if (dn != null) length = Long.parseLong(dn);
+                }
+            } else if (type.startsWith("video/") && !sticker(cx, us)) {
+                try (MediaMetadataRetriever mr = new MediaMetadataRetriever()) {
+                    mr.setDataSource(cx, ur);
+                    still = mr.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, max, max);
                 }
             }
         }
