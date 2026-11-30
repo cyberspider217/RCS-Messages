@@ -31,6 +31,8 @@ import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.FileUtils;
 import android.os.Handler;
 import android.os.Looper;
@@ -44,12 +46,17 @@ import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.util.LruCache;
 import android.util.TypedValue;
+import android.view.ContentInfo;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 import android.widget.EditText;
@@ -63,6 +70,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.Reference;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -341,6 +349,7 @@ final class Chat {
     private static final int SENDING = 1, SENT = 2, DELIVERED = 3, READ = 4, FAILED = 5;
     static final String NOSHOW = "Can't show this message";
     private static final long SLOW = 300000L;
+    private static final String[] IMGS = {"image/*"};
     private static final String[] REACT = {cp(0x2764, 0xFE0F), cp(0x1F44D), cp(0x1F44E), cp(0x1F602), cp(0x1F62E),
             cp(0x1F622)};
     private static final String[] FACES = {cp(0x2764, 0xFE0F), cp(0x1F44D), cp(0x1F44E), cp(0x1F62E), cp(0x1F622),
@@ -585,7 +594,8 @@ final class Chat {
     private View composer() {
         bars = UiHelper.column(ac);
         bars.setPadding(12 * unit, 0, 12 * unit, 0);
-        field = UiHelper.field(ac, hint());
+        field = UiHelper.field(new Rich(ac), hint());
+        if (Build.VERSION.SDK_INT >= 31) field.setOnReceiveContentListener(IMGS, this::rcv);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         field.setMaxLines(5);
@@ -1050,20 +1060,7 @@ final class Chat {
         if (code != Activity.RESULT_OK || data == null || data.getData() == null) return;
         Uri ur = data.getData();
         if (request == 40 || request == 42) {
-            WORK.execute(() -> {
-                String us = null, er = null;
-                try {
-                    us = keep(ac, ur).toString();
-                } catch (IOException | RuntimeException ex) {
-                    er = "error copying the picked file: " + ex;
-                }
-                String u2 = us, e2 = er;
-                MAIN.post(() -> {
-                    if (!on) return;
-                    if (e2 != null) host.notice(e2);
-                    else attach(u2);
-                });
-            });
+            grab(ur, null, "the picked file");
         } else if (request == 43) {
             contact(ur);
         }
@@ -2836,6 +2833,58 @@ final class Chat {
     }
 
     /**
+     * Copies a file into the shared folder off the main thread, then puts it in the composer.
+     * @param ur the source uri
+     * @param hd the object that holds the read grant until the copy ends, or null
+     * @param nm the name of the file in the error text
+     */
+    private void grab(Uri ur, Object hd, String nm) {
+        WORK.execute(() -> {
+            String us = null, er = null;
+            try {
+                us = keep(ac, ur).toString();
+            } catch (IOException | RuntimeException ex) {
+                er = "error copying " + nm + ": " + ex;
+            } finally {
+                Reference.reachabilityFence(hd);
+            }
+            String u2 = us, e2 = er;
+            MAIN.post(() -> {
+                if (!on) return;
+                if (e2 != null) host.notice(e2);
+                else attach(u2);
+            });
+        });
+    }
+
+    /**
+     * Takes an image from the keyboard or the clipboard as the attachment.
+     * @param vw the field
+     * @param ci the content
+     * @return null when the content held an image, else the content for the platform
+     */
+    private ContentInfo rcv(View vw, ContentInfo ci) {
+        Uri ur = pimg(ci.getClip());
+        if (ur == null) return ci;
+        grab(ur, ci, ci.getSource() == ContentInfo.SOURCE_INPUT_METHOD ? "the keyboard image" : "the pasted image");
+        return null;
+    }
+
+    /**
+     * Picks the first image uri from a clip.
+     * @param cd the clip, or null
+     * @return the uri, or null when the clip holds no image
+     */
+    private static Uri pimg(ClipData cd) {
+        if (cd == null || !cd.getDescription().hasMimeType("image/*")) return null;
+        for (int n4 = 0; n4 < cd.getItemCount(); n4++) {
+            Uri ur = cd.getItemAt(n4).getUri();
+            if (ur != null) return ur;
+        }
+        return null;
+    }
+
+    /**
      * Puts the vCard of a picked contact in the composer.
      * @param ur the contact uri from the picker
      */
@@ -3293,6 +3342,66 @@ final class Chat {
         vw.setLayoutParams(new ViewGroup.LayoutParams(wd * sc, ht * sc));
         if (run) at.an.start();
         return vw;
+    }
+
+    /** The composer field, which also takes keyboard and pasted images on Android 11. */
+    private final class Rich extends EditText {
+        /**
+         * Builds the field.
+         * @param cx the activity
+         */
+        Rich(Context cx) {
+            super(cx);
+        }
+
+        /**
+         * Lists the image types for the keyboard and takes its images on Android 11.
+         * @param ei the editor info for the keyboard
+         * @return the input connection, or null when the field takes no input
+         */
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo ei) {
+            InputConnection ic = super.onCreateInputConnection(ei);
+            if (Build.VERSION.SDK_INT >= 31 || ic == null) return ic;
+            ei.contentMimeTypes = IMGS;
+            return new InputConnectionWrapper(ic, false) {
+                /**
+                 * Takes an image from the keyboard as the attachment.
+                 * @param ci the image
+                 * @param fl the flags from the keyboard
+                 * @param op the extras from the keyboard
+                 * @return true when the copy of the image started
+                 */
+                @Override
+                public boolean commitContent(InputContentInfo ci, int fl, Bundle op) {
+                    if (!ci.getDescription().hasMimeType("image/*")) return false;
+                    if ((fl & InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
+                        try {
+                            ci.requestPermission();
+                        } catch (SecurityException ex) {
+                            host.notice("error reading the keyboard image: " + ex);
+                            return false;
+                        }
+                    }
+                    grab(ci.getContentUri(), ci, "the keyboard image");
+                    return true;
+                }
+            };
+        }
+
+        /**
+         * Takes a pasted image as the attachment on Android 11.
+         * @param id the menu item id
+         * @return true when the item ran
+         */
+        @Override
+        public boolean onTextContextMenuItem(int id) {
+            if (Build.VERSION.SDK_INT >= 31 || id != android.R.id.paste) return super.onTextContextMenuItem(id);
+            Uri ur = pimg(ac.getSystemService(ClipboardManager.class).getPrimaryClip());
+            if (ur == null) return super.onTextContextMenuItem(id);
+            grab(ur, null, "the pasted image");
+            return true;
+        }
     }
 
     /** One row of the thread cursor. */

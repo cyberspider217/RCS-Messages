@@ -1440,7 +1440,17 @@ final class UiHelper {
      * @return the field, at least 44 style pixels tall
      */
     static EditText field(Context cx, String hint) {
-        EditText ed = new EditText(cx);
+        return field(new EditText(cx), hint);
+    }
+
+    /**
+     * Styles a given text field like {@link #field(Context, String)}.
+     * @param ed   the field to style
+     * @param hint the hint shown while empty
+     * @return the field, at least 44 style pixels tall
+     */
+    static EditText field(EditText ed, String hint) {
+        Context cx = ed.getContext();
         int u = unit(cx);
         ed.setHint(hint);
         ed.setDefaultFocusHighlightEnabled(false);
