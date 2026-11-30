@@ -1163,122 +1163,230 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
-     * Lists every message of one thread, oldest first.
+     * Reads a page of messages from a thread, oldest first.
      * The provider carries no transport, status or attachment column, so each row reads
      * those back from the key value store under the provider row id.
      * @param t4 the system thread id
-     * @return a cursor of _id, dr, bd, ts, xp, st, ur, rc, wi, sender, rk, rp, rx and rd,
+     * @param lo the oldest bound as {@code {ts, src, id}} (inclusive), or null for none
+     * @param hi the newest bound as {@code {ts, src, id}} (inclusive), or null for none
+     * @param n  the most rows to read
+     * @param nw true to keep the newest {@code n} rows in range, false to keep the oldest
+     * @return a cursor of _id, dr, bd, ts, xp, st, ur, rc, wi, sender, rk, rp, rx, rd and ex,
      *         which the caller closes. st is one of the S values. rk is the row key. rp is the
      *         row key of the reply target or null. rx is the row key that an SMS reaction text
-     *         row reacts to, or null. rd is 0 for an unread inbound row and 1 otherwise
+     *         row reacts to, or null. rd is 0 for an unread inbound row and 1 otherwise. ex is 1
+     *         for a reply target outside the page, after the page rows
      * @throws SecurityException when the provider denies the read
      */
-    Cursor msgs(long t4) {
-        ArrayList<Object[]> rs = new ArrayList<>();
+    Cursor msgs(long t4, long[] lo, long[] hi, int n, boolean nw) {
         ArrayList<Object[]> pr = new ArrayList<>();
-        ArrayList<String> ks = new ArrayList<>();
+        String od = nw ? " DESC" : " ASC";
+        String lm = n == Integer.MAX_VALUE ? null : Integer.toString(n);
+        for (long px : mapped(t4)) {
+            msq(pr, "thread_id=" + px + kb("date", "_id", 0, lo, true) + kb("date", "_id", 0, hi, false),
+                    "date" + od + ", _id" + od, lm);
+            mmq(pr, "thread_id=" + px + kb("date*1000", "_id", 1, lo, true) + kb("date*1000", "_id", 1, hi, false),
+                    "date" + od + ", _id" + od, lm);
+        }
+        lmq(pr, "tid=" + t4 + kb("ts", "rowid", 2, lo, true) + kb("ts", "rowid", 2, hi, false),
+                "ts" + od + ", rowid" + od, lm);
+        pr.sort(Db::mcmp);
+        java.util.List<Object[]> pg = pr.size() <= n ? pr : nw ? pr.subList(pr.size() - n, pr.size()) : pr.subList(0, n);
+        MatrixCursor m4 = new MatrixCursor(
+                new String[]{"_id", "dr", "bd", "ts", "xp", "st", "ur", "rc", "wi",
+                        "sender", "rk", "rp", "rx", "rd", "ex"});
         boolean gp = grp(t4);
         String gi = rgid(t4);
-        for (long px : mapped(t4)) {
-            Cursor c4 = this.cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
-                    new String[]{"_id", "type", "body", "date", "read"}, "thread_id=?",
-                    new String[]{Long.toString(px)}, null);
-            if (c4 != null) {
-                try {
-                    while (c4.moveToNext()) {
-                        long id = c4.getLong(0);
-                        int ty = c4.getInt(1);
-                        int dr = ty == Telephony.Sms.MESSAGE_TYPE_INBOX ? 0 : 1;
-                        int bs = ty == Telephony.Sms.MESSAGE_TYPE_OUTBOX
-                                || ty == Telephony.Sms.MESSAGE_TYPE_QUEUED ? SSEND
-                                : ty == Telephony.Sms.MESSAGE_TYPE_FAILED ? SFAIL
-                                : ty == Telephony.Sms.MESSAGE_TYPE_SENT ? SSENT : SNONE;
-                        pr.add(new Object[]{"m:" + id, Long.valueOf(id), Integer.valueOf(dr),
-                                Cid.nz(c4.getString(2)), Long.valueOf(c4.getLong(3)), Integer.valueOf(bs),
-                                Boolean.valueOf(dr == 1 || c4.getInt(4) != 0), null});
-                    }
-                } finally {
-                    c4.close();
-                }
-            }
-            Cursor p4 = this.cx.getContentResolver().query(MM,
-                    new String[]{"_id", "msg_box", "date", "read"}, "thread_id=?",
-                    new String[]{Long.toString(px)}, null);
-            if (p4 != null) {
-                try {
-                    while (p4.moveToNext()) {
-                        long id = p4.getLong(0);
-                        int bx = p4.getInt(1);
-                        int dr = bx == Telephony.Mms.MESSAGE_BOX_INBOX ? 0 : 1;
-                        int bs = bx == Telephony.Mms.MESSAGE_BOX_OUTBOX ? SSEND
-                                : bx == Telephony.Mms.MESSAGE_BOX_FAILED ? SFAIL
-                                : bx == Telephony.Mms.MESSAGE_BOX_SENT ? SSENT : SNONE;
-                        pr.add(new Object[]{"n:" + id, Long.valueOf(id), Integer.valueOf(dr), null,
-                                Long.valueOf(p4.getLong(2) * 1000L), Integer.valueOf(bs),
-                                Boolean.valueOf(dr == 1 || p4.getInt(3) != 0), null});
-                    }
-                } finally {
-                    p4.close();
-                }
-            }
+        HashSet<String> pk = new HashSet<>();
+        java.util.TreeSet<String> nd = new java.util.TreeSet<>();
+        for (Object[] r4 : mbld(pg, gp, gi)) {
+            m4.addRow(r4);
+            pk.add((String) r4[10]);
+            if (r4[11] != null) nd.add((String) r4[11]);
         }
+        nd.add(gv("rq:" + t4));
+        nd.removeAll(pk);
+        StringBuilder[] ids = {new StringBuilder(), new StringBuilder(), new StringBuilder()};
+        for (String rk : nd) {
+            if (!rk.matches("[mnl]:[0-9]+")) continue;
+            StringBuilder sb = ids["mnl".indexOf(rk.charAt(0))];
+            sb.append(sb.length() == 0 ? "" : ",").append(rk.substring(2));
+        }
+        ArrayList<Object[]> xr = new ArrayList<>();
+        if (ids[0].length() > 0) msq(xr, "_id IN (" + ids[0] + ")", null, null);
+        if (ids[1].length() > 0) mmq(xr, "_id IN (" + ids[1] + ")", null, null);
+        if (ids[2].length() > 0) lmq(xr, "rowid IN (" + ids[2] + ")", null, null);
+        for (Object[] r4 : mbld(xr, gp, gi)) {
+            r4[14] = Integer.valueOf(1);
+            m4.addRow(r4);
+        }
+        return m4;
+    }
+
+    /**
+     * Gives the page bound of a message row.
+     * @param rk the row key: m: and the SMS id, n: and the MMS id, or l: and the local rowid
+     * @param ts the message time in milliseconds
+     * @return the bound as {@code {ts, src, id}}, where src is 0 SMS, 1 MMS, 2 local
+     * @throws NumberFormatException when the key has an invalid id
+     */
+    static long[] mkey(String rk, long ts) {
+        return new long[]{ts, "mnl".indexOf(rk.charAt(0)), Long.parseLong(rk.substring(2))};
+    }
+
+    /**
+     * Builds a selection term that keeps the rows on a side of a page bound.
+     * @param cl the time column (in milliseconds)
+     * @param ic the id column
+     * @param sr the source of the table: 0 SMS, 1 MMS, 2 local
+     * @param b4 the bound as {@code {ts, src, id}}, or null for none
+     * @param lw true for a lower bound, false for an upper bound
+     * @return the term w/ a leading AND, or an empty string for no bound
+     */
+    private static String kb(String cl, String ic, int sr, long[] b4, boolean lw) {
+        if (b4 == null) return "";
+        String op = lw ? ">" : "<";
+        int cm = Integer.compare(sr, (int) b4[1]);
+        if (cm == 0) {
+            return " AND (" + cl + op + b4[0] + " OR (" + cl + "=" + b4[0] + " AND " + ic + op + "=" + b4[2] + "))";
+        }
+        return " AND " + cl + op + ((lw ? cm > 0 : cm < 0) ? "=" : "") + b4[0];
+    }
+
+    /**
+     * Orders raw message rows by time, then source, then id.
+     * @param a4 the first row
+     * @param b4 the second row
+     * @return a negative / zero / positive value, as {@code Comparator} says
+     */
+    private static int mcmp(Object[] a4, Object[] b4) {
+        int c4 = Long.compare((Long) a4[4], (Long) b4[4]);
+        if (c4 == 0) c4 = Integer.compare((Integer) a4[8], (Integer) b4[8]);
+        return c4 != 0 ? c4 : Long.compare((Long) a4[9], (Long) b4[9]);
+    }
+
+    /**
+     * Reads SMS rows into raw message rows.
+     * @param pr the list to add to
+     * @param sl the selection
+     * @param so the sort order, or null for the provider default
+     * @param lm the row limit, or null for none
+     * @throws SecurityException when the provider denies the read
+     */
+    private void msq(ArrayList<Object[]> pr, String sl, String so, String lm) {
+        Cursor c4 = this.cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
+                new String[]{"_id", "type", "body", "date", "read"}, sl, null, lm == null ? so : so + " LIMIT " + lm);
+        if (c4 == null) return;
+        try {
+            while (c4.moveToNext()) {
+                long id = c4.getLong(0);
+                int ty = c4.getInt(1);
+                int dr = ty == Telephony.Sms.MESSAGE_TYPE_INBOX ? 0 : 1;
+                int bs = ty == Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                        || ty == Telephony.Sms.MESSAGE_TYPE_QUEUED ? SSEND
+                        : ty == Telephony.Sms.MESSAGE_TYPE_FAILED ? SFAIL
+                        : ty == Telephony.Sms.MESSAGE_TYPE_SENT ? SSENT : SNONE;
+                pr.add(new Object[]{"m:" + id, Long.valueOf(id), Integer.valueOf(dr),
+                        Cid.nz(c4.getString(2)), Long.valueOf(c4.getLong(3)), Integer.valueOf(bs),
+                        Boolean.valueOf(dr == 1 || c4.getInt(4) != 0), null, Integer.valueOf(0), Long.valueOf(id)});
+            }
+        } finally {
+            c4.close();
+        }
+    }
+
+    /**
+     * Reads MMS rows into raw message rows.
+     * @param pr the list to add to
+     * @param sl the selection
+     * @param so the sort order, or null for the provider default
+     * @param lm the row limit, or null for none
+     * @throws SecurityException when the provider denies the read
+     */
+    private void mmq(ArrayList<Object[]> pr, String sl, String so, String lm) {
+        Cursor p4 = this.cx.getContentResolver().query(MM,
+                new String[]{"_id", "msg_box", "date", "read"}, sl, null, lm == null ? so : so + " LIMIT " + lm);
+        if (p4 == null) return;
+        try {
+            while (p4.moveToNext()) {
+                long id = p4.getLong(0);
+                int bx = p4.getInt(1);
+                int dr = bx == Telephony.Mms.MESSAGE_BOX_INBOX ? 0 : 1;
+                int bs = bx == Telephony.Mms.MESSAGE_BOX_OUTBOX ? SSEND
+                        : bx == Telephony.Mms.MESSAGE_BOX_FAILED ? SFAIL
+                        : bx == Telephony.Mms.MESSAGE_BOX_SENT ? SSENT : SNONE;
+                pr.add(new Object[]{"n:" + id, Long.valueOf(id), Integer.valueOf(dr), null,
+                        Long.valueOf(p4.getLong(2) * 1000L), Integer.valueOf(bs),
+                        Boolean.valueOf(dr == 1 || p4.getInt(3) != 0), null, Integer.valueOf(1), Long.valueOf(id)});
+            }
+        } finally {
+            p4.close();
+        }
+    }
+
+    /**
+     * Reads local MLS rows into raw message rows.
+     * @param pr the list to add to
+     * @param sl the selection
+     * @param so the sort order, or null for none
+     * @param lm the row limit, or null for none
+     */
+    private void lmq(ArrayList<Object[]> pr, String sl, String so, String lm) {
         Cursor z4 = getReadableDatabase().query("local_msg",
                 new String[]{"mid", "sender", "body", "outgoing", "ts", "rowid", "rd"},
-                "tid=?", new String[]{Long.toString(t4)}, null, null, null);
+                sl, null, null, null, so, lm);
         try {
             while (z4.moveToNext()) {
                 boolean out = z4.getInt(3) != 0;
-                pr.add(new Object[]{"l:" + z4.getLong(5), Long.valueOf(0L), Integer.valueOf(out ? 1 : 0),
+                long rw = z4.getLong(5);
+                pr.add(new Object[]{"l:" + rw, Long.valueOf(Long.MIN_VALUE + rw), Integer.valueOf(out ? 1 : 0),
                         z4.getString(2), Long.valueOf(z4.getLong(4)), Integer.valueOf(out ? SSENT : SNONE),
-                        Boolean.valueOf(out || z4.getInt(6) != 0), z4.getString(1)});
+                        Boolean.valueOf(out || z4.getInt(6) != 0), z4.getString(1), Integer.valueOf(2), Long.valueOf(rw)});
             }
         } finally {
             z4.close();
         }
+    }
+
+    /**
+     * Builds merged cursor rows from raw message rows w/ batched key value and part reads.
+     * @param pr the raw rows
+     * @param gp true for a group thread
+     * @param gi the service group id of the thread, empty when none
+     * @return the rows, in the order of {@code pr}
+     * @throws SecurityException when the provider denies the read
+     */
+    private ArrayList<Object[]> mbld(java.util.List<Object[]> pr, boolean gp, String gi) {
+        ArrayList<String> ks = new ArrayList<>();
+        ArrayList<Long> mi = new ArrayList<>();
         for (Object[] o4 : pr) {
             for (String p4 : new String[]{"", "w:", "rp:", "rpw:", "rx:"}) ks.add(p4 + o4[0]);
+            if ((Integer) o4[8] == 1) mi.add((Long) o4[1]);
         }
         java.util.Map<String, String> kv = kvs(ks);
+        java.util.Map<Long, String> tx = mtxs(mi);
+        ArrayList<Object[]> rs = new ArrayList<>();
         for (Object[] o4 : pr) {
             String rk = (String) o4[0];
             long id = (Long) o4[1];
-            int dr = (Integer) o4[2];
+            int dr = (Integer) o4[2], sr = (Integer) o4[8];
             long ts = (Long) o4[4];
             int bs = (Integer) o4[5];
             boolean rd = (Boolean) o4[6];
             Object[] row;
-            if (rk.startsWith("l:")) {
+            if (sr == 2) {
                 String sd = (String) o4[7];
-                row = mext(mrow(Long.MIN_VALUE + rs.size(), dr, (String) o4[3], ts,
-                        Integer.toString(WMLS), WMLS, "", bs), rk, rd, kv);
+                row = mext(mrow(id, dr, (String) o4[3], ts, Integer.toString(WMLS), WMLS, "", bs), rk, rd, kv);
                 row[9] = dr == 0 && !sd.isEmpty() ? sd : null;
             } else {
-                boolean mm = rk.startsWith("n:");
-                row = mext(mrow(id, dr, mm ? mtx(id) : (String) o4[3], ts, Cid.nz(kv.get(rk)),
+                boolean mm = sr == 1;
+                row = mext(mrow(id, dr, mm ? Cid.nz(tx.get(id)) : (String) o4[3], ts, Cid.nz(kv.get(rk)),
                         mm ? WMMS : WSMS, Cid.nz(kv.get("w:" + rk)), bs), rk, rd, kv);
                 if (mm && dr == 0 && gp) row[9] = mfrom(id, gi);
             }
             rs.add(row);
         }
-        Collections.sort(rs, new Comparator<Object[]>() {
-            /**
-             * Orders message rows by timestamp, oldest first.
-             * @param a4 the first row
-             * @param b4 the second row
-             * @return a negative / zero / positive value, as {@code Comparator} says
-             */
-            @Override
-            public int compare(Object[] a4, Object[] b4) {
-                return Long.compare((Long) a4[3], (Long) b4[3]);
-            }
-        });
-        MatrixCursor m4 = new MatrixCursor(
-                new String[]{"_id", "dr", "bd", "ts", "xp", "st", "ur", "rc", "wi",
-                        "sender", "rk", "rp", "rx", "rd"});
-        for (Object[] r4 : rs) {
-            m4.addRow(r4);
-        }
-        return m4;
+        return rs;
     }
 
     /**
@@ -1293,8 +1401,8 @@ final class Db extends SQLiteOpenHelper {
      * @param df the transport to assume when the key value entry is absent
      * @param wi the wire message id of the row, empty when no send or pull recorded one
      * @param bs the S value that the provider box or type gives
-     * @return the row, in the column order the merged cursor declares, with null sender and
-     *         the last four columns empty for mext to fill (an invalid number field reads as missing and gets logged)
+     * @return the row, in the column order the merged cursor declares, with null sender,
+     *         ex 0, and the rk, rp, rx and rd columns empty for mext to fill (an invalid number field reads as missing and gets logged)
      */
     static Object[] mrow(long id, int dr, String bd, long ts, String kv, int df, String wi, int bs) {
         String[] mt = kv.split(",", 4);
@@ -1305,7 +1413,7 @@ final class Db extends SQLiteOpenHelper {
         int rc = mt.length > 3 ? pint(mt[3], RNONE, wh) : RNONE;
         return new Object[]{Long.valueOf(id), Integer.valueOf(dr), bd, Long.valueOf(ts),
                 Integer.valueOf(xp), Integer.valueOf(sst(dr, st, bs, rc)), ur, Integer.valueOf(rc),
-                wi, null, null, null, null, null};
+                wi, null, null, null, null, null, Integer.valueOf(0)};
     }
 
     /**
@@ -1882,18 +1990,25 @@ final class Db extends SQLiteOpenHelper {
         boolean cut = quote.endsWith("\u2026");
         String q4 = cut ? quote.substring(0, quote.length() - 1) : quote;
         String key = "";
-        Cursor c4 = msgs(tid);
-        try {
-            for (boolean ok = c4.moveToLast(); ok; ok = c4.moveToPrevious()) {
-                String bd = Cid.nz(c4.getString(2));
-                if (rk.equals(c4.getString(10)) || !c4.isNull(12)) continue;
-                if (cut ? bd.startsWith(q4) : bd.equals(q4)) {
-                    key = c4.getString(10);
-                    break;
+        long[] hi = null;
+        while (key.isEmpty()) {
+            int nr = 0;
+            try (Cursor c4 = msgs(tid, null, hi, 200, true)) {
+                for (boolean ok = c4.moveToLast(); ok; ok = c4.moveToPrevious()) {
+                    if (c4.getInt(14) != 0) continue;
+                    nr++;
+                    String ck = c4.getString(10);
+                    hi = mkey(ck, c4.getLong(3));
+                    String bd = Cid.nz(c4.getString(2));
+                    if (rk.equals(ck) || !c4.isNull(12)) continue;
+                    if (cut ? bd.startsWith(q4) : bd.equals(q4)) {
+                        key = ck;
+                        break;
+                    }
                 }
             }
-        } finally {
-            c4.close();
+            if (nr < 200) break;
+            hi[2]--;
         }
         if (key.isEmpty()) return "";
         sv("rx:" + rk, key);
@@ -1903,20 +2018,26 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
-     * Counts the reactions on one row by emoji.
-     * @param key the row key, msgs column rk
-     * @return each emoji and its count, the oldest emoji first, empty when none
+     * Counts the reactions on a set of rows by emoji.
+     * @param ks the row keys, msgs column rk
+     * @return each row key w/ reactions and its emoji counts, the oldest emoji first
      */
-    java.util.LinkedHashMap<String, Integer> reactions(String key) {
-        java.util.LinkedHashMap<String, Integer> rs = new java.util.LinkedHashMap<>();
-        Cursor c4 = getReadableDatabase().rawQuery("SELECT emoji, COUNT(*) FROM react WHERE rk=? "
-                + "GROUP BY emoji ORDER BY MIN(ts)", new String[]{key});
-        try {
-            while (c4.moveToNext()) rs.put(c4.getString(0), Integer.valueOf(c4.getInt(1)));
-        } finally {
-            c4.close();
+    java.util.HashMap<String, java.util.LinkedHashMap<String, Integer>> reactions(java.util.Collection<String> ks) {
+        java.util.HashMap<String, java.util.LinkedHashMap<String, Integer>> m4 = new java.util.HashMap<>();
+        ArrayList<String> ls = new ArrayList<>(ks);
+        for (int of = 0; of < ls.size(); of += 900) {
+            java.util.List<String> pt = ls.subList(of, Math.min(ls.size(), of + 900));
+            StringBuilder sb = new StringBuilder("SELECT rk, emoji, COUNT(*) FROM react WHERE rk IN (");
+            for (int n4 = 0; n4 < pt.size(); n4++) sb.append(n4 == 0 ? "?" : ",?");
+            sb.append(") GROUP BY rk, emoji ORDER BY MIN(ts)");
+            try (Cursor c4 = getReadableDatabase().rawQuery(sb.toString(), pt.toArray(new String[0]))) {
+                while (c4.moveToNext()) {
+                    m4.computeIfAbsent(c4.getString(0), k4 -> new java.util.LinkedHashMap<>())
+                            .put(c4.getString(1), Integer.valueOf(c4.getInt(2)));
+                }
+            }
         }
-        return rs;
+        return m4;
     }
 
     /**

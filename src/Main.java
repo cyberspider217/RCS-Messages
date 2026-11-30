@@ -2950,13 +2950,17 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Reads the messages of a thread from the store.
-     * @param t the thread id
+     * Reads a page of messages from a thread.
+     * @param t  the thread id
+     * @param lo the oldest bound (inclusive), or null for none
+     * @param hi the newest bound (inclusive), or null for none
+     * @param n  the most rows to read
+     * @param nw true to keep the newest {@code n} rows in range, false to keep the oldest
      * @return the message rows
      */
     @Override
-    public Cursor messages(long t) {
-        return db.msgs(t);
+    public Cursor messages(long t, long[] lo, long[] hi, int n, boolean nw) {
+        return db.msgs(t, lo, hi, n, nw);
     }
 
     /**
@@ -3260,13 +3264,13 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Counts the reactions on a message.
-     * @param key the row key
-     * @return the emoji w/ their counts
+     * Counts the reactions on a set of messages.
+     * @param keys the row keys
+     * @return each row key w/ reactions and its emoji counts
      */
     @Override
-    public Map<String, Integer> reactions(String key) {
-        return db.reactions(key);
+    public Map<String, ? extends Map<String, Integer>> reactions(java.util.Collection<String> keys) {
+        return db.reactions(keys);
     }
 
     /**

@@ -69,6 +69,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -91,11 +92,15 @@ final class Chat {
     /** What the thread screen needs from the app. Blocking calls run on a worker thread. */
     interface Host {
         /**
-         * Reads the messages of one thread, oldest first.
+         * Reads a page of messages from one thread, oldest first.
          * @param tid the thread id
-         * @return columns 0 _id, 1 dr, 2 bd, 3 ts, 4 xp, 5 st, 6 ur, 7 rc, 8 wi, 9 sender, 10 rk, 11 rp, 12 rx, 13 rd
+         * @param lo  the oldest bound as {@code {ts, src, id}} (inclusive), or null for none
+         * @param hi  the newest bound as {@code {ts, src, id}} (inclusive), or null for none
+         * @param n   the most rows to read
+         * @param nw  true to keep the newest {@code n} rows in range, false to keep the oldest
+         * @return the rows w/ the {@code Db.msgs} columns (col 14 ex is 1 for a reply target outside the page)
          */
-        Cursor messages(long tid);
+        Cursor messages(long tid, long[] lo, long[] hi, int n, boolean nw);
 
         /**
          * Sends one message. Blocking, worker thread.
@@ -241,11 +246,11 @@ final class Chat {
         void replyDraft(long tid, String key);
 
         /**
-         * Counts the reactions on one message.
-         * @param key the row key
-         * @return emoji to count, oldest first
+         * Counts the reactions on a set of messages.
+         * @param keys the row keys
+         * @return each row key w/ reactions and its emoji counts, oldest emoji first
          */
-        java.util.Map<String, Integer> reactions(String key);
+        Map<String, ? extends Map<String, Integer>> reactions(java.util.Collection<String> keys);
 
         /**
          * Gives my reaction on one message.
@@ -383,8 +388,15 @@ final class Chat {
     private Uri shot;
     private Consumer<String> pickEmoji;
     private String attach, reply = "", newKey, lastMine = "", playUri, ttl = "", hnt;
-    private boolean on, rcs, group, stick = true, stale, reading;
-    private int panel, sending, pack, gen;
+    private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy;
+    private int panel, sending, pack, ano;
+    private String ank;
+    private long[] wlo, whi;
+    private boolean again;
+    private final List<Msg> win = new ArrayList<>();
+    private final Map<String, Msg> refs = new HashMap<>();
+    private final Map<String, View> ivw = new HashMap<>();
+    private static final int OPEN = 30, STEP = 20, KEEP = 20, SLK = 10;
     private long recStart;
 
     /**
@@ -418,9 +430,16 @@ final class Chat {
         rows.setPadding(12 * unit, 0, 12 * unit, 8 * unit);
         list = UiHelper.scroll(ac, rows);
         list.setFillViewport(true);
-        list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> stick = !list.canScrollVertically(1));
+        list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> {
+            stick = wend && !list.canScrollVertically(1);
+            egr();
+        });
         View.OnLayoutChangeListener ll = (vw, lf, tp, rt, bt, ol, ot, or, ob) -> {
+            View av = ank == null ? null : ivw.get(ank);
             if (stick) list.scrollTo(0, rows.getHeight());
+            else if (av != null) list.scrollTo(0, av.getTop() - ano);
+            ank = null;
+            egr();
         };
         rows.addOnLayoutChangeListener(ll);
         list.addOnLayoutChangeListener(ll);
@@ -615,6 +634,11 @@ final class Chat {
         pb.setContentDescription(nm);
     }
 
+    /** Reads the thread window again and redraws the list. */
+    void refresh() {
+        pull(0);
+    }
+
     /**
      * Picks the RCS / text look again from the transport of the thread and redraws.
      */
@@ -627,51 +651,81 @@ final class Chat {
     }
 
     /**
-     * Reads the thread again on a worker and redraws the list. While the hold layer is open, it waits.
-     * An unread incoming message marks the thread read and sends the read receipt 5 s later.
+     * Reads a part of the thread on a worker and redraws the list.
+     * While the hold layer is open, a refresh waits for it to close.
+     * @param md 0 to read the window again, 1 to add older rows, 2 to add newer rows
      */
-    void refresh() {
+    private void pull(int md) {
         if (!on) return;
         if (hold != null) {
-            stale = true;
+            if (md == 0) stale = true;
             return;
         }
-        int gn = ++gen;
+        if (pbsy) {
+            if (md == 0) again = true;
+            return;
+        }
+        pbsy = true;
+        int sz = win.size();
+        long[] lo = wlo, hi = whi;
+        boolean tp = wtop, en = wend;
         WORK.execute(() -> {
             Page pg;
             try {
-                pg = load();
-            } catch (RuntimeException ex) {
+                pg = load(md, lo, hi, tp, en, sz);
+            } catch (SecurityException | android.database.SQLException | IllegalArgumentException
+                    | IllegalStateException ex) {
                 MAIN.post(() -> {
-                    if (on && gn == gen) host.notice("error reading thread " + tid + ": " + ex);
+                    pbsy = false;
+                    if (on) host.notice("error reading thread " + tid + ": " + ex);
                 });
                 return;
             }
             MAIN.post(() -> {
-                if (!on || gn != gen) return;
+                pbsy = false;
+                if (!on) return;
                 if (hold != null) {
                     stale = true;
                     return;
                 }
                 show(pg);
+                if (again) {
+                    again = false;
+                    pull(0);
+                }
             });
         });
     }
 
     /**
-     * Reads the thread rows, the reactions, the receipt wait marks, the scheduled items, the title, and the hint.
+     * Reads the rows for a pull, the scheduled items, the title, and the hint.
+     * @param md the pull mode, as {@link #pull} says
+     * @param lo the oldest window bound, or null for an empty window
+     * @param hi the newest window bound, or null for an empty window
+     * @param tp true when the window starts at the first message
+     * @param en true when the window ends at the newest message
+     * @param sz the window row count
      * @return the page
      */
-    private Page load() {
+    private Page load(int md, long[] lo, long[] hi, boolean tp, boolean en, int sz) {
         Page pg = new Page();
-        try (Cursor cr = host.messages(tid)) {
-            while (cr.moveToNext()) {
-                pg.ur |= cr.getInt(1) == 0 && !cr.isNull(13) && cr.getInt(13) == 0;
-                if (!cr.isNull(12)) continue;
-                Msg mg = new Msg(cr, host);
-                pg.all.add(mg);
-                if (mg.mine && mg.st == SENT && (mg.xp == Db.WRCS || mg.xp == Db.WETF || mg.xp == Db.WMLS)
-                        && host.late(mg.key)) pg.late.add(mg.key);
+        pg.md = md;
+        if (md == 1) {
+            pg.top = read(pg, null, lo, STEP + 1, true) < STEP + 1;
+            pg.end = en;
+        } else if (md == 2) {
+            pg.end = read(pg, hi, null, STEP + 1, false) < STEP + 1;
+            pg.top = tp;
+        } else {
+            int n = en ? sz + OPEN : Integer.MAX_VALUE;
+            int ct = lo == null ? 0 : read(pg, lo, en ? null : hi, n, true);
+            if (ct == 0) {
+                pg.refs.clear();
+                pg.top = read(pg, null, null, OPEN, true) < OPEN;
+                pg.end = true;
+            } else {
+                pg.top = tp && ct < n;
+                pg.end = en;
             }
         }
         pg.lat = Later.items(ac, tid);
@@ -681,29 +735,113 @@ final class Chat {
     }
 
     /**
-     * Redraws the list from a page.
+     * Reads a range of thread rows into a page, w/ a batch read for the reactions.
+     * @param pg the page to fill
+     * @param lo the oldest bound (inclusive), or null for none
+     * @param hi the newest bound (inclusive), or null for none
+     * @param n  the most rows to read
+     * @param nw true to keep the newest {@code n} rows in range, false to keep the oldest
+     * @return the count of rows in range, reaction rows included
+     */
+    private int read(Page pg, long[] lo, long[] hi, int n, boolean nw) {
+        int ct = 0;
+        try (Cursor cr = host.messages(tid, lo, hi, n, nw)) {
+            List<String> ks = new ArrayList<>();
+            while (cr.moveToNext()) if (cr.isNull(12)) ks.add(cr.getString(10));
+            Map<String, ? extends Map<String, Integer>> rm = host.reactions(ks);
+            cr.moveToPosition(-1);
+            while (cr.moveToNext()) {
+                boolean ex = cr.getInt(14) == 1;
+                if (!ex) {
+                    long[] bk = Db.mkey(cr.getString(10), cr.getLong(3));
+                    if (pg.lo == null) pg.lo = bk;
+                    pg.hi = bk;
+                    ct++;
+                    pg.ur |= cr.getInt(1) == 0 && !cr.isNull(13) && cr.getInt(13) == 0;
+                }
+                if (!cr.isNull(12)) continue;
+                Map<String, Integer> rc = rm.get(cr.getString(10));
+                Msg mg = new Msg(cr, rc == null ? Collections.<String, Integer>emptyMap() : rc);
+                if (ex) {
+                    pg.refs.put(mg.key, mg);
+                    continue;
+                }
+                pg.all.add(mg);
+                if (mg.mine && mg.st == SENT && (mg.xp == Db.WRCS || mg.xp == Db.WETF || mg.xp == Db.WMLS)
+                        && host.late(mg.key)) pg.late.add(mg.key);
+            }
+        }
+        return ct;
+    }
+
+    /**
+     * Merges a page into the window, drops the rows far from the view, and redraws the list.
      * @param pg the page
      */
     private void show(Page pg) {
-        msgs.clear();
+        int[] vr = vis();
+        String fv = vr == null ? null : msgs.get(vr[0]).key, lv = vr == null ? null : msgs.get(vr[1]).key;
+        if (!stick && fv != null) {
+            ank = fv;
+            ano = ivw.get(fv).getTop() - list.getScrollY();
+        }
+        Set<String> had = new HashSet<>();
+        for (Msg mg : win) had.add(mg.key);
+        List<Msg> nl = new ArrayList<>();
+        if (pg.md == 2) nl.addAll(win);
+        for (Msg mg : pg.all) if (pg.md == 0 || !had.contains(mg.key)) nl.add(mg);
+        if (pg.md == 1) nl.addAll(win);
+        if (pg.md == 0) {
+            wlo = pg.lo;
+            whi = pg.hi;
+            late.clear();
+        }
+        if (pg.md == 1 && pg.lo != null) wlo = pg.lo;
+        if (pg.md == 2 && pg.hi != null) whi = pg.hi;
+        wtop = pg.top;
+        wend = pg.end;
+        int fi = fv == null ? -1 : kix(nl, fv), li = lv == null ? -1 : kix(nl, lv);
+        if (stick && vr != null) {
+            li = nl.size() - 1;
+            fi = Math.max(0, li - (vr[1] - vr[0]));
+        }
+        if (li >= 0 && nl.size() - 1 - li > KEEP + SLK) {
+            nl.subList(li + KEEP + 1, nl.size()).clear();
+            wend = false;
+            whi = nl.get(nl.size() - 1).bk;
+        }
+        if (fi > KEEP + SLK) {
+            nl.subList(0, fi - KEEP).clear();
+            wtop = false;
+            wlo = nl.get(0).bk;
+        }
+        Map<String, Msg> pl = new HashMap<>(refs);
+        pl.putAll(keys);
+        pl.putAll(pg.refs);
+        win.clear();
+        win.addAll(nl);
         keys.clear();
-        late.clear();
+        for (Msg mg : win) keys.put(mg.key, mg);
+        refs.clear();
+        for (Msg mg : win) if (mg.rp != null && !keys.containsKey(mg.rp) && pl.containsKey(mg.rp)) refs.put(mg.rp, pl.get(mg.rp));
+        if (!reply.isEmpty() && !keys.containsKey(reply) && pl.containsKey(reply)) refs.put(reply, pl.get(reply));
+        keys.putAll(refs);
         late.addAll(pg.late);
+        late.retainAll(keys.keySet());
+        msgs.clear();
         lastMine = "";
         ttl = pg.title;
         hnt = pg.hint;
-        boolean ur = pg.ur;
-        for (Msg mg : pg.all) {
-            keys.put(mg.key, mg);
+        for (Msg mg : win) {
             if (gone.contains(mg.key)) continue;
             msgs.add(mg);
-            if (mg.mine) lastMine = mg.key;
+            if (mg.mine && wend) lastMine = mg.key;
         }
         long now = System.currentTimeMillis(), wt = Long.MAX_VALUE;
         for (Msg mg : msgs) if (rcsd(mg) && now - mg.ts < SLOW && late.contains(mg.key)) wt = Math.min(wt, mg.ts + SLOW - now);
         root.removeCallbacks(lag);
         if (wt != Long.MAX_VALUE) root.postDelayed(lag, wt);
-        if (ur && !reading) {
+        if (pg.ur && !reading) {
             reading = true;
             job(() -> {
                 host.markRead(tid);
@@ -726,7 +864,8 @@ final class Chat {
         }
         named();
         rows.removeAllViews();
-        rows.addView(topLine());
+        ivw.clear();
+        if (wtop) rows.addView(topLine());
         LocalDate dy = null;
         for (int ix = 0; ix < msgs.size(); ix++) {
             Msg mg = msgs.get(ix);
@@ -734,12 +873,58 @@ final class Chat {
             if (!dd.equals(dy)) rows.addView(dayLine(dd));
             dy = dd;
             if (!newKey.isEmpty() && newKey.equals(mg.key)) rows.addView(newLine());
-            rows.addView(item(ix));
+            View vw = item(ix);
+            ivw.put(mg.key, vw);
+            rows.addView(vw);
         }
-        for (Later.Item it : pg.lat) if (!gone.contains("later" + it.id)) rows.addView(pending(it));
-        rows.addView(typingRow());
+        typingRow = null;
+        if (wend) {
+            for (Later.Item it : pg.lat) if (!gone.contains("later" + it.id)) rows.addView(pending(it));
+            rows.addView(typingRow());
+        }
         typing();
         strips();
+    }
+
+    /**
+     * Finds the message rows in view.
+     * @return the first and last index in {@code msgs}, or null when no row is laid out in view
+     */
+    private int[] vis() {
+        if (rows.isLayoutRequested()) return null;
+        int sy = list.getScrollY(), sh = list.getHeight(), f4 = -1, l4 = -1;
+        for (int k = 0; k < msgs.size(); k++) {
+            View vw = ivw.get(msgs.get(k).key);
+            if (vw == null || vw.getBottom() < sy) continue;
+            if (vw.getTop() > sy + sh) break;
+            if (f4 < 0) f4 = k;
+            l4 = k;
+        }
+        return f4 < 0 ? null : new int[]{f4, l4};
+    }
+
+    /**
+     * Finds a message in a list by its row key.
+     * @param ls  the list
+     * @param key the row key
+     * @return the index, or -1 when the list doesn't hold it
+     */
+    private static int kix(List<Msg> ls, String key) {
+        for (int k = 0; k < ls.size(); k++) if (ls.get(k).key.equals(key)) return k;
+        return -1;
+    }
+
+    /** Pulls more rows when the view nears an edge of the window. */
+    private void egr() {
+        if (!on || pbsy || hold != null) return;
+        if (msgs.isEmpty()) {
+            if (!wtop && !win.isEmpty()) pull(1);
+            return;
+        }
+        int[] vr = vis();
+        if (vr == null) return;
+        if (!wtop && vr[0] < SLK) pull(1);
+        else if (!wend && msgs.size() - 1 - vr[1] < SLK) pull(2);
     }
 
     /**
@@ -2781,15 +2966,16 @@ final class Chat {
         final boolean mine, unread;
         final String body, uri, wire, sender, key, rp;
         final long ts;
+        final long[] bk;
         final int xp, st;
         final Map<String, Integer> rc;
 
         /**
          * Reads the current row.
          * @param cr the cursor of Host.messages
-         * @param hs the app side, for the reactions
+         * @param rc the emoji counts of the reactions on the row
          */
-        Msg(Cursor cr, Host hs) {
+        Msg(Cursor cr, Map<String, Integer> rc) {
             mine = cr.getInt(1) == 1;
             body = cr.isNull(2) ? "" : cr.getString(2);
             ts = cr.getLong(3);
@@ -2802,17 +2988,21 @@ final class Chat {
             key = cr.getString(10);
             rp = rs == null || rs.isEmpty() ? null : rs;
             unread = !mine && !cr.isNull(13) && cr.getInt(13) == 0;
-            rc = hs.reactions(key);
+            bk = Db.mkey(key, ts);
+            this.rc = rc;
         }
     }
 
     /** A thread read from a worker, for one redraw. */
     private static final class Page {
         final List<Msg> all = new ArrayList<>();
+        final Map<String, Msg> refs = new HashMap<>();
         final Set<String> late = new HashSet<>();
         List<Later.Item> lat;
         String title, hint;
-        boolean ur;
+        long[] lo, hi;
+        int md;
+        boolean ur, top, end;
     }
 
     /** What one attachment holds: a picture, a voice length or a file name. */
