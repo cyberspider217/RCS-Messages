@@ -453,6 +453,8 @@ final class Chat {
         lf.addView(list, new FrameLayout.LayoutParams(-1, -1));
         jmp = UiHelper.chip(ac, "", UiHelper.PRIMARY, UiHelper.LINK, () -> pull(3));
         jgl = new UiHelper.Glyph(ac, "chevron-down", UiHelper.TEXT, 1);
+        jmp.glyph(jgl, UiHelper.TEXT, UiHelper.TEXT);
+        jmp.setPadding(0, 8 * unit, 2 * unit, 8 * unit + 2 * unit);
         jmp.setMinWidth(32 * unit + 2 * unit);
         jmp.setMinimumWidth(32 * unit + 2 * unit);
         jmp.setFontFeatureSettings("tnum");
