@@ -1953,8 +1953,9 @@ final class Chat {
             copy = copy(mg);
             collect(((ViewGroup) copy.getChildAt(0)).getChildAt(0));
             bar = reactions();
-            menu = UiHelper.menu(ac, rply(mg) ? new String[]{"Reply", "Copy", "Forward", "Delete", "Info"}
-                    : new String[]{"Copy", "Forward", "Delete", "Info"}, this::pick);
+            String ct = mg.body.isEmpty() ? "Copy" : "Copy text";
+            menu = UiHelper.menu(ac, rply(mg) ? new String[]{"Reply", ct, "Forward", "Delete", "Info"}
+                    : new String[]{ct, "Forward", "Delete", "Info"}, this::pick);
             int un = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
             bar.measure(un, un);
             menu.measure(un, un);
