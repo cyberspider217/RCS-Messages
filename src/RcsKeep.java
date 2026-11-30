@@ -172,7 +172,7 @@ public final class RcsKeep {
         SharedPreferences sp = ap.getSharedPreferences(Cid.PRF, 0);
         String st = Cid.nz(sp.getString(Tgm.ck(KSTOP, ms, Tgm.BAP), ""));
         if (!st.isEmpty()) {
-            return FAIL + st;
+            return FAIL + Tgm.fe(ap, st);
         }
         if (blk(ap, ms)) {
             return "Waiting for SIM check access";
@@ -185,7 +185,7 @@ public final class RcsKeep {
         }
         String er = Cid.nz(sp.getString(Tgm.ck(KERR, ms, Tgm.BAP), ""));
         if (!er.isEmpty()) {
-            return FAIL + er;
+            return FAIL + Tgm.fe(ap, er);
         }
         String tk = Cid.nz(sp.getString(Tgm.ck("reg_tok", ms, Tgm.BAP), ""));
         boolean ok = !tk.isEmpty()
@@ -367,24 +367,24 @@ public final class RcsKeep {
             String pr = RcsClient.pul1(cx, db, t4);
             RcsClient.p("keep: " + ms + " pull " + pr);
             if (!st.isEmpty()) {
-                return FAIL + st;
+                return FAIL + Tgm.fe(cx, st);
             }
             if (pr.startsWith("pull failed") || pr.startsWith("pull grpc-status")
                     || pr.startsWith("no usable")) {
                 sp.edit().putString(ek, pr).commit();
-                return FAIL + pr;
+                return FAIL + Tgm.fe(cx, pr);
             }
             return "Registered";
         } catch (RcsClient.RegFail e4) {
             RcsClient.err("keep: " + ms, e4);
             String tx = Cid.nz(e4.getMessage());
             sp.edit().putString(e4.hard() ? sk : ek, tx).commit();
-            return FAIL + tx;
+            return FAIL + Tgm.fe(cx, tx);
         } catch (IOException | RuntimeException e4) {
             RcsClient.err("keep: " + ms, e4);
             String tx = String.valueOf(e4);
             sp.edit().putString(ek, tx).commit();
-            return FAIL + tx;
+            return FAIL + Tgm.fe(cx, tx);
         }
     }
 
