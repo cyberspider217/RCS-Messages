@@ -2514,7 +2514,7 @@ final class Tgm {
     private static final java.util.regex.Pattern MP = java.util.regex.Pattern.compile("MlsError (\\d{1,9})");
     private static final java.util.regex.Pattern HP = java.util.regex.Pattern.compile("HTTP (\\d{1,9})");
     private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration failed \\d+ times for .*, next try in (\\d+) s");
-    private static final java.util.regex.Pattern XP = java.util.regex.Pattern.compile("^[A-Za-z0-9_.$]+(?:Exception|Error)(?::.*)?$", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern XP = java.util.regex.Pattern.compile("^(?:pull failed: )?[A-Za-z0-9_.$]+(?:Exception|Error)(?::.*)?$", java.util.regex.Pattern.DOTALL);
     private static final String[] GN = {"Done", "Cancelled", "Unknown error", "Request refused as invalid", "Timed out",
         "Not found", "Already exists", "Not allowed", "Limit reached", "Not ready for this request",
         "Interrupted, try again", "Value out of range", "Not supported", "Google server error",
@@ -2711,7 +2711,7 @@ final class Tgm {
         String mn = me < 0 ? null : mln(me);
         if (mn != null) return mn;
         if (tc > 1) return tcn(tc);
-        int g4 = gs < 0 && ht != 200 ? RcsAuto.hgs(ht) : gs;
+        int g4 = gs <= 0 && ht != 200 ? RcsAuto.hgs(ht) : gs;
         if (g4 == 8) return th ? "Rate limited by Google" : "Limit reached";
         return g4 < 0 ? "No answer from the service" : g4 < GN.length ? GN[g4] : "Unknown code " + g4;
     }
@@ -2738,15 +2738,17 @@ final class Tgm {
      */
     static String fe(android.content.Context cx, String rw) {
         java.util.regex.Matcher g4 = GP.matcher(rw);
+        java.util.regex.Matcher h4 = HP.matcher(rw);
         java.util.regex.Matcher a4 = AP.matcher(rw);
+        boolean hg = g4.find();
+        int gs = hg ? Integer.parseInt(g4.group(1)) : -1;
+        int ht = h4.find() ? Integer.parseInt(h4.group(1)) : 200;
         String fr;
-        if (g4.find()) {
+        if (hg && (gs != 0 || ht != 200)) {
             java.util.regex.Matcher t4 = TP.matcher(rw);
             java.util.regex.Matcher m4 = MP.matcher(rw);
-            java.util.regex.Matcher h4 = HP.matcher(rw);
-            fr = lab(rw) + fnm(Integer.parseInt(g4.group(1)), t4.find() ? Integer.parseInt(t4.group(1)) : -1,
-                    m4.find() ? Integer.parseInt(m4.group(1)) : -1, rw.contains("ErrorInfo SERVER_THROTTLED"),
-                    h4.find() ? Integer.parseInt(h4.group(1)) : 200);
+            fr = lab(rw) + fnm(gs, t4.find() ? Integer.parseInt(t4.group(1)) : -1,
+                    m4.find() ? Integer.parseInt(m4.group(1)) : -1, rw.contains("ErrorInfo SERVER_THROTTLED"), ht);
         } else if (rw.contains("no verification code arrived")) {
             fr = "No verification code arrived";
         } else if (a4.find()) {
