@@ -67,11 +67,12 @@ import java.util.function.LongConsumer;
 
 /**
  * The app activity. It routes between onboarding, the inbox, search, new chat, settings, chat folders,
- * advanced options, chat details, and sticker packs, and it gives the chat screen its data.
+ * advanced options, chat details, sticker packs, and reactions, and it gives the chat screen its data.
  */
 public final class Main extends Activity implements Chat.Host {
-    static final int INBOX = 0, CHAT = 1, SETTINGS = 2, ADV = 3, FOLD = 4, NEW = 5, DETAILS = 6, STICKERS = 7, PERSON = 8, FEDIT = 9;
-    static final int WELCOME = 10, RCS = 11, DCL = 12, BUBBLES = 13, INFO = 14;
+    static final int INBOX = 0, CHAT = 1, SETTINGS = 2, ADV = 3, FOLD = 4, NEW = 5, DETAILS = 6, STICKERS = 7, PERSON = 8, FEDIT = 9,
+            REACTS = 10;
+    static final int WELCOME = 11, RCS = 12, DCL = 13, BUBBLES = 14, INFO = 15;
     private static final int ROLE = 30, PAIR = 31, PERMS = 32, STICK = 48, FONT = 50, DUMP = 51;
     private static final int RCS_FILL = 0xff6c3295, RCS_LIGHT = 0xff8a48b6;
     private static final String CODE =
@@ -405,6 +406,7 @@ public final class Main extends Activity implements Chat.Host {
             case NEW: newChat(); break;
             case DETAILS: details(tid); break;
             case STICKERS: stickers(); break;
+            case REACTS: reacts(); break;
             case PERSON: person(pnum); break;
             case FOLD: flist(); break;
             case FEDIT: fdraw(); break;
@@ -673,7 +675,8 @@ public final class Main extends Activity implements Chat.Host {
             case INFO: advanced(sect); break;
             case ADV:
             case FOLD:
-            case STICKERS: settings(); break;
+            case STICKERS:
+            case REACTS: settings(); break;
             case FEDIT: fdone(); break;
             case NEW: nback(); break;
             default: inbox();
@@ -1982,6 +1985,7 @@ public final class Main extends Activity implements Chat.Host {
                 : bp == NotificationManager.BUBBLE_PREFERENCE_SELECTED ? "Selected chats" : "Off",
                 UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), () -> startActivity(bubbles())));
         bd.addView(UiHelper.row(this, "Sticker packs", null, UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), this::stickers));
+        bd.addView(UiHelper.row(this, "Reactions", null, chev(), this::reacts));
         bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false), v -> {
             sp.edit().putBoolean("norcs", !v).apply();
             RcsKeep.start(getApplicationContext());
@@ -2546,6 +2550,11 @@ public final class Main extends Activity implements Chat.Host {
     /** Shows the sticker pack screen. */
     private void stickers() {
         show(STICKERS, Stickers.screen(this, this::back));
+    }
+
+    /** Shows the Reactions screen. */
+    private void reacts() {
+        show(REACTS, Chat.rscr(this, this::back));
     }
 
     /**

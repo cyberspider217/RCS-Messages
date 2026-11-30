@@ -85,8 +85,8 @@ import java.util.function.Supplier;
 
 /**
  * The thread screen of one conversation. It shows the bar, the message list and the
- * composer. It also runs the hold menu, drag to reply, the attach, emoji and sticker
- * panels, voice messages and scheduled sends. The layout follows Google Messages, drawn in
+ * composer. It also runs the hold menu, drag to reply / react, the attach, emoji and sticker
+ * panels, the Reactions screen, voice messages and scheduled sends. The layout follows Google Messages, drawn in
  * pixel art.
  */
 final class Chat {
@@ -382,7 +382,7 @@ final class Chat {
     private ScrollView list;
     private LinearLayout rows, bars, recBar;
     private TextView recText, typingText, btl;
-    private View typingRow, packs, pop;
+    private View typingRow, packs, pop, rpg;
     private EditText field;
     private UiHelper.Press plus, smile, sendButton, playing;
     private Hold hold;
@@ -1010,14 +1010,15 @@ final class Chat {
     }
 
     /**
-     * Closes the top layer: the hold menu, the more menu, the sticker packs screen, a
-     * recording, a panel or the reply preview, in that order.
+     * Closes the top layer: the hold menu, the more menu, the sticker packs / Reactions
+     * screen, a recording, a panel or the reply preview, in that order.
      * @return false when nothing is open
      */
     boolean back() {
         if (hold != null) hold.shut();
         else if (pop != null) unpop();
         else if (packs != null) shutPacks();
+        else if (rpg != null) rshut();
         else if (rec != null) stopRec(false);
         else if (panel != 0) open(0);
         else if (!reply.isEmpty()) reply("");
@@ -1176,6 +1177,15 @@ final class Chat {
             if (n < sv.length && !sv[n].isEmpty() && pt.hasGlyph(sv[n])) rb[n] = sv[n];
         }
         return rb;
+    }
+
+    /**
+     * Writes the reaction bar emoji to the prefs.
+     * @param cx any context
+     * @param em the 6 emoji
+     */
+    private static void rbset(Context cx, String[] em) {
+        cx.getSharedPreferences(Cid.PRF, 0).edit().putString("rbar", String.join(",", em)).apply();
     }
 
     /**
@@ -2319,29 +2329,48 @@ final class Chat {
     }
 
     /**
-     * Builds the emoji panel: 8 columns. A tap inserts the emoji at the caret, or reacts
-     * when the hold bar opened the panel.
+     * Builds the emoji grid: 8 columns.
+     * @param cx any context
+     * @param go runs with the tapped emoji
+     * @return the grid
+     */
+    private static LinearLayout faces(Context cx, Consumer<String> go) {
+        int u = UiHelper.unit(cx);
+        LinearLayout cl = UiHelper.column(cx);
+        LinearLayout rw = null;
+        for (int k = 0; k < FACES.length; k++) {
+            if (k % 8 == 0) {
+                rw = UiHelper.across(cx);
+                rw.setWeightSum(8);
+                cl.addView(rw, new LinearLayout.LayoutParams(-1, 40 * u));
+            }
+            String em = FACES[k];
+            TextView tv = UiHelper.text(cx, em, UiHelper.TEXT, false);
+            UiHelper.size(tv, 24);
+            tv.setGravity(Gravity.CENTER);
+            tv.setBackground(press(0));
+            tv.setContentDescription(em);
+            tv.setOnClickListener(vw -> go.accept(em));
+            rw.addView(tv, new LinearLayout.LayoutParams(0, -1, 1f));
+        }
+        return cl;
+    }
+
+    /**
+     * Builds the emoji panel. A tap inserts the emoji at the caret, or reacts when the hold
+     * bar opened the panel (w/ an Edit reactions row on top).
      * @return the panel
      */
     private View emojiPanel() {
         LinearLayout cl = UiHelper.column(ac);
         cl.setPadding(8 * unit, 8 * unit, 8 * unit, 8 * unit);
-        LinearLayout rw = null;
-        for (int k = 0; k < FACES.length; k++) {
-            if (k % 8 == 0) {
-                rw = UiHelper.across(ac);
-                rw.setWeightSum(8);
-                cl.addView(rw, new LinearLayout.LayoutParams(-1, 40 * unit));
-            }
-            String em = FACES[k];
-            TextView tv = UiHelper.text(ac, em, UiHelper.TEXT, false);
-            UiHelper.size(tv, 24);
-            tv.setGravity(Gravity.CENTER);
-            tv.setBackground(press(0));
-            tv.setContentDescription(em);
-            tv.setOnClickListener(vw -> emoji(em));
-            rw.addView(tv, new LinearLayout.LayoutParams(0, -1, 1f));
+        if (pickEmoji != null) {
+            cl.addView(UiHelper.row(ac, "Edit reactions", null, UiHelper.glyphView(ac, "chevron", UiHelper.DIM, 1), () -> {
+                open(0);
+                rpage();
+            }));
         }
+        cl.addView(faces(ac, this::emoji));
         return UiHelper.scroll(ac, cl);
     }
 
@@ -2477,6 +2506,18 @@ final class Chat {
         root.removeView(packs);
         packs = null;
         if (panel == 3) open(3);
+    }
+
+    /** Opens the Reactions screen over the thread. */
+    private void rpage() {
+        rpg = rscr(ac, this::rshut);
+        root.addView(rpg, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** Closes the Reactions screen. */
+    private void rshut() {
+        root.removeView(rpg);
+        rpg = null;
     }
 
     /**
@@ -3111,6 +3152,114 @@ final class Chat {
         vw.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         vw.setLayoutParams(new ViewGroup.LayoutParams(bm.getWidth() * sc, bm.getHeight() * sc));
         return vw;
+    }
+
+    /**
+     * Builds the Reactions screen.
+     * @param cx   any context
+     * @param back closes the screen
+     * @return the screen view
+     */
+    static View rscr(Context cx, Runnable back) {
+        return new Reacts(cx, back).root;
+    }
+
+    /** The open Reactions screen, which edits the reaction bar. */
+    private static final class Reacts {
+        final Context cx;
+        final FrameLayout root, notes;
+        final LinearLayout slots, grid;
+        final TextView gh;
+        final int u;
+        int sel = -1;
+
+        /**
+         * Builds the screen: the bar, the 6 slots, the Reset button, and the emoji grid.
+         * @param cx   any context
+         * @param back closes the screen
+         */
+        Reacts(Context cx, Runnable back) {
+            this.cx = cx;
+            u = UiHelper.unit(cx);
+            root = new FrameLayout(cx);
+            root.setBackgroundColor(UiHelper.DEEP);
+            root.setClickable(true);
+            slots = UiHelper.across(cx);
+            slots.setPadding(16 * u, 16 * u, 16 * u, 0);
+            gh = UiHelper.header(cx, "");
+            LinearLayout fc = faces(cx, this::take);
+            fc.setPadding(8 * u, 0, 8 * u, 0);
+            grid = UiHelper.column(cx, gh, fc);
+            LinearLayout bd = UiHelper.column(cx, slots);
+            bd.setPadding(0, 0, 0, 16 * u);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+            bp.setMarginStart(16 * u);
+            bp.topMargin = 16 * u;
+            bd.addView(UiHelper.button(cx, "Reset", null, UiHelper.PRIMARY, UiHelper.LINK, this::reset), bp);
+            bd.addView(grid);
+            LinearLayout cl = UiHelper.column(cx, UiHelper.bar(cx, back, "Back", null, "Reactions"));
+            cl.addView(UiHelper.scroll(cx, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+            root.addView(cl, new FrameLayout.LayoutParams(-1, -1));
+            notes = new FrameLayout(cx);
+            root.addView(notes, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.END));
+            fill();
+        }
+
+        /** Draws the slots from the prefs and shows the emoji grid while a slot is picked. */
+        void fill() {
+            String[] em = rbar(cx);
+            slots.removeAllViews();
+            for (int k = 0; k < em.length; k++) {
+                int ix = k;
+                TextView tv = UiHelper.text(cx, em[k], UiHelper.TEXT, false);
+                UiHelper.size(tv, 24);
+                tv.setGravity(Gravity.CENTER);
+                tv.setBackground(press(k == sel ? UiHelper.PRIMARY : UiHelper.RAISED));
+                tv.setSelected(k == sel);
+                tv.setContentDescription("Slot " + (k + 1) + ": " + em[k]);
+                tv.setOnClickListener(vw -> pick(ix));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 48 * u, 1f);
+                if (k > 0) lp.setMarginStart(4 * u);
+                slots.addView(tv, lp);
+            }
+            gh.setText("Emoji for slot " + (sel + 1));
+            grid.setVisibility(sel < 0 ? View.GONE : View.VISIBLE);
+        }
+
+        /**
+         * Picks a slot to change, or drops the pick on a second tap.
+         * @param n the slot index
+         */
+        void pick(int n) {
+            sel = sel == n ? -1 : n;
+            fill();
+        }
+
+        /**
+         * Puts an emoji from the grid into the picked slot and saves the bar.
+         * @param em the emoji
+         */
+        void take(String em) {
+            String[] rb = rbar(cx);
+            rb[sel] = em;
+            rbset(cx, rb);
+            notes.removeAllViews();
+            sel = -1;
+            fill();
+        }
+
+        /** Saves the default bar and offers Undo. */
+        void reset() {
+            String[] od = rbar(cx);
+            rbset(cx, REACT);
+            sel = -1;
+            fill();
+            if (Arrays.equals(od, REACT)) return;
+            UiHelper.notice(notes, "Reaction bar reset to the defaults.", "Undo", () -> {
+                rbset(cx, od);
+                fill();
+            }, "Close");
+        }
     }
 
     /** One row of the thread cursor. */
