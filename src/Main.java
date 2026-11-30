@@ -653,8 +653,7 @@ public final class Main extends Activity implements Chat.Host {
         else if (!off && RcsKeep.need(this)) rcsPage();
         else if (!off && Dcl.blocked(this)) dclPage();
         else if (!sp.getBoolean("bubseen", false)
-                && getSystemService(NotificationManager.class).getBubblePreference()
-                == NotificationManager.BUBBLE_PREFERENCE_NONE) bubblePage();
+                && bubp() == NotificationManager.BUBBLE_PREFERENCE_NONE) bubblePage();
         else {
             asks();
             inbox();
@@ -788,10 +787,22 @@ public final class Main extends Activity implements Chat.Host {
         route();
     }
 
+    /**
+     * Reads the bubble setting of the app.
+     * @return a {@code BUBBLE_PREFERENCE_*} value
+     */
+    @SuppressWarnings("deprecation")
+    private int bubp() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (Build.VERSION.SDK_INT >= 31) return nm.getBubblePreference();
+        return nm.areBubblesAllowed() ? NotificationManager.BUBBLE_PREFERENCE_ALL : NotificationManager.BUBBLE_PREFERENCE_NONE;
+    }
+
     /** Opens the system companion device picker with the watch profile. */
     private void pair() {
-        AssociationRequest rq = new AssociationRequest.Builder()
-                .setDeviceProfile(AssociationRequest.DEVICE_PROFILE_WATCH).build();
+        AssociationRequest.Builder ab = new AssociationRequest.Builder();
+        if (Build.VERSION.SDK_INT >= 31) ab.setDeviceProfile(AssociationRequest.DEVICE_PROFILE_WATCH);
+        AssociationRequest rq = ab.build();
         getSystemService(CompanionDeviceManager.class).associate(rq, getMainExecutor(),
                 new CompanionDeviceManager.Callback() {
                     /**
@@ -1863,7 +1874,7 @@ public final class Main extends Activity implements Chat.Host {
         sims.addView(UiHelper.row(this, "Checking SIM cards", null, null, null));
         bd.addView(sims);
         bd.addView(sims(SETTINGS, 0, "New chats use", this::settings));
-        int bp = getSystemService(NotificationManager.class).getBubblePreference();
+        int bp = bubp();
         bd.addView(UiHelper.row(this, "Chat bubbles", bp == NotificationManager.BUBBLE_PREFERENCE_ALL ? "All chats"
                 : bp == NotificationManager.BUBBLE_PREFERENCE_SELECTED ? "Selected chats" : "Off",
                 UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), () -> startActivity(bubbles())));
@@ -2503,6 +2514,8 @@ public final class Main extends Activity implements Chat.Host {
         }
         put(bd, UiHelper.choiceRow(this, "Default transport", magic(Db.XN), sp.getInt("defmode", Db.AUTO),
                 k -> sp.edit().putInt("defmode", k).apply()), 16, true);
+        bd.addView(UiHelper.switchRow(this, "Show encryption pathway", Db.fpon(this),
+                v -> sp.edit().putBoolean("fpshow", v).apply()));
         caps(bd, "Sign-in features, fixed after Register", "cap16", RcsClient.XV, RcsClient.XN, Tgm.C16);
         caps(bd, "Device features, first list", "cap09", RcsClient.FV, RcsClient.FN, new long[0]);
         caps(bd, "Device features, second list", "cap30", RcsClient.FV, RcsClient.FN, new long[0]);
@@ -2718,7 +2731,7 @@ public final class Main extends Activity implements Chat.Host {
                 db.smod(t, k);
                 foot(sec, t);
             }));
-            bd.addView(UiHelper.choiceRow(this, "Encryption pathway", magic(Db.PN), dv.fp, k -> {
+            if (Db.fpon(this)) bd.addView(UiHelper.choiceRow(this, "Encryption pathway", magic(Db.PN), dv.fp, k -> {
                 db.sfp(t, k);
                 foot(sec, t);
             }));

@@ -84,9 +84,7 @@ final class MmsIn {
         Uri pu = MmsPduProvider.uri(tk);
         boolean gr = false;
         try {
-            SmsManager mgr = cx.getSystemService(SmsManager.class);
-            if (mgr == null) throw new IOException("No SmsManager service");
-            SmsManager sm = mgr.createForSubscriptionId(sb);
+            SmsManager sm = Tel.smgr(cx, sb);
             File dir = df.getParentFile();
             if (!dir.isDirectory() && !dir.mkdirs()) {
                 throw new IOException("cannot create MMS download directory: " + dir);

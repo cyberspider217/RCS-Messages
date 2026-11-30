@@ -1282,13 +1282,7 @@ final class Cns {
         String strSend = zAlt ? strAlt : strBody;
         RcsClient.p("constellation: sending to " + strDest + (iPort >= 0 ? " port " + iPort : "") + ", body " + strSend.length() + " chars" + (zAlt ? ", the copy the server marked no-persist" : ""));
         RcsClient.blk("outbound sms body", strSend);
-        SmsManager smsManager = (SmsManager) this.ctx.getSystemService(SmsManager.class);
-        if (smsManager == null) {
-            throw new IOException("no sms service");
-        }
-        if (this.t.sid >= 0) {
-            smsManager = smsManager.createForSubscriptionId(this.t.sid);
-        }
+        SmsManager smsManager = Tel.smgr(this.ctx, this.t.sid);
         Db d4 = Db.one(this.ctx);
         long th = d4.tid(strDest, 0);
         if (this.t.sid >= 0) d4.ssb(th, this.t.sid);

@@ -5,8 +5,10 @@ package dev.oddbyte.jivingjibe;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.telephony.SmsManager;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
@@ -99,8 +101,13 @@ final class Tel {
      * @param sr the source, 3 for the ims source / 0 for any source
      * @return the number / an empty string when the source refuses or has none
      */
+    @SuppressWarnings("deprecation")
     private static String pnum(SubscriptionManager sm, int id, int sr) {
         try {
+            if (Build.VERSION.SDK_INT < 33) {
+                android.telephony.SubscriptionInfo si = sr == 0 ? sm.getActiveSubscriptionInfo(id) : null;
+                return si == null ? "" : nz(si.getNumber());
+            }
             return nz(sr == 0 ? sm.getPhoneNumber(id) : sm.getPhoneNumber(id, sr));
         } catch (SecurityException e4) {
             RcsClient.p("  msisdn source " + sr + " refused: " + e4.getMessage());
@@ -177,6 +184,21 @@ final class Tel {
         int sb = RcsClient.pi(s4, -1), nw = swap(cx, sb);
         if (nw != sb) sp.edit().putString("sub", Integer.toString(nw)).apply();
         return nw;
+    }
+
+    /**
+     * Gets the SmsManager for a SIM.
+     * @param cx  any context
+     * @param sid the subscription id, or -1 for the phone default
+     * @return the manager
+     * @throws IOException when the phone has no sms service
+     */
+    @SuppressWarnings("deprecation")
+    static SmsManager smgr(Context cx, int sid) throws IOException {
+        if (Build.VERSION.SDK_INT < 31) return sid >= 0 ? SmsManager.getSmsManagerForSubscriptionId(sid) : SmsManager.getDefault();
+        SmsManager sm = cx.getSystemService(SmsManager.class);
+        if (sm == null) throw new IOException("no sms service");
+        return sid >= 0 ? sm.createForSubscriptionId(sid) : sm;
     }
 
     /**

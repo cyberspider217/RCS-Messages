@@ -804,7 +804,17 @@ final class Db extends SQLiteOpenHelper {
      * @return one of PNONE, PMLS or PETF
      */
     int fp(long t4) {
-        return gi("fp:" + t4, loc(t4) ? PMLS : PNONE);
+        int d4 = loc(t4) ? PMLS : PNONE;
+        return fpon(cx) ? gi("fp:" + t4, d4) : d4;
+    }
+
+    /**
+     * Checks whether the Encryption pathway option shows (Advanced options switch).
+     * @param c4 any context
+     * @return true when the stored pathway counts
+     */
+    static boolean fpon(Context c4) {
+        return c4.getSharedPreferences(Cid.PRF, 0).getBoolean("fpshow", false);
     }
 
     /**
@@ -2313,7 +2323,7 @@ final class Db extends SQLiteOpenHelper {
             vc = d4.kvm("vc:");
             mu = d4.kvm("mu:");
             md = d4.kvm("md:");
-            fp = d4.kvm("fp:");
+            fp = fpon(d4.cx) ? d4.kvm("fp:") : new java.util.HashMap<>();
             lc = d4.kvm("lc:");
         }
 

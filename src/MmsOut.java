@@ -50,9 +50,8 @@ final class MmsOut {
             Set<String> pe = peers(recipients);
             long tid = db.proxy(th, recipients);
             if (tid <= 0L) throw new IOException("Telephony thread id is invalid: " + tid);
-            SmsManager mgr = cx.getSystemService(SmsManager.class);
-            if (mgr == null || line.sid < 0) throw new IOException("No MMS service for the chosen line.");
-            SmsManager sm = mgr.createForSubscriptionId(line.sid);
+            if (line.sid < 0) throw new IOException("No MMS service for the chosen line.");
+            SmsManager sm = Tel.smgr(cx, line.sid);
             android.os.Bundle cfg = sm.getCarrierConfigValues();
             int lim = cfg == null ? 0 : cfg.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE,0);
             if (lim <= 0) throw new IOException("The carrier did not supply its MMS size limit.");

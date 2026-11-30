@@ -1767,14 +1767,7 @@ public class RcsClient {
      * @throws IOException when no sms service exists
      */
     static String sms(Context cx, Tel t4, String ad, String tx) throws IOException {
-        android.telephony.SmsManager sm =
-                (android.telephony.SmsManager) cx.getSystemService(android.telephony.SmsManager.class);
-        if (sm == null) {
-            throw new IOException("no sms service");
-        }
-        if (t4.sid >= 0) {
-            sm = sm.createForSubscriptionId(t4.sid);
-        }
+        android.telephony.SmsManager sm = Tel.smgr(cx, t4.sid);
         java.util.ArrayList<String> pr = sm.divideMessage(tx);
         if (pr.size() > 1) {
             sm.sendMultipartTextMessage(ad, null, pr, null, null);

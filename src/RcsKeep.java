@@ -16,6 +16,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.os.Build;
 import android.provider.Telephony;
 import android.telephony.CarrierConfigManager;
 import android.telephony.SubscriptionManager;
@@ -592,6 +593,15 @@ public final class RcsKeep {
     }
 
     /**
+     * Marks a job as expedited where the platform has it (Android 12+).
+     * @param jb the job builder
+     * @return the same builder
+     */
+    static JobInfo.Builder fast(JobInfo.Builder jb) {
+        return Build.VERSION.SDK_INT >= 31 ? jb.setExpedited(true) : jb;
+    }
+
+    /**
      * Asks for one pass as soon as the scheduler allows it.
      * The pass runs as an expedited job, which JobStatus.canRunInDoze allows to run while the
      * device sleeps, at apex/jobscheduler/service/java/com/android/server/job/controllers/
@@ -602,9 +612,8 @@ public final class RcsKeep {
      */
     static void wake(Context cx) {
         int r4 = cx.getSystemService(JobScheduler.class).schedule(
-                new JobInfo.Builder(JOBN, new ComponentName(cx, Job.class))
+                fast(new JobInfo.Builder(JOBN, new ComponentName(cx, Job.class)))
                         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                        .setExpedited(true)
                         .build());
         if (r4 != JobScheduler.RESULT_SUCCESS) {
             throw new IllegalStateException("error scheduling job " + JOBN + ": RESULT_FAILURE");

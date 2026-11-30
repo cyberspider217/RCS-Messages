@@ -232,8 +232,7 @@ final class Later {
             PersistableBundle pb = new PersistableBundle();
             pb.putLong("id", it.id);
             int r4 = ap.getSystemService(JobScheduler.class).schedule(
-                    new JobInfo.Builder(JOBL + n4, new ComponentName(ap, Job.class))
-                            .setExpedited(true)
+                    RcsKeep.fast(new JobInfo.Builder(JOBL + n4, new ComponentName(ap, Job.class)))
                             .setExtras(pb)
                             .build());
             if (r4 != JobScheduler.RESULT_SUCCESS) {
