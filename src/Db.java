@@ -2144,7 +2144,7 @@ final class Db extends SQLiteOpenHelper {
 
     /**
      * Marks every inbound row of one thread read and seen, in the provider and in the local
-     * table. The provider triggers then set the read flag of the thread row.
+     * table, and clears its forced unread flag. The provider triggers then set the read flag of the thread row.
      * @param tid the thread id
      * @return the count of rows changed
      * @throws SecurityException when the provider refuses the write, as it does for an app
@@ -2166,8 +2166,55 @@ final class Db extends SQLiteOpenHelper {
         lv.put("rd", Integer.valueOf(1));
         n4 += getWritableDatabase().update("local_msg", lv, "tid=? AND rd=0",
                 new String[]{Long.toString(tid)});
-        if (n4 > 0) fire();
+        boolean fu = getWritableDatabase().delete("kv", "k=?", new String[]{"ur:" + tid}) > 0;
+        if (n4 > 0 || fu) fire();
         return n4;
+    }
+
+    /**
+     * Sets / clears the forced unread flag of a chat.
+     * @param t4 the thread id
+     * @param on true to mark the chat unread
+     */
+    void sunr(long t4, boolean on) {
+        if (on) sv("ur:" + t4, "1");
+        else del("ur:" + t4);
+    }
+
+    /**
+     * Pins / unpins a chat.
+     * @param t4 the thread id
+     * @param on true to pin the chat
+     */
+    void spin(long t4, boolean on) {
+        if (on) sv("pn:" + t4, Long.toString(System.currentTimeMillis()));
+        else del("pn:" + t4);
+    }
+
+    /**
+     * Archives / unarchives a chat.
+     * @param t4 the thread id
+     * @param ts the archive time in ms, 0 to unarchive
+     */
+    void sarc(long t4, long ts) {
+        if (ts == 0) del("ar:" + t4);
+        else sv("ar:" + t4, Long.toString(ts));
+    }
+
+    /**
+     * Reads the inbox flags of every chat that has one.
+     * @return thread id to {pin time in ms, archive time in ms, 1 when forced unread}, 0 for a flag that isn't set
+     */
+    java.util.HashMap<Long, long[]> tfl() {
+        java.util.HashMap<Long, long[]> m4 = new java.util.HashMap<>();
+        String[] pf = {"pn:", "ar:", "ur:"};
+        for (int n = 0; n < pf.length; n++) {
+            for (java.util.Map.Entry<String, String> e4 : kvm(pf[n]).entrySet()) {
+                long[] f4 = m4.computeIfAbsent(Long.parseLong(e4.getKey().substring(3)), k4 -> new long[3]);
+                f4[n] = n == 2 ? 1 : RcsClient.pl(e4.getValue(), 0L);
+            }
+        }
+        return m4;
     }
 
     /**
