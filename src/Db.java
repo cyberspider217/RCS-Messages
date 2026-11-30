@@ -472,10 +472,6 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
-     * Marks every number already on the phone as known, so it keeps its old color.
-     * @throws IllegalStateException when the canonical address table doesn't open
-     */
-    /**
      * Seeds the known number colors from the canonical addresses, once per app data.
      * @throws IllegalStateException when the canonical address table doesn't open
      */
@@ -485,6 +481,10 @@ final class Db extends SQLiteOpenHelper {
         }
     }
 
+    /**
+     * Marks every number already on the phone as known, so it keeps its old color.
+     * @throws IllegalStateException when the canonical address table doesn't open
+     */
     private void cseed() {
         Cursor c4 = cx.getContentResolver().query(Uri.parse("content://mms-sms/canonical-addresses"),
                 new String[]{"address"}, null, null, null);
@@ -640,7 +640,8 @@ final class Db extends SQLiteOpenHelper {
      * @return the recipient addresses or a neutral title when the roster is unknown
      */
     String dname(long t4) {
-        return dname(t4, drec(t4));
+        return dname(t4, drec(t4), kvs(java.util.Arrays.asList("nm:" + t4, "rg:" + t4, "lc:" + t4,
+                "gp:" + t4, "pr:" + t4)));
     }
 
     /**
@@ -679,10 +680,18 @@ final class Db extends SQLiteOpenHelper {
      * @return the draft text and the attachment uri (null when there's none)
      */
     String[] draft(long t4) {
-        String s4 = gv("dr:" + t4);
+        return dcode(gv("dr:" + t4), gv("du:" + t4));
+    }
+
+    /**
+     * Decodes a stored draft.
+     * @param s4 the dr: value, empty when none
+     * @param ur the du: value, empty when none
+     * @return the draft text and the attachment uri (null when there's none)
+     */
+    private static String[] dcode(String s4, String ur) {
         String tx = s4.isEmpty() ? "" : new String(Base64.decode(s4, Base64.NO_WRAP),
                 java.nio.charset.StandardCharsets.UTF_8);
-        String ur = gv("du:" + t4);
         return new String[]{tx, ur.isEmpty() ? null : ur};
     }
 
@@ -842,7 +851,7 @@ final class Db extends SQLiteOpenHelper {
     /**
      * Lists conversations and resolved human members by the latest message time.
      * @return a cursor of _id, ad, md, ts, unread, dr, gp, draft, pv, error, members (empty
-     *         when unknown) and uc, the count of unread inbound rows
+     *         when unknown), uc (the count of unread inbound rows), and nm (the nickname, empty when none)
      * @throws SecurityException when the provider denies a roster or history read
      */
     Cursor thrs() {
@@ -850,26 +859,32 @@ final class Db extends SQLiteOpenHelper {
         java.util.HashMap<Long, Object[]> lm = new java.util.HashMap<>();
         java.util.HashMap<Long, Object[]> pm = new java.util.HashMap<>();
         java.util.HashMap<Long, Object[]> tm = new java.util.HashMap<>();
-        Cursor l4 = getReadableDatabase().query("kv", new String[]{"k"},
-                "k like ?", new String[]{"lc:%"}, null, null, "k");
-        try {
-            while (l4.moveToNext()) {
-                long t4 = Long.parseLong(l4.getString(0).substring(3));
-                String[] pe = drec(t4);
-                String[] ds = draft(t4);
-                String pv = !ds[0].isEmpty() ? ds[0] : ds[1] != null ? "Attachment" : "";
-                Integer gp = pe.length > 1 || grp(t4) || "1".equals(gv("gp:" + t4))
-                        ? Integer.valueOf(1) : pe.length == 1 ? Integer.valueOf(0) : null;
-                Object[] row = new Object[]{Long.valueOf(t4), dname(t4, pe), Integer.valueOf(mode(t4)),
-                        Long.valueOf(0L), null, null, gp, Integer.valueOf(pv.isEmpty() ? 0 : 1),
-                        pv, null, Boolean.valueOf(!pv.isEmpty()), Long.valueOf(0L), "",
-                        String.join("\u001f", pe), Integer.valueOf(0)};
-                rows.add(row);
-                lm.put(Long.valueOf(t4), row);
-                for (long px : mapped(t4)) pm.put(Long.valueOf(px), row);
-            }
-        } finally {
-            l4.close();
+        java.util.HashMap<String, String> kv = new java.util.HashMap<>();
+        for (String pf : new String[]{"nm:", "md:", "gp:", "rg:", "dr:", "du:", "pxr:", "pr:"}) kv.putAll(kvm(pf));
+        java.util.Map<String, String> lc = kvm("lc:");
+        kv.putAll(lc);
+        for (String k4 : lc.keySet()) {
+            long t4 = Long.parseLong(k4.substring(3));
+            String pr = Cid.nz(kv.get("pr:" + t4));
+            String[] rw = pr.isEmpty() ? new String[0] : pr.split(",");
+            String[] pe = dfil(rw, Cid.nz(kv.get("rg:" + t4)));
+            if (pe.length == 0) pe = gfb(t4, rw);
+            String[] ds = dcode(Cid.nz(kv.get("dr:" + t4)), Cid.nz(kv.get("du:" + t4)));
+            String pv = !ds[0].isEmpty() ? ds[0] : ds[1] != null ? "Attachment" : "";
+            Integer gp = pe.length > 1 || rw.length > 1 || "1".equals(kv.get("gp:" + t4))
+                    ? Integer.valueOf(1) : pe.length == 1 ? Integer.valueOf(0) : null;
+            Object[] row = new Object[]{Long.valueOf(t4), dname(t4, pe, kv), Integer.valueOf(kmod(kv, t4)),
+                    Long.valueOf(0L), null, null, gp, Integer.valueOf(pv.isEmpty() ? 0 : 1),
+                    pv, null, Boolean.valueOf(!pv.isEmpty()), Long.valueOf(0L), Cid.nz(kv.get("nm:" + t4)),
+                    String.join("\u001f", pe), Integer.valueOf(0)};
+            rows.add(row);
+            lm.put(Long.valueOf(t4), row);
+        }
+        for (java.util.Map.Entry<String, String> en : kv.entrySet()) {
+            if (!en.getKey().startsWith("pxr:")) continue;
+            if (en.getValue().isEmpty()) continue;
+            Object[] row = lm.get(Long.valueOf(Long.parseLong(en.getValue())));
+            if (row != null) pm.put(Long.valueOf(Long.parseLong(en.getKey().substring(4))), row);
         }
         Cursor z4 = getReadableDatabase().rawQuery(
                 "SELECT tid, body, outgoing, ts FROM local_msg AS m WHERE m.rowid=("
@@ -908,23 +923,24 @@ final class Db extends SQLiteOpenHelper {
         }
         if (c4 != null) {
             try {
+                java.util.Map<String, String> ca = c4.getCount() == 0 ? new java.util.HashMap<>() : cmap();
                 while (c4.moveToNext()) {
                     long t4 = c4.getLong(0);
                     Object[] row = pm.get(Long.valueOf(t4));
                     if (row == null) {
-                        if (!gv("pxr:" + t4).isEmpty()) continue;
-                        String[] rw = rset(c4.getString(1));
-                        String[] pe = dfil(rw, rgid(t4));
+                        if (!Cid.nz(kv.get("pxr:" + t4)).isEmpty()) continue;
+                        String[] rw = rset(c4.getString(1), ca);
+                        String[] pe = dfil(rw, Cid.nz(kv.get("rg:" + t4)));
                         boolean fb = pe.length == 0;
                         if (fb) pe = gfb(t4, rw);
-                        Integer gp = pe.length > 1 || fb && pe.length > 0 || "1".equals(gv("gp:" + t4))
+                        Integer gp = pe.length > 1 || fb && pe.length > 0 || "1".equals(kv.get("gp:" + t4))
                                 ? Integer.valueOf(1) : pe.length == 1 ? Integer.valueOf(0) : null;
-                        String[] ds = draft(t4);
+                        String[] ds = dcode(Cid.nz(kv.get("dr:" + t4)), Cid.nz(kv.get("du:" + t4)));
                         String pv = !ds[0].isEmpty() ? ds[0] : ds[1] != null ? "Attachment" : "";
-                        row = new Object[]{Long.valueOf(t4), dname(t4, pe),
-                                Integer.valueOf(mode(t4)), Long.valueOf(0L), null, null, gp,
+                        row = new Object[]{Long.valueOf(t4), dname(t4, pe, kv),
+                                Integer.valueOf(kmod(kv, t4)), Long.valueOf(0L), null, null, gp,
                                 Integer.valueOf(pv.isEmpty() ? 0 : 1), pv, null,
-                                Boolean.valueOf(!pv.isEmpty()), Long.valueOf(0L), "",
+                                Boolean.valueOf(!pv.isEmpty()), Long.valueOf(0L), Cid.nz(kv.get("nm:" + t4)),
                                 String.join("\u001f", pe), Integer.valueOf(0)};
                         rows.add(row);
                     }
@@ -951,7 +967,7 @@ final class Db extends SQLiteOpenHelper {
                 c4.close();
             }
         }
-        if (err == null) {
+        if (err == null && !tm.isEmpty()) {
             try {
                 mdir(tm);
                 munr(tm);
@@ -976,9 +992,9 @@ final class Db extends SQLiteOpenHelper {
             }
         });
         MatrixCursor m4 = new MatrixCursor(new String[]{"_id", "ad", "md", "ts", "unread",
-                "dr", "gp", "draft", "pv", "error", "members", "uc"});
+                "dr", "gp", "draft", "pv", "error", "members", "uc", "nm"});
         for (Object[] row : rows) m4.addRow(new Object[]{row[0], row[1], row[2], row[3], row[4],
-                row[5], row[6], row[7], row[8], row[9], row[13], row[14]});
+                row[5], row[6], row[7], row[8], row[9], row[13], row[14], row[12]});
         Bundle b4 = new Bundle();
         if (err != null) b4.putString("error", err);
         m4.setExtras(b4);
@@ -986,86 +1002,120 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
-     * Reads one latest direction per thread in bounded provider queries.
+     * Reads the transport mode of a thread from a key value snapshot.
+     * @param kv the snapshot, with the md: and lc: rows
+     * @param t4 the thread id
+     * @return one of AUTO, SMSMMS, RCS or E2EE
+     */
+    private static int kmod(java.util.Map<String, String> kv, long t4) {
+        return pint(kv.get("md:" + t4), "1".equals(kv.get("lc:" + t4)) ? E2EE : AUTO, "md:" + t4);
+    }
+
+    /**
+     * Reads the whole canonical address table.
+     * @return each address id and its address
+     * @throws SecurityException when the provider denies the read
+     */
+    private java.util.Map<String, String> cmap() {
+        java.util.HashMap<String, String> m4 = new java.util.HashMap<>();
+        Cursor c4 = cx.getContentResolver().query(Uri.parse("content://mms-sms/canonical-addresses"),
+                new String[]{"_id", "address"}, null, null, null);
+        if (c4 == null) return m4;
+        try {
+            int ic = c4.getColumnIndexOrThrow("_id"), ac = c4.getColumnIndexOrThrow("address");
+            while (c4.moveToNext()) m4.put(Long.toString(c4.getLong(ic)), Cid.nz(c4.getString(ac)));
+        } finally {
+            c4.close();
+        }
+        return m4;
+    }
+
+    /**
+     * Resolves each provider recipient id into a display address from a canonical address map.
+     * @param ids the provider's whitespace-separated recipient ids
+     * @param ca  the map that {@code cmap} read
+     * @return resolved display addresses, or an empty array when any address is unknown
+     */
+    private static String[] rset(String ids, java.util.Map<String, String> ca) {
+        if (ids == null || ids.trim().isEmpty()) return new String[0];
+        String[] ids4 = ids.trim().split("\\s+");
+        String[] pe = new String[ids4.length];
+        for (int n4 = 0; n4 < ids4.length; n4++) {
+            pe[n4] = Cid.nz(ca.get(ids4[n4]));
+            if (pe[n4].isEmpty()) return new String[0];
+        }
+        return pe;
+    }
+
+    /**
+     * Reads the latest direction per thread in a provider query.
      * When the latest row is a multimedia row with a text part, that text becomes the preview,
      * because the provider snippet of a multimedia row is empty.
      * @param map provider thread ids and their merged display rows
+     * @throws SecurityException when the provider denies the read
      */
     private void mdir(java.util.HashMap<Long, Object[]> map) {
-        ArrayList<Long> ids = new ArrayList<>(map.keySet());
-        int ct = ids.size();
-        for (int a4 = 0; a4 < ct; a4 += 400) {
-            int n4 = Math.min(400, ids.size() - a4);
-            StringBuilder wh = new StringBuilder("thread_id IN (");
-            String[] args = new String[n4];
-            for (int b4 = 0; b4 < n4; b4++) {
-                if (b4 != 0) wh.append(',');
-                wh.append('?');
-                args[b4] = Long.toString(ids.get(a4 + b4).longValue());
+        java.util.HashMap<Long, Object[]> mm = new java.util.HashMap<>();
+        Cursor c4 = cx.getContentResolver().query(Uri.parse("content://mms-sms/conversations"),
+                new String[]{"thread_id", "date", "msg_box", "type", "_id"}, null, null, null);
+        if (c4 == null) return;
+        try {
+            while (c4.moveToNext()) {
+                Object[] row = map.get(Long.valueOf(c4.getLong(0)));
+                if (row == null) continue;
+                boolean ms = !c4.isNull(2);
+                long ts = ms ? c4.getLong(1) * 1000L : c4.getLong(1);
+                if (ts < ((Long) row[11]).longValue()) continue;
+                int ty = ms ? c4.getInt(2) : c4.getInt(3);
+                row[5] = ms ? ty == Telephony.Mms.MESSAGE_BOX_INBOX ? Integer.valueOf(0)
+                        : ty == Telephony.Mms.MESSAGE_BOX_SENT || ty == Telephony.Mms.MESSAGE_BOX_OUTBOX
+                        ? Integer.valueOf(1) : null
+                        : ty == Telephony.Sms.MESSAGE_TYPE_INBOX ? Integer.valueOf(0)
+                        : ty == Telephony.Sms.MESSAGE_TYPE_SENT || ty == Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                        ? Integer.valueOf(1) : null;
+                if (ms && !((Boolean) row[10]).booleanValue()) mm.put(Long.valueOf(c4.getLong(4)), row);
             }
-            wh.append(')');
-            java.util.HashMap<Long, Long> tsm = new java.util.HashMap<>();
-            java.util.HashMap<Long, Integer> drm = new java.util.HashMap<>();
-            java.util.HashMap<Long, Long> mid = new java.util.HashMap<>();
-            Cursor s4 = cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
-                    new String[]{"thread_id", "type", "date"}, wh.toString(), args,
-                    "date DESC");
-            if (s4 != null) {
-                try {
-                    while (s4.moveToNext()) {
-                        Long tid = Long.valueOf(s4.getLong(0));
-                        if (tsm.containsKey(tid)) continue;
-                        tsm.put(tid, Long.valueOf(s4.getLong(2)));
-                        int type = s4.getInt(1);
-                        Integer dr = type == Telephony.Sms.MESSAGE_TYPE_INBOX
-                                ? Integer.valueOf(0)
-                                : type == Telephony.Sms.MESSAGE_TYPE_SENT
-                                || type == Telephony.Sms.MESSAGE_TYPE_OUTBOX
-                                ? Integer.valueOf(1) : null;
-                        drm.put(tid, dr);
-                    }
-                } finally {
-                    s4.close();
-                }
+        } finally {
+            c4.close();
+        }
+        java.util.Map<Long, String> tx = mtxs(mm.keySet());
+        for (java.util.Map.Entry<Long, Object[]> en : mm.entrySet()) {
+            String s4 = Cid.nz(tx.get(en.getKey()));
+            if (!s4.isEmpty()) en.getValue()[8] = s4;
+        }
+    }
+
+    /**
+     * Reads the text bodies of a set of multimedia messages from their part rows.
+     * @param ids the provider row ids of the messages
+     * @return each id and the joined text of its text parts, w/o the ids that hold no text
+     * @throws SecurityException when the provider denies the read
+     */
+    java.util.Map<Long, String> mtxs(java.util.Collection<Long> ids) {
+        java.util.HashMap<Long, String> m4 = new java.util.HashMap<>();
+        ArrayList<Long> ls = new ArrayList<>(ids);
+        for (int of = 0; of < ls.size(); of += 400) {
+            java.util.List<Long> pt = ls.subList(of, Math.min(ls.size(), of + 400));
+            StringBuilder sb = new StringBuilder("mid IN (");
+            String[] args = new String[pt.size()];
+            for (int n4 = 0; n4 < args.length; n4++) {
+                sb.append(n4 == 0 ? "?" : ",?");
+                args[n4] = Long.toString(pt.get(n4));
             }
-            Cursor m4 = cx.getContentResolver().query(MM,
-                    new String[]{"thread_id", "msg_box", "date", "_id"}, wh.toString(), args,
-                    "date DESC");
-            if (m4 != null) {
-                try {
-                    while (m4.moveToNext()) {
-                        Long tid = Long.valueOf(m4.getLong(0));
-                        long ts = m4.getLong(2) * 1000L;
-                        Long old = tsm.get(tid);
-                        if (old != null && old.longValue() >= ts) continue;
-                        tsm.put(tid, Long.valueOf(ts));
-                        mid.put(tid, Long.valueOf(m4.getLong(3)));
-                        int box = m4.getInt(1);
-                        Integer dr = box == Telephony.Mms.MESSAGE_BOX_INBOX
-                                ? Integer.valueOf(0)
-                                : box == Telephony.Mms.MESSAGE_BOX_SENT
-                                || box == Telephony.Mms.MESSAGE_BOX_OUTBOX
-                                ? Integer.valueOf(1) : null;
-                        drm.put(tid, dr);
-                    }
-                } finally {
-                    m4.close();
+            sb.append(')');
+            Cursor c4 = cx.getContentResolver().query(Uri.parse("content://mms/part"),
+                    new String[]{"mid", "ct", "text"}, sb.toString(), args, null);
+            if (c4 == null) continue;
+            try {
+                while (c4.moveToNext()) {
+                    if (!"text/plain".equals(c4.getString(1))) continue;
+                    m4.merge(Long.valueOf(c4.getLong(0)), Cid.nz(c4.getString(2)), String::concat);
                 }
-            }
-            for (int b4 = 0; b4 < n4; b4++) {
-                Long tid = ids.get(a4 + b4);
-                Long ts = tsm.get(tid);
-                Object[] row = map.get(tid);
-                if (ts != null && ts.longValue() >= ((Long) row[11]).longValue()) {
-                    row[5] = drm.get(tid);
-                    Long mm = mid.get(tid);
-                    if (mm != null && !((Boolean) row[10]).booleanValue()) {
-                        String tx = mtx(mm.longValue());
-                        if (!tx.isEmpty()) row[8] = tx;
-                    }
-                }
+            } finally {
+                c4.close();
             }
         }
+        return m4;
     }
 
     /**
@@ -1098,15 +1148,16 @@ final class Db extends SQLiteOpenHelper {
      * Builds a display title without exposing a service route as a recipient.
      * @param t4 the thread id
      * @param pe the resolved recipient addresses
+     * @param kv the thread's key value rows (nm:, rg:, lc:, gp:, and pr:)
      * @return the nickname, full roster, or an honest unnamed title
      */
-    private String dname(long t4, String[] pe) {
-        String nm = gv("nm:" + t4);
+    private String dname(long t4, String[] pe, java.util.Map<String, String> kv) {
+        String nm = Cid.nz(kv.get("nm:" + t4));
         if (!nm.isEmpty()) return nm;
-        pe = dfil(pe, rgid(t4));
+        pe = dfil(pe, Cid.nz(kv.get("rg:" + t4)));
         if (pe.length == 0) {
-            return grp(t4) || "1".equals(gv("gp:" + t4)) || !loc(t4)
-                    ? GCHAT : "Unnamed conversation";
+            return !"1".equals(kv.get("lc:" + t4)) || "1".equals(kv.get("gp:" + t4))
+                    || Cid.nz(kv.get("pr:" + t4)).split(",").length > 1 ? GCHAT : "Unnamed conversation";
         }
         return String.join(", ", pe);
     }
@@ -2103,11 +2154,6 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
-     * Reads the key value rows under a prefix.
-     * @param pf the key prefix
-     * @return the rows, key to value, sorted by key
-     */
-    /**
      * Reads a set of key value rows in batched queries.
      * @param ks the keys
      * @return the rows that exist, key to value
@@ -2128,9 +2174,15 @@ final class Db extends SQLiteOpenHelper {
         return m4;
     }
 
+    /**
+     * Reads the key value rows under a prefix.
+     * @param pf the key prefix
+     * @return the rows, key to value, sorted by key
+     */
     java.util.Map<String, String> kvm(String pf) {
+        String hi = pf.substring(0, pf.length() - 1) + (char) (pf.charAt(pf.length() - 1) + 1);
         Cursor c4 = getReadableDatabase().query("kv", new String[]{"k", "v"},
-                "k like ?", new String[]{pf + "%"}, null, null, "k");
+                "k>=? AND k<?", new String[]{pf, hi}, null, null, "k");
         java.util.LinkedHashMap<String, String> m4 = new java.util.LinkedHashMap<>();
         try {
             while (c4.moveToNext()) {

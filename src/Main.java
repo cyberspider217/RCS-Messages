@@ -16,6 +16,7 @@ import android.content.Intent;
 import android.content.IntentSender;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -38,8 +39,10 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.text.format.DateUtils;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -119,7 +122,6 @@ public final class Main extends Activity implements Chat.Host {
     private UiHelper.Pull pl;
     private boolean pulling;
     private String perr = "";
-    private int gen;
     private int sgn;
     private int dgn;
     private int fgn;
@@ -146,6 +148,37 @@ public final class Main extends Activity implements Chat.Host {
     private LinearLayout nfold;
     private View cwarn;
     private boolean lok;
+    private boolean lbsy;
+    private boolean ldty;
+    private List<Object[]> lst;
+    private String lerr = "";
+    private Db.Fs lfs;
+    private final HashMap<Long, Object[]> rvw = new HashMap<>();
+    private final HashMap<String, Integer> cols = new HashMap<>();
+    private final Runnable rld = this::reload;
+    private final LruCache<String, Bitmap> phs = new LruCache<String, Bitmap>(
+            (int) Math.min(Integer.MAX_VALUE, Runtime.getRuntime().maxMemory() / 16)) {
+        /**
+         * Sizes an entry by its bitmap bytes.
+         * @param k the photo uri
+         * @param b the bitmap
+         * @return the bitmap byte count
+         */
+        @Override
+        protected int sizeOf(String k, Bitmap b) {
+            return b.getAllocationByteCount();
+        }
+    };
+    private final ContentObserver phw = new ContentObserver(hd) {
+        /**
+         * Drops the decoded contact photos when a contact changes.
+         * @param self the flag the framework passes (unused)
+         */
+        @Override
+        public void onChange(boolean self) {
+            phs.evictAll();
+        }
+    };
 
     /**
      * Sets up the fonts, the store and the first screen.
@@ -157,6 +190,7 @@ public final class Main extends Activity implements Chat.Host {
         UiHelper.window(this);
         String fe = fonts();
         db = Db.one(this);
+        getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, phw);
         Later.rearm(this);
         if (st != null) {
             vw = st.getInt("vw", -1);
@@ -307,7 +341,7 @@ public final class Main extends Activity implements Chat.Host {
                 hd.post(() -> notice("error starting RCS keepalive: " + ex));
             }
         });
-        Db.watch(() -> hd.post(this::reload));
+        Db.watch(() -> hd.post(this::rlq));
         if (!rsd && smsOwned()) {
             rsd = true;
             work.execute(() -> {
@@ -353,6 +387,7 @@ public final class Main extends Activity implements Chat.Host {
         if (chat != null) chat.close();
         chat = null;
         work.shutdown();
+        getContentResolver().unregisterContentObserver(phw);
         super.onDestroy();
     }
 
@@ -375,6 +410,11 @@ public final class Main extends Activity implements Chat.Host {
             case FEDIT: fdraw(); break;
             default: inbox();
         }
+    }
+
+    /** Queues a redraw after a store change, at most every 300 ms. */
+    private void rlq() {
+        if (!hd.hasCallbacks(rld)) hd.postDelayed(rld, 300);
     }
 
     /** Draws the screen again after a store change, when the screen shows store data. */
@@ -1188,13 +1228,17 @@ public final class Main extends Activity implements Chat.Host {
         if (!srch) fr.addView(add, ap);
         cl.addView(fr, new LinearLayout.LayoutParams(-1, 0, 1f));
         show(INBOX, cl);
+        if (lst != null) fill(box, lst, lerr, lfs);
         lrows();
     }
 
-    /** Reads the chat list and the folders on a worker and builds the rows. A late result never replaces another screen. */
+    /** Reads the chat list and the folders on a worker and builds the rows. A call during a read runs once more after it. */
     private void lrows() {
-        final LinearLayout dest = box;
-        final int g = ++gen;
+        if (lbsy) {
+            ldty = true;
+            return;
+        }
+        lbsy = true;
         final int side = 44 * UiHelper.unit(this);
         work.execute(() -> {
             ArrayList<Object[]> rows = new ArrayList<>();
@@ -1210,7 +1254,7 @@ public final class Main extends Activity implements Chat.Host {
                     String[] pe = ms.isEmpty() ? new String[0] : ms.split("\u001f", -1);
                     long t = rs.getLong(0);
                     boolean gp = !rs.isNull(6) && rs.getInt(6) == 1;
-                    String nm = ttl(t, rs.getString(1), pe, gp);
+                    String nm = ttl(rs.getString(12), rs.getString(1), pe, gp);
                     String pv = Cid.nz(rs.getString(8));
                     if (rs.getInt(7) == 1) pv = "Draft: " + pv;
                     else if (!rs.isNull(5) && rs.getInt(5) == 1 && !pv.isEmpty()) pv = "You: " + pv;
@@ -1219,13 +1263,28 @@ public final class Main extends Activity implements Chat.Host {
                     Bitmap ph = null;
                     Uri pu = !gp && pe.length == 1 ? photo(pe[0]) : null;
                     if (pu != null) {
-                        try {
-                            ph = Chat.decode(this, pu, side);
-                        } catch (IOException ex) {
-                            bad.add(nm + ": " + ex.getMessage());
+                        ph = phs.get(pu.toString());
+                        if (ph == null) {
+                            try {
+                                ph = Chat.decode(this, pu, side);
+                                phs.put(pu.toString(), ph);
+                            } catch (IOException ex) {
+                                bad.add(nm + ": " + ex.getMessage());
+                            }
                         }
                     }
-                    int fc = !gp && pe.length == 1 ? db.colr(pe[0], nm) : Chat.fill(nm);
+                    int fc;
+                    if (!gp && pe.length == 1) {
+                        String ck4 = pe[0] + "\u001f" + nm;
+                        Integer c = cols.get(ck4);
+                        if (c == null) {
+                            c = db.colr(pe[0], nm);
+                            cols.put(ck4, c);
+                        }
+                        fc = c;
+                    } else {
+                        fc = Chat.fill(nm);
+                    }
                     int kn = !ck || gp || pe.length != 1 ? -1 : Contacts.name(this, pe[0]) != null ? 1 : 0;
                     rows.add(new Object[]{t, nm, pv, rs.getLong(3), uc, pe, ph, fc, fs.kind(t, gp, pe, kn)});
                 }
@@ -1235,15 +1294,24 @@ public final class Main extends Activity implements Chat.Host {
             final String err = er;
             final Db.Fs fz = fs;
             hd.post(() -> {
-                if (vw != INBOX || box != dest || g != gen || isDestroyed()) return;
-                fill(dest, rows, err, fz);
+                lbsy = false;
+                if (isDestroyed()) return;
+                lst = rows;
+                lerr = err;
+                lfs = fz;
+                if (ldty) {
+                    ldty = false;
+                    lrows();
+                }
+                if (vw != INBOX || box == null) return;
+                fill(box, rows, err, fz);
                 if (!bad.isEmpty()) notice("Contact photo not loaded. " + String.join("; ", bad));
             });
         });
     }
 
     /**
-     * Builds the inbox rows and the folder tabs from the read data.
+     * Builds the inbox rows and the folder tabs from the read data, reusing the row views that didn't change.
      * @param dest the row column
      * @param rows each {tid, title, preview, ts, unread count, members, photo or null, avatar fill, folder type bits}
      * @param err  the read error, or empty
@@ -1262,21 +1330,34 @@ public final class Main extends Activity implements Chat.Host {
             }
         }
         tct.clear();
+        HashSet<Long> seen = new HashSet<>();
         for (Object[] r : rows) {
             long t = (Long) r[0];
             String nm = (String) r[1], pv = ((String) r[2]).replaceAll("[\u200a\u200b]", "");
             int uc = (Integer) r[4], kd = (Integer) r[8];
             if (!hidn(kd, t)) tct.merge(0L, uc, Integer::sum);
             for (Db.Fol f : fls) if (f.has(kd, t, uc)) tct.merge(f.id, uc, Integer::sum);
-            View lead = r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
-                    : UiHelper.avatar(this, nm, (Integer) r[7], 44);
             String tm = udate((Long) r[3]);
-            LinearLayout rw = UiHelper.listRow(this, lead, nm, pv, null, tm, uc, UiHelper.PRIMARY,
-                    () -> chat(t), null);
-            rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : ""));
+            String sg = nm + "\u001f" + pv + "\u001f" + tm + "\u001f" + uc + "\u001f" + r[7] + "\u001f"
+                    + System.identityHashCode(r[6]);
+            Object[] hv = rvw.get(t);
+            View rw;
+            if (hv != null && sg.equals(hv[0])) {
+                rw = (View) hv[1];
+                if (rw.getParent() != null) ((ViewGroup) rw.getParent()).removeView(rw);
+            } else {
+                View lead = r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
+                        : UiHelper.avatar(this, nm, (Integer) r[7], 44);
+                rw = UiHelper.listRow(this, lead, nm, pv, null, tm, uc, UiHelper.PRIMARY,
+                        () -> chat(t), null);
+                rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : ""));
+                rvw.put(t, new Object[]{sg, rw});
+            }
             rw.setTag(new Object[]{(nm + " " + pv).toLowerCase(Locale.ROOT), r[5], t, kd, uc});
+            seen.add(t);
             dest.addView(rw);
         }
+        rvw.keySet().retainAll(seen);
         lok = err.isEmpty();
         dest.addView(none);
         dest.addView(nfold);
@@ -1302,14 +1383,14 @@ public final class Main extends Activity implements Chat.Host {
 
     /**
      * Gives the title of a chat: the saved name, the group name, or the contact name of the one member.
-     * @param t  the thread id
+     * @param nk the saved name, null / empty when none
      * @param dn the stored display name
      * @param pe the member addresses
      * @param gp true for a group
      * @return the title
      */
-    private String ttl(long t, String dn, String[] pe, boolean gp) {
-        String nm = db.gv("nm:" + t);
+    private String ttl(String nk, String dn, String[] pe, boolean gp) {
+        String nm = Cid.nz(nk);
         if (!nm.isEmpty()) return nm;
         if (pe.length == 0) return Cid.nz(dn);
         if (!gp && pe.length == 1) return name(pe[0]);
@@ -2340,7 +2421,7 @@ public final class Main extends Activity implements Chat.Host {
                     String ms = Cid.nz(rs.getString(10));
                     String[] pe = ms.isEmpty() ? new String[0] : ms.split("\u001f", -1);
                     long t = rs.getLong(0);
-                    ls.add(new Object[]{t, ttl(t, rs.getString(1), pe, !rs.isNull(6) && rs.getInt(6) == 1)});
+                    ls.add(new Object[]{t, ttl(rs.getString(12), rs.getString(1), pe, !rs.isNull(6) && rs.getInt(6) == 1)});
                 }
             } catch (RuntimeException ex) {
                 er = "error reading chats: " + ex;
@@ -2975,7 +3056,7 @@ public final class Main extends Activity implements Chat.Host {
      */
     @Override
     public String title(long t) {
-        return ttl(t, db.dname(t), db.drec(t), db.grp(t));
+        return ttl(db.gv("nm:" + t), db.dname(t), db.drec(t), db.grp(t));
     }
 
     /**
