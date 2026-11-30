@@ -27,7 +27,7 @@ import java.util.HashSet;
  */
 final class Db extends SQLiteOpenHelper {
     static final String NM = "jj.db";
-    static final int VN = 6;
+    static final int VN = 7;
 
     static final int AUTO = 0;
     static final int SMSMMS = 1;
@@ -128,9 +128,9 @@ final class Db extends SQLiteOpenHelper {
      * @param d4 the database
      */
     private static void fdb(SQLiteDatabase d4) {
-        d4.execSQL("CREATE TABLE IF NOT EXISTS fold(id INTEGER PRIMARY KEY AUTOINCREMENT, nm TEXT, pos INTEGER, ty INTEGER, unr INTEGER, al INTEGER, qs INTEGER, qe INTEGER, qon INTEGER, wd TEXT, mu INTEGER, gen INTEGER)");
+        d4.execSQL("CREATE TABLE IF NOT EXISTS fold(id INTEGER PRIMARY KEY AUTOINCREMENT, nm TEXT, pos INTEGER, ty INTEGER, unr INTEGER, al INTEGER, qs INTEGER, qe INTEGER, qon INTEGER, wd TEXT, mu INTEGER, gen INTEGER, hid INTEGER NOT NULL DEFAULT 0)");
         d4.execSQL("CREATE TABLE IF NOT EXISTS fmem(fid INTEGER, tid INTEGER, inc INTEGER, PRIMARY KEY(fid,tid))");
-        d4.execSQL("INSERT OR IGNORE INTO fold(id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen) VALUES(?, ?, 0, ?, 0, 0, 1320, 420, 0, '', 0, 0)",
+        d4.execSQL("INSERT OR IGNORE INTO fold(id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen, hid) VALUES(?, ?, 0, ?, 0, 0, 1320, 420, 0, '', 0, 0, 1)",
                 new Object[]{FCODE, FCN, TVC});
     }
 
@@ -142,6 +142,7 @@ final class Db extends SQLiteOpenHelper {
      * Version 5 adds the read flag of local rows, where old rows count as read, and the
      * reaction table. It also rewrites each old nonzero status, a grpc or HTTP code, to SFAIL.
      * Version 6 adds the folder tables and the code folder row.
+     * Version 7 adds the hide-from-All flag of a folder, true for the code folder.
      * @param d4 the database
      * @param o4 the version on disk
      * @param n4 the version this build wants
@@ -180,6 +181,9 @@ final class Db extends SQLiteOpenHelper {
         }
         if (o4 < 6) {
             fdb(d4);
+        } else if (o4 < 7) {
+            d4.execSQL("ALTER TABLE fold ADD COLUMN hid INTEGER NOT NULL DEFAULT 0");
+            d4.execSQL("UPDATE fold SET hid = 1 WHERE id = " + FCODE);
         }
     }
 
@@ -2209,6 +2213,7 @@ final class Db extends SQLiteOpenHelper {
         String wd = "";
         long mu;
         int gen;
+        boolean hid;
         final HashSet<Long> inc = new HashSet<>();
         final HashSet<Long> exc = new HashSet<>();
         private String pw;
@@ -2232,6 +2237,7 @@ final class Db extends SQLiteOpenHelper {
             f4.wd = wd;
             f4.mu = mu;
             f4.gen = gen;
+            f4.hid = hid;
             f4.inc.addAll(inc);
             f4.exc.addAll(exc);
             return f4;
@@ -2247,6 +2253,16 @@ final class Db extends SQLiteOpenHelper {
         boolean has(int k4, long t4, int uc) {
             if (exc.contains(t4) || unr && uc == 0) return false;
             return inc.contains(t4) || (ty & k4) != 0;
+        }
+
+        /**
+         * Checks whether the folder takes a chat out of the All tab (the unread filter doesn't count).
+         * @param k4 the type bits of the chat, from {@link Fs#kind}
+         * @param t4 the thread id
+         * @return true when the folder hides the chat from All
+         */
+        boolean hides(int k4, long t4) {
+            return hid && !exc.contains(t4) && (inc.contains(t4) || (ty & k4) != 0);
         }
 
         /**
@@ -2388,7 +2404,7 @@ final class Db extends SQLiteOpenHelper {
         ArrayList<Fol> r4 = new ArrayList<>();
         java.util.HashMap<Long, Fol> m4 = new java.util.HashMap<>();
         SQLiteDatabase d4 = getReadableDatabase();
-        try (Cursor c4 = d4.rawQuery("SELECT id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen FROM fold ORDER BY id = " + FCODE + ", pos, id", null)) {
+        try (Cursor c4 = d4.rawQuery("SELECT id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen, hid FROM fold ORDER BY id = " + FCODE + ", pos, id", null)) {
             while (c4.moveToNext()) {
                 Fol f4 = new Fol();
                 f4.id = c4.getLong(0);
@@ -2403,6 +2419,7 @@ final class Db extends SQLiteOpenHelper {
                 f4.wd = Cid.nz(c4.getString(9));
                 f4.mu = c4.getLong(10);
                 f4.gen = c4.getInt(11);
+                f4.hid = c4.getInt(12) != 0;
                 r4.add(f4);
                 m4.put(f4.id, f4);
             }
@@ -2458,6 +2475,7 @@ final class Db extends SQLiteOpenHelper {
             cv.put("wd", f4.wd);
             cv.put("mu", f4.mu);
             cv.put("gen", f4.gen);
+            cv.put("hid", f4.hid ? 1 : 0);
             long r4 = d4.insertWithOnConflict("fold", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
             if (r4 == -1) throw new android.database.SQLException("error writing folder " + f4.nm);
             String[] a4 = {Long.toString(r4)};

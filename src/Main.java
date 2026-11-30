@@ -187,6 +187,7 @@ public final class Main extends Activity implements Chat.Host {
                 fcp.wd = st.getString("fwd", "");
                 fcp.mu = st.getLong("fmu");
                 fcp.gen = st.getInt("fgn");
+                fcp.hid = st.getBoolean("fhd");
                 for (long x : st.getLongArray("fin")) fcp.inc.add(x);
                 for (long x : st.getLongArray("fex")) fcp.exc.add(x);
             }
@@ -277,6 +278,7 @@ public final class Main extends Activity implements Chat.Host {
             out.putString("fwd", fcp.wd);
             out.putLong("fmu", fcp.mu);
             out.putInt("fgn", fcp.gen);
+            out.putBoolean("fhd", fcp.hid);
             out.putLongArray("fin", fcp.inc.stream().mapToLong(Long::longValue).toArray());
             out.putLongArray("fex", fcp.exc.stream().mapToLong(Long::longValue).toArray());
         }
@@ -1264,7 +1266,7 @@ public final class Main extends Activity implements Chat.Host {
             long t = (Long) r[0];
             String nm = (String) r[1], pv = ((String) r[2]).replaceAll("[\u200a\u200b]", "");
             int uc = (Integer) r[4], kd = (Integer) r[8];
-            tct.merge(0L, uc, Integer::sum);
+            if (!hidn(kd, t)) tct.merge(0L, uc, Integer::sum);
             for (Db.Fol f : fls) if (f.has(kd, t, uc)) tct.merge(f.id, uc, Integer::sum);
             View lead = r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
                     : UiHelper.avatar(this, nm, (Integer) r[7], 44);
@@ -1316,6 +1318,17 @@ public final class Main extends Activity implements Chat.Host {
         return String.join(", ", ns);
     }
 
+    /**
+     * Checks whether a folder takes a chat out of the All tab.
+     * @param kd the type bits of the chat
+     * @param t  the thread id
+     * @return true when the chat stays out of All
+     */
+    private boolean hidn(int kd, long t) {
+        for (Db.Fol f : fls) if (f.hides(kd, t)) return true;
+        return false;
+    }
+
     /** Hides the rows outside the picked folder / the search text, and shows the empty line that fits. */
     private void filt() {
         if (box == null) return;
@@ -1327,7 +1340,7 @@ public final class Main extends Activity implements Chat.Host {
             if (!(v.getTag() instanceof Object[])) continue;
             tot++;
             Object[] tg = (Object[]) v.getTag();
-            boolean in = f == null || f.has((Integer) tg[3], (Long) tg[2], (Integer) tg[4]);
+            boolean in = f == null ? !hidn((Integer) tg[3], (Long) tg[2]) : f.has((Integer) tg[3], (Long) tg[2], (Integer) tg[4]);
             if (in) all++;
             boolean ok = in && (!srch || q.isEmpty() || ((String) tg[0]).contains(q) || mnum(ft.trim(), (String[]) tg[1]) != null);
             v.setVisibility(ok ? View.VISIBLE : View.GONE);
@@ -2049,6 +2062,7 @@ public final class Main extends Activity implements Chat.Host {
         bd.addView(nr[2]);
         bd.addView(mrow("Mute for a time", f.mu, v -> f.mu = v));
         bd.addView(UiHelper.switchRow(this, "Only unread chats", f.unr, v -> f.unr = v));
+        bd.addView(UiHelper.switchRow(this, "Hide these chats from All", f.hid, v -> f.hid = v));
         LinearLayout ac = UiHelper.across(this);
         ac.setPadding(16 * u, 16 * u, 16 * u, 0);
         ac.addView(UiHelper.button(this, "Save", null, UiHelper.PRIMARY, UiHelper.LINK, () -> {
