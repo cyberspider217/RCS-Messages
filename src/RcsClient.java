@@ -1204,10 +1204,11 @@ public class RcsClient {
                 if (rem) db.clearReaction(key, "");
                 else db.setReaction(key, "", bd, System.currentTimeMillis());
             }
+            if (gs != 0) return (rem ? "Reaction not removed: " : "Reaction not sent: ") + Tgm.fe(cx, "reaction grpc-status " + gs + Tgm.xtr(r4));
             return (rem ? "reaction removed, " : "reaction sent, ") + "grpc-status " + gs;
         } catch (IOException | RuntimeException e4) {
             err("reaction failed", e4);
-            return "reaction failed: " + e4;
+            return (rem ? "Reaction not removed: " : "Reaction not sent: ") + Tgm.fe(cx, String.valueOf(e4));
         } finally {
             Tgm.RAP = oa;
             Tgm.RIP = oi;
@@ -1278,7 +1279,7 @@ public class RcsClient {
             if (ur != null) return "No encrypted file-transfer channel. The attachment stays in the draft.";
             return link.send(cx,db,tx);
         } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
-            return "MLS send failed: " + ex.getMessage();
+            return "MLS send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage()));
         }
     }
 
@@ -1476,7 +1477,7 @@ public class RcsClient {
             try { db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,0,null,null,null); }
             catch (android.database.SQLException | IllegalArgumentException | IllegalStateException | SecurityException ex) { return res + ". History write failed: " + ex.getMessage(); }
             return res;
-        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) { return "Send failed: " + ex.getMessage(); }
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) { return "Send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage())); }
     }
 
     /**
@@ -1913,7 +1914,7 @@ public class RcsClient {
                 Http.Rsp r4 = g4.pullMsg(tk);
                 int gs = Tgm.gst(r4);
                 if (gs != 0) {
-                    return "pull grpc-status " + gs;
+                    return "pull grpc-status " + gs + Tgm.xtr(r4);
                 }
                 if (r4.body == null || r4.body.length < 5) {
                     return "pull grpc-status 0 with a "
