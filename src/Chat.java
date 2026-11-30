@@ -616,6 +616,17 @@ final class Chat {
     }
 
     /**
+     * Picks the RCS / text look again from the transport of the thread and redraws.
+     */
+    void retx() {
+        if (!on) return;
+        rcs = !host.texting(tid);
+        if (rec == null) field.setHint(hint());
+        sendButton.setBackground(new UiHelper.Box(ac, rcs ? MINE_RCS : MINE_SMS, rcs ? EDGE_RCS : EDGE_SMS, UiHelper.GROUND, true));
+        refresh();
+    }
+
+    /**
      * Reads the thread again on a worker and redraws the list. While the hold layer is open, it waits.
      * An unread incoming message marks the thread read and sends the read receipt 5 s later.
      */

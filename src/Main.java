@@ -1465,6 +1465,15 @@ public final class Main extends Activity implements Chat.Host {
                 hd.post(() -> notice("error opening chat " + t + ": " + ex));
             }
         });
+        work.execute(() -> {
+            try {
+                if (RcsClient.recap(getApplicationContext(), db, t)) hd.post(() -> {
+                    if (vw == CHAT && chat != null && tid == t) chat.retx();
+                });
+            } catch (IOException | SecurityException ex) {
+                hd.post(() -> notice("error checking RCS: " + ex.getMessage()));
+            }
+        });
     }
 
     /**

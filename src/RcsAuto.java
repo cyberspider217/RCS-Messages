@@ -141,14 +141,43 @@ final class RcsAuto {
      * @throws IOException when the lookup fails
      */
     static int caps(String ms, String[] pe, byte[] tk) throws IOException {
-        Pbw p = new Pbw(); p.raw(1,head(tk));
-        for (String n : pe) p.raw(2,dest(n,false));
-        p.bit(3,true);
         if (pe.length == 0) return 0;
-        byte[] r = post(ms,Tgm.REG,"LookupRegistered",p.out());
+        byte[] r = look(ms,pe,tk);
         int all = 7;
         for (String n : pe) all &= RcsClient.cbits(r,n);
         return all;
+    }
+
+    /**
+     * Looks up the RCS caps of the members and caches the bits of each number.
+     * @param db the app database
+     * @param ms the line number
+     * @param pe the phone numbers
+     * @param tk the registration token
+     * @return the capability bits all members share
+     * @throws IOException when the lookup fails
+     */
+    static int caps(Db db, String ms, String[] pe, byte[] tk) throws IOException {
+        if (pe.length == 0) return 0;
+        byte[] r = look(ms,pe,tk);
+        int all = 7;
+        for (String n : pe) { int b = RcsClient.cbits(r,n); db.cps(n,b); all &= b; }
+        return all;
+    }
+
+    /**
+     * Sends a LookupRegistered call for the members.
+     * @param ms the line number
+     * @param pe the phone numbers
+     * @param tk the registration token
+     * @return the unframed reply
+     * @throws IOException when the lookup fails
+     */
+    private static byte[] look(String ms, String[] pe, byte[] tk) throws IOException {
+        Pbw p = new Pbw(); p.raw(1,head(tk));
+        for (String n : pe) p.raw(2,dest(n,false));
+        p.bit(3,true);
+        return post(ms,Tgm.REG,"LookupRegistered",p.out());
     }
 
     /**
@@ -179,15 +208,17 @@ final class RcsAuto {
      * @param tel the sending line
      * @param pe  the other members
      * @param tk  the registration token
+     * @param cp  the caps bits the members share, or -1 when unknown / not checked (mode RCS)
      * @return the group id
-     * @throws IOException when the group belongs to another line / the create call fails
+     * @throws IOException when the group belongs to another line / a member of a new group has no RCS / the create call fails
      */
-    static String group(Db db, long th, Tel tel, String[] pe, byte[] tk) throws IOException {
+    static String group(Db db, long th, Tel tel, String[] pe, byte[] tk, int cp) throws IOException {
         String id = db.rgid(th);
         if (!id.isEmpty()) {
             if (!tel.msis.equals(db.gv("rgl:" + th))) throw new IOException("This RCS group belongs to another sending line.");
             return id;
         }
+        if (cp >= 0 && (cp & 1) == 0) throw new IOException("a group member has no RCS");
         String key = "rgi:" + th + ":" + tel.msis;
         id = db.gv(key);
         if (id.isEmpty()) { id = UUID.randomUUID().toString().replace("-", ""); db.sv(key,id); }
@@ -589,7 +620,8 @@ final class RcsAuto {
                 long[] f4 = fx("rt:" + key,rt,4,3);
                 if (f4 == null || f4[0] > now) return "";
             }
-            int xp; String ur; String tx; String wq; String ad; String[] np; boolean many; boolean id; Tel ln; byte[] tk;
+            int xp; String ur; String tx; String wq; String ad; String[] np; boolean many; boolean id; Tel ln; byte[] tk; int cp;
+            android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
             try {
                 xp = Integer.parseInt(mv[0]);
                 ur = mv.length > 2 && !mv[2].isEmpty() ? mv[2] : null;
@@ -603,14 +635,21 @@ final class RcsAuto {
                 id = !db.loc(th) && ad.matches("[0-9a-f]{32}");
                 ln = RcsClient.asub(cx,db,th);
                 np = id ? pe : nums(cx,ln,pe);
-                tk = RcsClient.areg(cx.getSharedPreferences(Cid.PRF,0),ln.msis);
+                tk = RcsClient.areg(sp,ln.msis);
+                boolean auto = RcsClient.amod(db.mode(th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO)) == Db.AUTO;
+                cp = !id && auto && (!many || db.rgid(th).isEmpty()) ? db.cpb(np,Long.MAX_VALUE) : -1;
             } catch (IOException | RuntimeException ex) {
                 return miss(cx,db,th,key,0,txt(ex));
             }
             if (tk == null) return miss(cx,db,th,key,1,"This line needs an RCS registration.");
+            if (xp != Db.WETF && cp >= 0 && (cp & 1) == 0) {
+                if (many || !tap && !sp.getBoolean(AFB,false)) return miss(cx,db,th,key,0,many ? "a group member has no RCS" : "the peer has no RCS");
+                String res = text(cx,db,th,key);
+                return Later.sent(res) ? res : miss(cx,db,th,key,0,res.startsWith("Send failed: ") ? res.substring(13) : res);
+            }
             try {
                 if (xp == Db.WETF) return eship(cx,db,th,key,ln,np[0],tx,tk);
-                return rship(cx,db,th,key,ln,id ? ad : many ? group(db,th,ln,np,tk) : np[0],many || id,tx,ur,wq,tk);
+                return rship(cx,db,th,key,ln,id ? ad : many ? group(db,th,ln,np,tk,cp) : np[0],many || id,tx,ur,wq,tk);
             } catch (IOException | RuntimeException ex) {
                 return miss(cx,db,th,key,kind(ex),txt(ex));
             }

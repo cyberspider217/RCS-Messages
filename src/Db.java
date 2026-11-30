@@ -2025,6 +2025,36 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Caches the RCS caps of a number.
+     * @param n4 the number
+     * @param b4 the caps bits
+     */
+    void cps(String n4, int b4) {
+        sv("cp:" + ckey(n4), b4 + "," + System.currentTimeMillis());
+    }
+
+    /**
+     * Reads the cached RCS caps a set of numbers share.
+     * @param np the numbers
+     * @param ag the max entry age in ms
+     * @return the caps bits all numbers share, or -1 when a number has no entry / an entry older than {@code ag}
+     */
+    int cpb(String[] np, long ag) {
+        if (np.length == 0) return -1;
+        int all = 7;
+        long now = System.currentTimeMillis();
+        for (String n4 : np) {
+            String[] v4 = gv("cp:" + ckey(n4)).split(",");
+            if (v4.length != 2) return -1;
+            int b4 = pint(v4[0], -1, "cp:" + n4);
+            long t4 = RcsClient.pl(v4[1], -1L);
+            if (b4 < 0 || t4 < 0 || now - t4 > ag) return -1;
+            all &= b4;
+        }
+        return all;
+    }
+
+    /**
      * Lists the key value rows whose key starts with one prefix.
      * @param pf the key prefix
      * @return one "key = value" line per row, oldest key first

@@ -92,6 +92,7 @@ public class RcsClient {
     static boolean BINDID = true;
     static boolean ISSAT = true;
     static final long RGAP = 3600L;
+    static final long CPT = 3600000L;
     static final int RMAX = 7;
     static String DGENC;
 
@@ -1368,10 +1369,11 @@ public class RcsClient {
             byte[] tk = areg(sp,line.msis);
             if (mgok(md,fp,tk) && !mgid(cx,db,th,line,sp).isEmpty())
                 return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
-            switch (RcsAuto.pick(md,fp,seen,alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,-1)) {
+            int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE);
+            switch (RcsAuto.pick(md,fp,seen,alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
-                case RCS: return "RCS without MLS";
+                case RCS: return md == Db.RCS && cp >= 0 && (cp & 1) == 0 ? (many ? "RCS without MLS, a member has no RCS" : "RCS without MLS, peer has no RCS") : "RCS without MLS";
                 case LOOK: return "Automatic: RCS when available, otherwise " + (many ? "MMS" : "SMS or MMS");
                 case SMS: return "SMS for text, MMS for files.";
                 case MMS: return "MMS for text and files.";
@@ -1381,6 +1383,28 @@ public class RcsClient {
             if (md == Db.E2EE || mlock(md,fp) || seen && md == Db.AUTO) return "Waiting for encryption. Your message stays in drafts.";
             return "Check the sending line and phone permissions.";
         }
+    }
+
+    /**
+     * Refreshes the cached RCS caps of the members of a thread when the cache is older than {@code CPT}.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @return true when the RCS bit of the members changed
+     * @throws IOException when the line / a number is invalid, or the lookup fails
+     */
+    static boolean recap(Context cx, Db db, long th) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
+        int md = amod(db.mode(th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO));
+        String[] pe = db.rec(th);
+        if (md != Db.AUTO && md != Db.RCS || pe.length == 0 || !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}")) return false;
+        Tel ln = asub(cx,db,th);
+        byte[] tk = areg(sp,ln.msis);
+        if (tk == null) return false;
+        String[] np = RcsAuto.nums(cx,ln,pe);
+        if (db.cpb(np,CPT) >= 0) return false;
+        int od = db.cpb(np,Long.MAX_VALUE);
+        return od < 0 || ((od ^ RcsAuto.caps(db,ln.msis,np,tk)) & 1) != 0;
     }
 
     /**
@@ -1421,7 +1445,7 @@ public class RcsClient {
             int cp = -1;
             if (mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
-                cp = RcsAuto.caps(ln.msis,new String[]{to},tk);
+                cp = RcsAuto.caps(db,ln.msis,new String[]{to},tk);
                 if ((cp & 4) != 0) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
             }
             if (mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
@@ -1429,8 +1453,8 @@ public class RcsClient {
                 String[] gp = gi.isEmpty() || pe.length > 1 ? RcsAuto.nums(cx,ln,pe) : RcsAuto.ros(gi,ln.msis,tk);
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
                 if (!gi.isEmpty()) db.gadd(gi,false,gp);
-                cp = RcsAuto.caps(ln.msis,gp,tk);
-                if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk),gp);
+                cp = RcsAuto.caps(db,ln.msis,gp,tk);
+                if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk,cp),gp);
             }
             if (!mg.isEmpty()) {
                 if (ur != null) return "No encrypted file-transfer channel. The attachment stays in the draft.";
@@ -1450,7 +1474,8 @@ public class RcsClient {
             String[] np = null;
             if (way == RcsAuto.Way.LOOK) {
                 np = RcsAuto.nums(cx,ln,pe);
-                if (cp < 0) cp = RcsAuto.caps(ln.msis,np,tk);
+                if (cp < 0) cp = RcsAuto.caps(db,ln.msis,np,tk);
+                if (many && !db.rgid(th).isEmpty()) cp |= 1;
                 way = RcsAuto.pick(md,fp,db.seen(th),alive(db,th,ln.msis,tk,sp),true,many,ur!=null,cp);
             }
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
@@ -1462,7 +1487,7 @@ public class RcsClient {
             }
             if (way == RcsAuto.Way.RCS) {
                 if (!id && np == null) np = RcsAuto.nums(cx,ln,pe);
-                String to = id ? ad : many ? RcsAuto.group(db,th,ln,np,tk) : np[0];
+                String to = id ? ad : many ? RcsAuto.group(db,th,ln,np,tk,md == Db.RCS ? -1 : cp) : np[0];
                 long row = db.loc(th) ? db.proxy(th,many ? to : pe[0]) : th;
                 db.ssb(row,ln.sid);
                 String res = RcsAuto.send(cx,db,th,row,ln,to,many || id,tx,ur,tk,db.replyDraft(th));
@@ -1579,7 +1604,7 @@ public class RcsClient {
             byte[] tk = areg(sp, t4.msis);
             if (tk == null || t4.msis.equals(e)) continue;
             try {
-                return RcsAuto.caps(t4.msis, new String[]{e}, tk);
+                return RcsAuto.caps(Db.one(cx), t4.msis, new String[]{e}, tk);
             } catch (IOException ex) {
                 la = ex;
             }
