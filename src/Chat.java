@@ -340,12 +340,14 @@ final class Chat {
     private static final int SENDING = 1, SENT = 2, DELIVERED = 3, READ = 4, FAILED = 5;
     static final String NOSHOW = "Can't show this message";
     private static final long SLOW = 300000L;
-    private static final String[] REACT = {cp(0x1F44D), cp(0x2764, 0xFE0F), cp(0x1F602), cp(0x1F62E), cp(0x1F622),
-            cp(0x1F621)};
-    private static final int[] FACES = {0x1F600, 0x1F603, 0x1F604, 0x1F601, 0x1F606, 0x1F605, 0x1F602, 0x1F923,
-            0x1F60A, 0x1F607, 0x1F642, 0x1F643, 0x1F609, 0x1F60C, 0x1F60D, 0x1F970, 0x1F618, 0x1F617, 0x1F619,
-            0x1F61A, 0x1F60B, 0x1F61B, 0x1F61D, 0x1F61C, 0x1F92A, 0x1F928, 0x1F9D0, 0x1F913, 0x1F60E, 0x1F929,
-            0x1F973, 0x1F60F, 0x1F612, 0x1F61E, 0x1F614, 0x1F61F, 0x1F615, 0x1F641, 0x1F623, 0x1F616};
+    private static final String[] REACT = {cp(0x2764, 0xFE0F), cp(0x1F44D), cp(0x1F44E), cp(0x1F602), cp(0x1F62E),
+            cp(0x1F622)};
+    private static final String[] FACES = {cp(0x2764, 0xFE0F), cp(0x1F44D), cp(0x1F44E), cp(0x1F62E), cp(0x1F622),
+            cp(0x1F600), cp(0x1F603), cp(0x1F604), cp(0x1F601), cp(0x1F606), cp(0x1F605), cp(0x1F602), cp(0x1F923),
+            cp(0x1F60A), cp(0x1F607), cp(0x1F642), cp(0x1F643), cp(0x1F609), cp(0x1F60C), cp(0x1F60D), cp(0x1F970),
+            cp(0x1F618), cp(0x1F617), cp(0x1F619), cp(0x1F61A), cp(0x1F60B), cp(0x1F61B), cp(0x1F61D), cp(0x1F61C),
+            cp(0x1F92A), cp(0x1F928), cp(0x1F9D0), cp(0x1F913), cp(0x1F60E), cp(0x1F929), cp(0x1F973), cp(0x1F60F),
+            cp(0x1F612), cp(0x1F61E), cp(0x1F614), cp(0x1F61F), cp(0x1F615), cp(0x1F641), cp(0x1F623), cp(0x1F616)};
 
     private final Activity ac;
     private final Host host;
@@ -1159,6 +1161,21 @@ final class Chat {
      */
     private static String cp(int... cs) {
         return new String(cs, 0, cs.length);
+    }
+
+    /**
+     * Reads the reaction bar emoji from the prefs.
+     * @param cx any context
+     * @return the 6 emoji, w/ the default for each missing / invalid slot
+     */
+    private static String[] rbar(Context cx) {
+        String[] sv = cx.getSharedPreferences(Cid.PRF, 0).getString("rbar", "").split(",", -1);
+        Paint pt = new Paint();
+        String[] rb = REACT.clone();
+        for (int n = 0; n < rb.length; n++) {
+            if (n < sv.length && !sv[n].isEmpty() && pt.hasGlyph(sv[n])) rb[n] = sv[n];
+        }
+        return rb;
     }
 
     /**
@@ -2045,7 +2062,7 @@ final class Chat {
             UiHelper.Box bx = new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.BORDER, UiHelper.GROUND, true);
             rb.setBackground(bx);
             rb.setPadding(4 * unit, 0, 4 * unit + bx.depth(), bx.depth());
-            for (String em : REACT) {
+            for (String em : rbar(ac)) {
                 boolean me = em.equals(my);
                 TextView tv = UiHelper.text(ac, em, UiHelper.TEXT, false);
                 UiHelper.size(tv, 20);
@@ -2313,9 +2330,10 @@ final class Chat {
         for (int k = 0; k < FACES.length; k++) {
             if (k % 8 == 0) {
                 rw = UiHelper.across(ac);
+                rw.setWeightSum(8);
                 cl.addView(rw, new LinearLayout.LayoutParams(-1, 40 * unit));
             }
-            String em = cp(FACES[k]);
+            String em = FACES[k];
             TextView tv = UiHelper.text(ac, em, UiHelper.TEXT, false);
             UiHelper.size(tv, 24);
             tv.setGravity(Gravity.CENTER);
