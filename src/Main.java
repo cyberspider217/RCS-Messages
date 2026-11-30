@@ -933,7 +933,7 @@ public final class Main extends Activity implements Chat.Host {
      */
     private void dsave(Uri u) {
         Context ap = getApplicationContext();
-        run("Generate dump", () -> {
+        run("Save a bug report", () -> {
             try (java.io.OutputStream os = getContentResolver().openOutputStream(u)) {
                 if (os == null) throw new IOException("no stream for " + u);
                 Info.dump(ap, os, Info.text(ap));
@@ -1896,6 +1896,13 @@ public final class Main extends Activity implements Chat.Host {
         }));
         if (adv) bd.addView(UiHelper.row(this, "Advanced options", null,
                 UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), () -> advanced(sect)));
+        bd.addView(UiHelper.divider(this));
+        bd.addView(UiHelper.row(this, "Save a bug report", null, null, () -> {
+            Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/zip")
+                    .putExtra(Intent.EXTRA_TITLE, "messages-dump-" + System.currentTimeMillis() / 1000L + ".zip");
+            startActivityForResult(it, DUMP);
+        }));
         cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(SETTINGS, cl);
         lines(sims);
@@ -2482,12 +2489,6 @@ public final class Main extends Activity implements Chat.Host {
                 chip("Publish packages", "mlsup", null), chip("Claim packages", "mlscl", pn),
                 chip("Send MLS test", "mlsgo", pn));
         grp(bd, "Details", UiHelper.chip(this, "Advanced info", UiHelper.RAISED, UiHelper.BORDER, this::info),
-                UiHelper.chip(this, "Generate dump", UiHelper.RAISED, UiHelper.BORDER, () -> {
-                    Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("application/zip")
-                            .putExtra(Intent.EXTRA_TITLE, "messages-dump-" + System.currentTimeMillis() / 1000L + ".zip");
-                    startActivityForResult(it, DUMP);
-                }),
                 UiHelper.chip(this, "Technical details", UiHelper.RAISED, UiHelper.BORDER,
                 () -> run("Technical details", () -> RcsClient.state(getApplicationContext()))), chip("Restore a token", "seed", null));
         java.util.List<android.telephony.SubscriptionInfo> sl = getSystemService(SubscriptionManager.class).getActiveSubscriptionInfoList();
