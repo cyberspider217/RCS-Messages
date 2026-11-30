@@ -11,6 +11,7 @@ import android.companion.AssociationInfo;
 import android.companion.AssociationRequest;
 import android.companion.CompanionDeviceManager;
 import android.content.BroadcastReceiver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
@@ -29,6 +30,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.BlockedNumberContract;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.telephony.PhoneNumberUtils;
@@ -1439,15 +1441,22 @@ public final class Main extends Activity implements Chat.Host {
         String[] pe = (String[]) tg[1];
         boolean one = pe.length == 1 && ((Integer) tg[3] & 1) != 0;
         work.execute(() -> {
-            boolean ac = false;
+            boolean ac = false, bk = false;
             try {
                 ac = one && !(has(android.Manifest.permission.READ_CONTACTS) && Contacts.name(this, pe[0]) != null);
             } catch (IllegalStateException ex) {
                 hd.post(() -> notice("error reading contact " + pe[0] + ": " + ex));
             }
-            final boolean ac2 = ac;
+            if (one) {
+                try {
+                    bk = BlockedNumberContract.isBlocked(this, pe[0]);
+                } catch (SecurityException ex) {
+                    hd.post(() -> notice("error reading block state of " + pe[0] + ": " + ex));
+                }
+            }
+            final boolean ac2 = ac, bk2 = bk;
             hd.post(() -> {
-                if (!isDestroyed() && vw == INBOX) hmenu(t, ac2);
+                if (!isDestroyed() && vw == INBOX) hmenu(t, ac2, bk2);
             });
         });
     }
@@ -1456,8 +1465,9 @@ public final class Main extends Activity implements Chat.Host {
      * Opens the chat menu at the row of a chat.
      * @param t  the thread id
      * @param ac true to offer Add contact
+     * @param bk true when the number of a 1:1 chat is blocked
      */
-    private void hmenu(long t, boolean ac) {
+    private void hmenu(long t, boolean ac, boolean bk) {
         View rw = rfind(t);
         if (rw == null) return;
         Object[] tg = (Object[]) rw.getTag();
@@ -1479,6 +1489,7 @@ public final class Main extends Activity implements Chat.Host {
             to.addAll(Arrays.asList(pe));
             newChat();
         });
+        if (pe.length == 1 && (kd & 1) != 0) m.put(bk ? "Unblock" : "Block", () -> blk(pe[0], (String) ((Object[]) tg[5])[1], !bk, true));
         m.put("Details", () -> {
             dfr = INBOX;
             details(t);
@@ -1525,6 +1536,45 @@ public final class Main extends Activity implements Chat.Host {
             }
             hd.post(this::reload);
         }, "jj-del").start());
+    }
+
+    /**
+     * Blocks / unblocks a number on a worker.
+     * @param n  the number
+     * @param nm the chat name, for the notice
+     * @param on true to block
+     * @param un true to show a notice w/ Undo after the change
+     */
+    private void blk(String n, String nm, boolean on, boolean un) {
+        work.execute(() -> {
+            try {
+                bset(n, on);
+                if (un) hd.post(() -> {
+                    if (!isDestroyed()) UiHelper.notice(notes, (on ? "Blocked " : "Unblocked ") + nm, "Undo",
+                            () -> blk(n, nm, !on, false), "Close");
+                });
+            } catch (SecurityException | IllegalArgumentException ex) {
+                hd.post(() -> notice("error " + (on ? "blocking " : "unblocking ") + nm + ": " + ex));
+            }
+        });
+    }
+
+    /**
+     * Writes the block state of a number to the system block list.
+     * @param n  the number
+     * @param on true to block
+     * @throws SecurityException        when the system refuses the write, as it does for an app
+     *         that is not the default SMS app / a user that can't block numbers
+     * @throws IllegalArgumentException when the block list provider is missing / refuses the number
+     */
+    private void bset(String n, boolean on) {
+        if (!on) {
+            BlockedNumberContract.unblock(this, n);
+            return;
+        }
+        ContentValues cv = new ContentValues();
+        cv.put(BlockedNumberContract.BlockedNumbers.COLUMN_ORIGINAL_NUMBER, n);
+        getContentResolver().insert(BlockedNumberContract.BlockedNumbers.CONTENT_URI, cv);
     }
 
     /** Builds the inbox rows again from the last read list. */
