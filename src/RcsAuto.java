@@ -126,7 +126,7 @@ final class RcsAuto {
         if (!(ex instanceof RcsClient.RegFail)) return ex instanceof IOException ? 1 : 0;
         RcsClient.RegFail rf = (RcsClient.RegFail) ex;
         int tc = rf.tachyon;
-        if (tc == 4 || tc == 5 || tc == 10 || tc == 39) return 2;
+        if (tc == 4 || tc == 5 || tc == 11 || tc == 39) return 2;
         if (tc == 32 || tc >= 34 && tc <= 37 || tc == 40 || tc == 47) return 0;
         int gr = rf.grpc;
         return gr == 3 || gr >= 5 && gr <= 7 || gr == 11 || gr == 15 || gr == 16 ? 0 : 1;
