@@ -1068,8 +1068,7 @@ public class RcsClient {
     }
 
     /**
-     * Reads one registration result.
-     * Field 8 carries the second public key, which marks encrypted rcs.
+     * Reads a registration result.
      * @param b4 the result bytes
      * @param ad the address this result must name
      * @return the capability bit set, 0 when the result names another address
@@ -1083,7 +1082,6 @@ public class RcsClient {
             r4.next();
             if (r4.fld == 1 && r4.wt == 2) {
                 hit = ad.equals(idn(r4.blob()));
-                o4 |= 1;
             } else if (r4.fld == 8 && r4.wt == 2) {
                 r4.blob();
                 o4 |= 2;
@@ -1099,7 +1097,7 @@ public class RcsClient {
     /**
      * Reads one instance record and scans its feature tags.
      * @param b4 the instance bytes
-     * @return 4 when any tag names mls, else 0
+     * @return the capability bits from the tags
      * @throws IOException when the body does not decode
      */
     static int wkb(byte[] b4) throws IOException {
@@ -1117,24 +1115,27 @@ public class RcsClient {
     }
 
     /**
-     * Reads one feature tag name.
+     * Reads a feature tag.
      * @param b4 the tag bytes
-     * @return 4 when the name holds mls, else 0
+     * @return 1 for an rcs chat / file transfer iari tag, 4 for an mls tag, else 0
      * @throws IOException when the body does not decode
      */
     static int umb(byte[] b4) throws IOException {
+        String nm = "", vl = "";
         Pbr r4 = new Pbr(b4);
         while (r4.more()) {
             r4.next();
             if (r4.fld == 1 && r4.wt == 2) {
-                if (uon(r4.blob()).contains("mls")) {
-                    return 4;
-                }
+                nm = uon(r4.blob());
+            } else if (r4.fld == 2 && r4.wt == 2) {
+                vl = uon(r4.blob());
             } else {
                 r4.skip();
             }
         }
-        return 0;
+        int o4 = nm.contains("mls") ? 4 : 0;
+        if (nm.equals("+g.3gpp.iari-ref") && (vl.contains("iari.rcse.im") || vl.contains("iari.rcs.fthttp"))) o4 |= 1;
+        return o4;
     }
 
     /**
