@@ -106,9 +106,14 @@ public final class Shared extends ContentProvider {
      * @throws SecurityException when the app has no grant for the uri
      */
     static String displayName(Context cx, Uri ur) {
-        try (Cursor cr = cx.getContentResolver().query(ur, new String[]{OpenableColumns.DISPLAY_NAME},
-                null, null, null)) {
-            if (cr != null && cr.moveToFirst() && !cr.isNull(0)) return cr.getString(0);
+        boolean mm = "mms".equals(ur.getAuthority());
+        try (Cursor cr = cx.getContentResolver().query(ur, mm ? new String[]{"name", "cl"}
+                : new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cr != null && cr.moveToFirst()) {
+                for (int n4 = 0; n4 < cr.getColumnCount(); n4++) {
+                    if (!cr.isNull(n4) && !cr.getString(n4).isEmpty()) return cr.getString(n4);
+                }
+            }
         }
         String ls = ur.getLastPathSegment();
         return ls == null ? ur.toString() : ls;

@@ -1093,6 +1093,19 @@ final class Db extends SQLiteOpenHelper {
      */
     java.util.Map<Long, String> mtxs(java.util.Collection<Long> ids) {
         java.util.HashMap<Long, String> m4 = new java.util.HashMap<>();
+        mpq(ids, c4 -> {
+            if ("text/plain".equals(c4.getString(2))) m4.merge(Long.valueOf(c4.getLong(1)), Cid.nz(c4.getString(3)), String::concat);
+        });
+        return m4;
+    }
+
+    /**
+     * Reads the part rows of a set of multimedia messages, in part order.
+     * @param ids the provider row ids of the messages
+     * @param rd  gets each row, w/ the columns _id, mid, ct, and text
+     * @throws SecurityException when the provider denies the read
+     */
+    private void mpq(java.util.Collection<Long> ids, java.util.function.Consumer<Cursor> rd) {
         ArrayList<Long> ls = new ArrayList<>(ids);
         for (int of = 0; of < ls.size(); of += 400) {
             java.util.List<Long> pt = ls.subList(of, Math.min(ls.size(), of + 400));
@@ -1104,18 +1117,14 @@ final class Db extends SQLiteOpenHelper {
             }
             sb.append(')');
             Cursor c4 = cx.getContentResolver().query(Uri.parse("content://mms/part"),
-                    new String[]{"mid", "ct", "text"}, sb.toString(), args, null);
+                    new String[]{"_id", "mid", "ct", "text"}, sb.toString(), args, null);
             if (c4 == null) continue;
             try {
-                while (c4.moveToNext()) {
-                    if (!"text/plain".equals(c4.getString(1))) continue;
-                    m4.merge(Long.valueOf(c4.getLong(0)), Cid.nz(c4.getString(2)), String::concat);
-                }
+                while (c4.moveToNext()) rd.accept(c4);
             } finally {
                 c4.close();
             }
         }
-        return m4;
     }
 
     /**
@@ -1364,7 +1373,13 @@ final class Db extends SQLiteOpenHelper {
             if ((Integer) o4[8] == 1) mi.add((Long) o4[1]);
         }
         java.util.Map<String, String> kv = kvs(ks);
-        java.util.Map<Long, String> tx = mtxs(mi);
+        java.util.HashMap<Long, String> tx = new java.util.HashMap<>(), pu = new java.util.HashMap<>();
+        mpq(mi, c4 -> {
+            String ct = Cid.nz(c4.getString(2));
+            Long mid = Long.valueOf(c4.getLong(1));
+            if (ct.equals("text/plain")) tx.merge(mid, Cid.nz(c4.getString(3)), String::concat);
+            else if (!ct.equals("application/smil")) pu.putIfAbsent(mid, "content://mms/part/" + c4.getLong(0));
+        });
         ArrayList<Object[]> rs = new ArrayList<>();
         for (Object[] o4 : pr) {
             String rk = (String) o4[0];
@@ -1382,6 +1397,7 @@ final class Db extends SQLiteOpenHelper {
                 boolean mm = sr == 1;
                 row = mext(mrow(id, dr, mm ? Cid.nz(tx.get(id)) : (String) o4[3], ts, Cid.nz(kv.get(rk)),
                         mm ? WMMS : WSMS, Cid.nz(kv.get("w:" + rk)), bs), rk, rd, kv);
+                if (mm && row[6] == null) row[6] = pu.get(id);
                 if (mm && dr == 0 && gp) row[9] = mfrom(id, gi);
             }
             rs.add(row);

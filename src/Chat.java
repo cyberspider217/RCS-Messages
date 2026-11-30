@@ -22,6 +22,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
 import android.graphics.Paint;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -358,13 +359,14 @@ final class Chat {
     private final LruCache<String, Att> atts = new LruCache<String, Att>(
             (int) Math.min(Integer.MAX_VALUE, Runtime.getRuntime().maxMemory() / 8)) {
         /**
-         * Sizes an entry by its bitmap bytes.
+         * Sizes an entry by its picture bytes.
          * @param ck the cache key
          * @param at the entry
-         * @return the bitmap byte count, or 1 for an entry w/ no bitmap
+         * @return the bitmap byte count (three frame buffers for an animation), or 1 for an entry w/ no picture
          */
         @Override
         protected int sizeOf(String ck, Att at) {
+            if (at.an != null) return at.an.getIntrinsicWidth() * at.an.getIntrinsicHeight() * 12;
             return at.image == null ? 1 : at.image.getAllocationByteCount();
         }
     };
@@ -1677,8 +1679,8 @@ final class Chat {
     private void fillAtt(FrameLayout bx, Msg mg, Att at, boolean stk) {
         bx.setMinimumWidth(0);
         bx.setMinimumHeight(0);
-        if (at.image != null) {
-            View im = sharp(ac, at.image, at.max);
+        View im = pic(at, true);
+        if (im != null) {
             bx.addView(im, new FrameLayout.LayoutParams(im.getLayoutParams().width, im.getLayoutParams().height));
             bx.setContentDescription(stk ? "Sticker" : "Photo " + at.name);
             return;
@@ -2199,7 +2201,9 @@ final class Chat {
             FrameLayout fr = new FrameLayout(ac);
             String us = attach;
             att(us, 40, at -> {
-                if (us.equals(attach)) fr.addView(at.image != null ? sharp(ac, at.image, 40) : fileTile(at));
+                if (!us.equals(attach)) return;
+                View im = pic(at, true);
+                fr.addView(im != null ? im : fileTile(at));
             });
             bars.addView(strip(fr, "Remove attachment", () -> {
                 attach = null;
@@ -2489,7 +2493,8 @@ final class Chat {
             return;
         }
         att(us, max, at -> {
-            View vw = at.image != null ? sharp(ac, at.image, max) : UiHelper.glyphView(ac, "file", UiHelper.TEXT, 1);
+            View vw = pic(at, false);
+            if (vw == null) vw = UiHelper.glyphView(ac, "file", UiHelper.TEXT, 1);
             int wd = vw.getLayoutParams().width, ht = vw.getLayoutParams().height;
             fr.addView(vw, new FrameLayout.LayoutParams(wd, ht, Gravity.CENTER));
         });
@@ -3127,11 +3132,20 @@ final class Chat {
      * @throws IOException when the image does not decode
      */
     static Bitmap decode(Context cx, Uri ur, int max) throws IOException {
-        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(cx.getContentResolver(), ur), (dc, inf, src) -> {
-            dc.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-            int wd = inf.getSize().getWidth(), ht = inf.getSize().getHeight(), lg = Math.max(wd, ht);
-            if (lg > max) dc.setTargetSize(Math.max(1, wd * max / lg), Math.max(1, ht * max / lg));
-        });
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(cx.getContentResolver(), ur),
+                (dc, inf, src) -> fit(dc, inf, max));
+    }
+
+    /**
+     * Sets up a software decode that fits max.
+     * @param dc  the decoder
+     * @param inf the image info
+     * @param max the longest side, in pixels
+     */
+    private static void fit(ImageDecoder dc, ImageDecoder.ImageInfo inf, int max) {
+        dc.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        int wd = inf.getSize().getWidth(), ht = inf.getSize().getHeight(), lg = Math.max(wd, ht);
+        if (lg > max) dc.setTargetSize(Math.max(1, wd * max / lg), Math.max(1, ht * max / lg));
     }
 
     /**
@@ -3262,6 +3276,25 @@ final class Chat {
         }
     }
 
+    /**
+     * Builds the picture view of an attachment.
+     * @param at  what the file holds
+     * @param run true to start an animation, false to show its first frame
+     * @return the view w/ its layout params set, or null when {@code at} holds no picture
+     */
+    private View pic(Att at, boolean run) {
+        if (at.image != null) return sharp(ac, at.image, at.max);
+        if (at.an == null) return null;
+        int wd = at.an.getIntrinsicWidth(), ht = at.an.getIntrinsicHeight();
+        int sc = unit * Math.max(1, at.max / Math.max(wd, ht));
+        View vw = new View(ac);
+        vw.setBackground(at.an);
+        vw.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        vw.setLayoutParams(new ViewGroup.LayoutParams(wd * sc, ht * sc));
+        if (run) at.an.start();
+        return vw;
+    }
+
     /** One row of the thread cursor. */
     private static final class Msg {
         final boolean mine, unread;
@@ -3309,6 +3342,7 @@ final class Chat {
     /** What one attachment holds: a picture, a voice length or a file name. */
     private static final class Att {
         Bitmap image;
+        AnimatedImageDrawable an;
         String type = "application/octet-stream", name = "File", error;
         long length = -1;
         int max;
@@ -3326,7 +3360,17 @@ final class Chat {
             name = Shared.displayName(cx, ur);
             String ty = cx.getContentResolver().getType(ur);
             type = ty == null ? Shared.type(name) : ty;
-            if (type.startsWith("image/")) {
+            String lt = type.toLowerCase(Locale.ROOT);
+            if (lt.equals("image/gif") || lt.equals("image/webp")) {
+                Drawable dw = ImageDecoder.decodeDrawable(ImageDecoder.createSource(cx.getContentResolver(), ur),
+                        (dc, inf, src) -> fit(dc, inf, max));
+                if (dw instanceof AnimatedImageDrawable) {
+                    an = (AnimatedImageDrawable) dw;
+                    an.setFilterBitmap(false);
+                } else {
+                    image = ((BitmapDrawable) dw).getBitmap();
+                }
+            } else if (type.startsWith("image/")) {
                 image = decode(cx, ur, max);
             } else if (type.startsWith("audio/")) {
                 try (MediaMetadataRetriever mr = new MediaMetadataRetriever()) {
