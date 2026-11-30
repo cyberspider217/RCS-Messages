@@ -806,9 +806,7 @@ public class RcsClient {
         int gs = Tgm.gst(r4);
         if (r4.code != 200 || gs != 0) {
             int tc = tce(r4);
-            throw new RegFail(mth + " HTTP " + r4.code + ", gRPC " + gs + ", "
-                    + Cid.nz(r4.hd("grpc-message")) + (tc < 0 ? "" : ", TachyonError " + tc),
-                    r4.code, gs, tc);
+            throw new RegFail(mth + " HTTP " + r4.code + ", gRPC " + gs + Tgm.xtr(r4), r4.code, gs, tc);
         }
         return Tgm.dfr5(r4.body);
     }

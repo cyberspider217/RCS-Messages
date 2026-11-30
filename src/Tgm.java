@@ -578,10 +578,7 @@ final class Tgm {
         int g4 = gst(r4);
         if (r4.code != 200 || g4 != 0) {
             int tc = RcsClient.tce(r4);
-            int me = mle(r4);
-            throw new RcsClient.RegFail(mth + " HTTP " + r4.code + ", gRPC " + g4 + ", "
-                    + Cid.nz(r4.hd("grpc-message")) + (tc < 0 ? "" : ", TachyonError " + tc)
-                    + (me < 0 ? "" : ", MlsError " + me), r4.code, g4, tc);
+            throw new RcsClient.RegFail(mth + " HTTP " + r4.code + ", gRPC " + g4 + xtr(r4), r4.code, g4, tc);
         }
         return dfr5(r4.body);
     }
@@ -2508,8 +2505,264 @@ final class Tgm {
      * @return the error text
      */
     static String why(String mth, Http.Rsp r4) {
-        String gm = Cid.nz(r4.hd("grpc-message"));
-        return mth + ": HTTP " + r4.code + ", gRPC " + gst(r4) + (gm.isEmpty() ? "" : ", " + gm);
+        return mth + ": HTTP " + r4.code + ", gRPC " + gst(r4) + xtr(r4);
+    }
+
+    private static final String VB = "google.internal.communications.instantmessaging.v1.";
+    private static final java.util.regex.Pattern GP = java.util.regex.Pattern.compile("(?:gRPC|grpc-status) (-?\\d{1,9})");
+    private static final java.util.regex.Pattern TP = java.util.regex.Pattern.compile("TachyonError (\\d{1,9})");
+    private static final java.util.regex.Pattern MP = java.util.regex.Pattern.compile("MlsError (\\d{1,9})");
+    private static final java.util.regex.Pattern HP = java.util.regex.Pattern.compile("HTTP (\\d{1,9})");
+    private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration failed \\d+ times for .*, next try in (\\d+) s");
+    private static final java.util.regex.Pattern XP = java.util.regex.Pattern.compile("^[A-Za-z0-9_.$]+(?:Exception|Error)(?::.*)?$", java.util.regex.Pattern.DOTALL);
+    private static final String[] GN = {"Done", "Cancelled", "Unknown error", "Request refused as invalid", "Timed out",
+        "Not found", "Already exists", "Not allowed", "Limit reached", "Not ready for this request",
+        "Interrupted, try again", "Value out of range", "Not supported", "Google server error",
+        "Service unavailable", "Data lost", "Not signed in"};
+
+    /**
+     * Reads the Show raw errors switch.
+     * @param cx any context
+     * @return true when error text should carry the raw text after the friendly name
+     */
+    static boolean raw(android.content.Context cx) {
+        return cx.getSharedPreferences(Cid.PRF, 0).getBoolean("rawerr", false);
+    }
+
+    /**
+     * Reads the grpc-message header of an answer and undoes its percent escapes.
+     * @param r4 the answer
+     * @return the message, an empty string when the header is absent, a bad escape stays as it came
+     */
+    static String gmsg(Http.Rsp r4) {
+        byte[] s4 = Cid.nz(r4.hd("grpc-message")).getBytes(StandardCharsets.ISO_8859_1);
+        ByteArrayOutputStream o4 = new ByteArrayOutputStream();
+        int n4 = 0;
+        while (n4 < s4.length) {
+            int hi = n4 + 2 < s4.length && s4[n4] == '%' ? Character.digit(s4[n4 + 1], 16) : -1;
+            int lo = hi < 0 ? -1 : Character.digit(s4[n4 + 2], 16);
+            if (lo < 0) {
+                o4.write(s4[n4]);
+                n4++;
+            } else {
+                o4.write(hi << 4 | lo);
+                n4 += 3;
+            }
+        }
+        return new String(o4.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads the grpc-status-details-bin trailer, a google.rpc.Status, of an answer.
+     * @param r4 the answer
+     * @return the status message at index 0 and the reason of the first ErrorInfo at index 1, each empty when absent
+     * @throws IOException when the trailer doesn't parse
+     * @throws IllegalArgumentException when the trailer isn't base64
+     */
+    static String[] gdet(Http.Rsp r4) throws IOException {
+        String v4 = Cid.nz(r4.hd("grpc-status-details-bin")).trim();
+        String[] o4 = {"", ""};
+        if (v4.isEmpty()) return o4;
+        Pbr p5 = new Pbr(Base64.decode(v4 + "===".substring(0, (4 - v4.length() % 4) % 4), Base64.DEFAULT));
+        while (p5.more()) {
+            p5.next();
+            if (p5.fld == 2 && p5.wt == 2) {
+                o4[0] = new String(p5.blob(), StandardCharsets.UTF_8);
+            } else if (p5.fld == 3 && p5.wt == 2) {
+                byte[] a4 = p5.blob();
+                byte[] ty = fld(a4, 1);
+                byte[] vl = fld(a4, 2);
+                byte[] rs = ty == null || vl == null || !new String(ty, StandardCharsets.UTF_8).endsWith("google.rpc.ErrorInfo") ? null : fld(vl, 1);
+                if (rs != null && o4[1].isEmpty()) o4[1] = new String(rs, StandardCharsets.UTF_8);
+            } else {
+                p5.skip();
+            }
+        }
+        return o4;
+    }
+
+    /**
+     * Builds the raw error tail of an answer: the server message, the TachyonError, the MlsError, and the status details.
+     * @param r4 the answer
+     * @return text that starts with a comma and a space, empty when the answer has none of them
+     */
+    static String xtr(Http.Rsp r4) {
+        StringBuilder b5 = new StringBuilder();
+        String gm = gmsg(r4);
+        if (!gm.isEmpty()) b5.append(", ").append(gm);
+        try {
+            int tc = RcsClient.tce(r4);
+            if (tc >= 0) b5.append(", TachyonError ").append(tc);
+        } catch (IOException | IllegalArgumentException e4) {
+            b5.append(", TachyonError undecoded: ").append(r4.hd(VB + "tachyonerror-bin"));
+        }
+        try {
+            int me = mle(r4);
+            if (me >= 0) b5.append(", MlsError ").append(me);
+        } catch (IOException | IllegalArgumentException e4) {
+            b5.append(", MlsError undecoded: ").append(r4.hd(VB + "mlserror-bin"));
+        }
+        try {
+            String[] d4 = gdet(r4);
+            if (!d4[0].isEmpty() && !d4[0].equals(gm)) b5.append(", details: ").append(d4[0]);
+            if (!d4[1].isEmpty()) b5.append(", ErrorInfo ").append(d4[1]);
+        } catch (IOException | IllegalArgumentException e4) {
+            b5.append(", details undecoded: ").append(r4.hd("grpc-status-details-bin"));
+        }
+        return b5.toString();
+    }
+
+    /**
+     * Names a TachyonError.
+     * @param n4 the wire number
+     * @return the friendly name
+     */
+    static String tcn(int n4) {
+        switch (n4) {
+            case 2: return "Encryption keys used up";
+            case 3: return "Invalid phone number";
+            case 4: return "Not registered";
+            case 5: return "Registration not accepted";
+            case 6: return "Group member not found";
+            case 7: return "Number linked to another Google account";
+            case 9: return "Google account not found";
+            case 10: return "Google account needed";
+            case 11: return "Sender not signed in";
+            case 12: return "Recipient not found";
+            case 13: return "Google account has no primary email";
+            case 14: return "Google account mismatch";
+            case 15: return "Recipient device not paired";
+            case 16: return "One number per Google account";
+            case 17: return "Too many contact actions";
+            case 18: return "Contact source missing";
+            case 19: return "Contact source not found";
+            case 20: return "Google email mismatch";
+            case 21: return "Several Google accounts found";
+            case 22: return "Unregister partly failed";
+            case 23: return "User ID not tied to this registration";
+            case 24: return "Account restricted (Unicorn)";
+            case 25: return "Google account downgraded";
+            case 26: return "Too many changes in one request";
+            case 27: return "Account restricted (Dasher)";
+            case 28: return "Can't add a blocker to a group";
+            case 29: return "Recipient not registered";
+            case 30: return "Silent sign-in: number not found";
+            case 31: return "Silent sign-in conflict";
+            case 32: return "Identity proof rejected";
+            case 33: return "Can't join group without a contact";
+            case 34: return "RCS setup must be redone";
+            case 35: return "Group not found";
+            case 36: return "Not a member of this group";
+            case 37: return "Group admin only";
+            case 38: return "Automatic sign-in restricted";
+            case 39: return "Register again";
+            case 40: return "Recipient doesn't use RCS";
+            case 41: return "Number can't be added, not eligible";
+            case 42: return "Number can't be added, synced";
+            case 43: return "Number can't be added, reachable";
+            case 44: return "Echo of your message failed";
+            case 45: return "Group encryption keys missing";
+            case 46: return "New group action paused";
+            case 47: return "Push token missing";
+            case 48: return "Google Play services token missing";
+            default: return "Unknown code " + n4;
+        }
+    }
+
+    /**
+     * Names an MlsError.
+     * @param n4 the wire number
+     * @return the friendly name, or null when the number has none
+     */
+    static String mln(int n4) {
+        switch (n4) {
+            case 0: return "Unknown group encryption error";
+            case 1: return "Group encryption era is out of date";
+            case 2: return "Group encryption epoch is out of date";
+            case 3: return "Group epoch check failed";
+            case 4: return "Group credential expired";
+            case 5: return "Group state out of sync";
+            case 6: return "Group update unreadable";
+            case 7: return "Group update check failed";
+            case 8: return "Group change pending";
+            case 9: return "Temporary group encryption error";
+            case 10: return "Group encryption not available";
+            case 11: return "Group update invalid";
+            case 13: return "Group encryption input invalid";
+            case 14: return "Group encryption already ended";
+            case 15: return "Group control message missing";
+            case 16: return "Group encryption state not found";
+            case 17: return "Group era limit reached";
+            case 18: return "Group epoch limit reached";
+            default: return null;
+        }
+    }
+
+    /**
+     * Picks the friendly name for a set of error codes.
+     * @param gs the gRPC status, or -1 for none
+     * @param tc the TachyonError number, or -1 for none
+     * @param me the MlsError number, or -1 for none
+     * @param th true when the status details carry the reason SERVER_THROTTLED
+     * @param ht the HTTP code
+     * @return the friendly name
+     */
+    static String fnm(int gs, int tc, int me, boolean th, int ht) {
+        String mn = me < 0 ? null : mln(me);
+        if (mn != null) return mn;
+        if (tc > 1) return tcn(tc);
+        int g4 = gs < 0 && ht != 200 ? RcsAuto.hgs(ht) : gs;
+        if (g4 == 8) return th ? "Rate limited by Google" : "Limit reached";
+        return g4 < 0 ? "No answer from the service" : g4 < GN.length ? GN[g4] : "Unknown code " + g4;
+    }
+
+    /**
+     * Names the call that an error text came from.
+     * @param rw the raw error text
+     * @return a label that ends with a colon and a space, empty when the text has no known call
+     */
+    static String lab(String rw) {
+        if (rw.startsWith("pull ")) return "Check for new messages failed: ";
+        if (rw.startsWith("RegisterRefresh")) return "Renew failed: ";
+        if (rw.startsWith("Register")) return "Register failed: ";
+        if (rw.startsWith("Verify")) return "Verify failed: ";
+        if (rw.startsWith("Unregister")) return "Unregister failed: ";
+        return "";
+    }
+
+    /**
+     * Turns a raw error text into friendly text, and appends the raw text in parentheses when the switch is on.
+     * @param cx any context
+     * @param rw the raw error text
+     * @return the friendly text, or {@code rw} as it is when the text has no known form
+     */
+    static String fe(android.content.Context cx, String rw) {
+        java.util.regex.Matcher g4 = GP.matcher(rw);
+        java.util.regex.Matcher a4 = AP.matcher(rw);
+        String fr;
+        if (g4.find()) {
+            java.util.regex.Matcher t4 = TP.matcher(rw);
+            java.util.regex.Matcher m4 = MP.matcher(rw);
+            java.util.regex.Matcher h4 = HP.matcher(rw);
+            fr = lab(rw) + fnm(Integer.parseInt(g4.group(1)), t4.find() ? Integer.parseInt(t4.group(1)) : -1,
+                    m4.find() ? Integer.parseInt(m4.group(1)) : -1, rw.contains("ErrorInfo SERVER_THROTTLED"),
+                    h4.find() ? Integer.parseInt(h4.group(1)) : 200);
+        } else if (rw.contains("no verification code arrived")) {
+            fr = "No verification code arrived";
+        } else if (a4.find()) {
+            fr = "Setup retry in " + a4.group(1) + " s";
+        } else if (rw.contains("Register needs the acs rcs token")) {
+            fr = "RCS setup returned no token";
+        } else if (rw.contains("refresh failed")) {
+            fr = "Renew failed";
+        } else if (rw.contains("rst_stream") || rw.contains("goaway")) {
+            fr = "Connection problem";
+        } else if (XP.matcher(rw).matches()) {
+            fr = rw.contains("UnknownHostException") || rw.contains("SocketTimeoutException") ? "No connection" : "Unexpected error";
+        } else {
+            return rw;
+        }
+        return raw(cx) ? fr + " (" + rw + ")" : fr;
     }
 
     /** Hears a change of who types in one thread. */
