@@ -452,7 +452,7 @@ public class RcsClient {
      * Reads the credential for the current app scope, w/ no Register (RcsKeep renews registrations).
      * @param cx any context
      * @return the credential bytes for the header field 6
-     * @throws IOException when the Bugle scope has no live token / the ACS token read fails
+     * @throws IOException when the current scope has no live token
      */
     static byte[] tok(Context cx) throws IOException {
         if (Tgm.APP.equals(Tgm.RAP)) {
@@ -461,7 +461,7 @@ public class RcsClient {
                 p("tok: using the stored app RCS registration token, " + r4.length + " bytes");
                 return r4;
             }
-            return rtb(cx, tms(cx, Tgm.MS));
+            throw new IOException("no live RCS token for " + Tgm.MS + ", a keep pass renews it");
         }
         byte[] b4 = Tgm.ctok(cx);
         if (b4 == null) {
@@ -533,46 +533,6 @@ public class RcsClient {
                 throw e5;
             }
         }
-    }
-
-    /**
-     * Reads the Tachyon credential of app RCS out of the live autoconfiguration answer.
-     * Cfg.AKEY names the ACS value XGOOGLE/ReducedFraming/AuthToken, and that value is a
-     * base64url wrapper whose field 1 holds the credential bytes. A Tachyon header carries the
-     * inner bytes in field 6, so the wrapper itself never goes on the wire.
-     * @param cx the app context
-     * @param t4 the selected line
-     * @return the inner credential bytes for the header field 6
-     * @throws IOException when the ACS back-off still waits / autoconfiguration returns no token / the token holds no field 1
-     */
-    static byte[] rtb(Context cx, Tel t4) throws IOException {
-        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
-        String s6 = sp.getString(Tgm.ck("acs_rtk", t4.msis, Tgm.APP), "");
-        if (!s6.isEmpty() && sp.getLong(Tgm.ck("acs_rtx", t4.msis, Tgm.APP), 0L) - 600L > System.currentTimeMillis() / 1000L) {
-            return Base64.decode(s6, Base64.NO_WRAP);
-        }
-        Cfg c6 = pacs(cx, t4);
-        String a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
-        if (a6.isEmpty()) {
-            throw new IOException("no acs rcs token for " + t4.msis
-                    + ", autoconfiguration returned none");
-        }
-        byte[] w4 = Base64.decode(a6, 11);
-        byte[] n4 = Tgm.fld(w4, 1);
-        if (n4 == null) {
-            throw new IOException("the acs rcs token holds no field 1, " + w4.length + " bytes");
-        }
-        p("rtb: acs rcs token " + w4.length + " bytes, inner " + n4.length);
-        String v6 = c6 == null ? null : c6.pick(Cfg.WKEY);
-        if (v6 == null || v6.trim().isEmpty()) {
-            p("rtb: the configuration names no validity, so sends cannot reuse this token");
-        } else {
-            cx.getSharedPreferences(Cid.PRF, 0).edit()
-                    .putString(Tgm.ck("acs_rtk", t4.msis, Tgm.APP), Base64.encodeToString(n4, Base64.NO_WRAP))
-                    .putLong(Tgm.ck("acs_rtx", t4.msis, Tgm.APP), System.currentTimeMillis() / 1000L + pl(v6, 0L))
-                    .commit();
-        }
-        return n4;
     }
 
     /**
@@ -673,21 +633,50 @@ public class RcsClient {
      * @param cx the app context
      * @param g4 the client of the line
      * @param t4 the line
-     * @param id the Id app, Tgm.BAP or Tgm.APP
+     * @param id  the Id app, Tgm.BAP or Tgm.APP
+     * @param frc true to skip the Register back-off gate
      * @return the new token bytes
      * @throws IOException when the refresh and the Register that followed both fail
      */
-    static synchronized byte[] rrg(Context cx, Tgm g4, Tel t4, String id) throws IOException {
+    static synchronized byte[] rrg(Context cx, Tgm g4, Tel t4, String id, boolean frc) throws IOException {
         String ap = Tgm.RAP;
         String ip = Tgm.RIP;
         Tgm.RAP = Tgm.APP;
         Tgm.RIP = id;
         try {
-            return rfo(cx, g4, t4);
+            return rfo(cx, g4, t4, frc);
         } finally {
             Tgm.RAP = ap;
             Tgm.RIP = ip;
         }
+    }
+
+    /**
+     * Drops the dead RCS token of a line after gRPC 16 and signs in again, skipping the back-off (Bugle does the same in dhbk).
+     * @param cx any context
+     * @param t4 the line
+     * @return the new RCS token bytes
+     * @throws IOException when the sign-in fails / no live token got stored
+     */
+    static synchronized byte[] r16(Context cx, Tel t4) throws IOException {
+        String ms = t4.msis;
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        sp.edit().putLong(Tgm.ck("reg_exp", ms, Tgm.APP), 0L)
+                .remove(Tgm.ck("acs_rtk", ms, Tgm.APP)).remove(Tgm.ck("acs_rtx", ms, Tgm.APP))
+                .remove(Tgm.ck("reg_try", ms, Tgm.APP)).remove(Tgm.ck("reg_n", ms, Tgm.APP))
+                .remove("acs_try:" + ms).remove("acs_n:" + ms).commit();
+        String om = Tgm.MS;
+        try {
+            p("r16: " + ms + " got gRPC 16, signing in to RCS again");
+            rrg(cx, tg(cx, t4), t4, Tgm.APP, true);
+        } finally {
+            Tgm.MS = om;
+        }
+        byte[] tk = areg(sp, ms);
+        if (tk == null) {
+            throw new IOException("error signing in to RCS for " + ms + ": no live token stored");
+        }
+        return tk;
     }
 
     /**
@@ -929,7 +918,7 @@ public class RcsClient {
         long xp = Tgm.vexp(gq);
         long id = Tgm.rval(rb);
         Tgm.sinst(cx, rb);
-        Tgm.stok(cx, id, nt, xp, Tgm.ATS);
+        Tgm.stok(cx, id, nt, xp, System.currentTimeMillis());
         return nt;
     }
 
@@ -2004,14 +1993,22 @@ public class RcsClient {
             Tgm g4 = tg(cx, t4);
             byte[] tk = areg(cx.getSharedPreferences(Cid.PRF, 0), t4.msis);
             if (tk == null) {
-                tk = rtb(cx, t4);
+                return "no usable RCS token for " + t4.msis;
             }
             Tgm.WIRE = 2;
             int n4 = 0;
             boolean more = true;
+            boolean rt = true;
             while (more) {
                 Http.Rsp r4 = g4.pullMsg(tk);
                 int gs = Tgm.gst(r4);
+                if (gs == 16 && rt) {
+                    rt = false;
+                    tk = r16(cx, t4);
+                    mrc();
+                    Tgm.WIRE = 2;
+                    continue;
+                }
                 if (gs != 0) {
                     return "pull grpc-status " + gs + Tgm.xtr(r4);
                 }
@@ -2633,21 +2630,17 @@ public class RcsClient {
     /**
      * Picks the RCS-scope credential of one line from one snapshot. Never refreshes it.
      * KDS and Tachyon RCS calls just accept RCS-scope tokens. A Bugle-scope token gets gRPC 3 from KDS.
-     * The RCS registration token comes first, then the ACS token that rtb stored at the last pull.
      * @param kv  one snapshot of the rcsc preferences
      * @param ms  the line in E.164
      * @param now the current epoch second
-     * @return the raw token bytes for the request header field 6, or null when neither token
-     *         lives 10 more minutes
+     * @return the raw token bytes for the request header field 6, or null when the RCS token
+     *         doesn't live 10 more minutes
      */
     static byte[] atk(java.util.Map<String, ?> kv, String ms, long now) {
-        String[][] src = {{"reg_tok", "reg_exp"}, {"acs_rtk", "acs_rtx"}};
-        for (String[] s4 : src) {
-            Object xp = kv.get(Tgm.ck(s4[1], ms, Tgm.APP));
-            Object bt = kv.get(Tgm.ck(s4[0], ms, Tgm.APP));
-            if (xp instanceof Long && (Long) xp > now + 600 && bt instanceof String && !((String) bt).isEmpty()) {
-                return java.util.Base64.getDecoder().decode((String) bt);
-            }
+        Object xp = kv.get(Tgm.ck("reg_exp", ms, Tgm.APP));
+        Object bt = kv.get(Tgm.ck("reg_tok", ms, Tgm.APP));
+        if (xp instanceof Long && (Long) xp > now + 600 && bt instanceof String && !((String) bt).isEmpty()) {
+            return java.util.Base64.getDecoder().decode((String) bt);
         }
         return null;
     }
@@ -2937,10 +2930,10 @@ public class RcsClient {
                 }
             }
             if ("rreg".equals(a4)) {
-                return "RCS sign-in ok, token " + rrg(cx, g4, t4, Tgm.BAP).length + " bytes";
+                return "RCS sign-in ok, token " + rrg(cx, g4, t4, Tgm.BAP, false).length + " bytes";
             }
             if ("rregr".equals(a4)) {
-                return "RCS record sign-in ok, token " + rrg(cx, g4, t4, Tgm.APP).length + " bytes";
+                return "RCS record sign-in ok, token " + rrg(cx, g4, t4, Tgm.APP, false).length + " bytes";
             }
             if ("verify".equals(a4)) {
                 String vr = vall(cx, t4, p4);

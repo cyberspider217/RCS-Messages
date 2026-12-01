@@ -47,6 +47,7 @@ public final class RcsKeep {
     static final int JOBT = 7304;
     static final long TICK = 15L * 60L * 1000L;
     static final long SLOP = 600L;
+    static final long LEAD = 7200L;
     static final long FORCE = 6L * 3600L;
     static final long WAIT = 1800L;
     static final Pattern OTP = Pattern.compile(
@@ -278,8 +279,7 @@ public final class RcsKeep {
                 } finally {
                     RUN.remove(t4.msis);
                 }
-                long xr = sp.getBoolean(Tgm.ck("mls_kp", t4.msis, Tgm.APP), false)
-                        ? sp.getLong(Tgm.ck("reg_exp", t4.msis, Tgm.APP), 0L) : 0L;
+                long xr = sp.getLong(Tgm.ck("reg_exp", t4.msis, Tgm.APP), 0L) - LEAD + SLOP;
                 for (long xp : new long[] {sp.getLong(Tgm.ck("reg_exp", t4.msis, Tgm.BAP), 0L), xr}) {
                     if ((xp - SLOP) * 1000L > System.currentTimeMillis() + 60000L && (at == 0L || xp < at)) {
                         at = xp;
@@ -412,7 +412,7 @@ public final class RcsKeep {
                 return;
             }
             if (sp.getString(Tgm.ck("reg_inst", ms, Tgm.APP), "").isEmpty()) {
-                RcsClient.p("keep: " + ms + " RCS sign-in, token " + RcsClient.rrg(cx, g4, t4, Tgm.APP).length + " bytes");
+                RcsClient.p("keep: " + ms + " RCS sign-in, token " + RcsClient.rrg(cx, g4, t4, Tgm.APP, false).length + " bytes");
                 if (!Cid.nz(sp.getString(Tgm.ck("reg_pend", ms, Tgm.APP), "")).isEmpty()) {
                     sp.edit().putLong(mk, nw).commit();
                     RcsClient.p("keep: " + ms + " MLS setup waits for the RCS verification code");
@@ -435,12 +435,8 @@ public final class RcsKeep {
     }
 
     /**
-     * Signs one line in again under app RCS once its token of that scope is inside the slop.
-     * Just a line that published MLS packages holds this scope, because its Register carries
-     * the MLS tags. It tries RegisterRefresh first and Register when the refresh fails. A Register
-     * that asks for a code leaves its pending token for onSms. It tries once per WAIT seconds,
-     * because each try costs Constellation calls and one verification text. A failure goes to the
-     * error log and leaves the Bugle scope and the pull of this pass untouched.
+     * Signs a line in again under app RCS once its token of that scope is inside {@code LEAD}.
+     * It tries once per {@code WAIT}, since each try costs Constellation calls. A failure lands in {@code keep_err} so the status line shows it.
      * The caller holds the RcsClient monitor and set Tgm.MS to the line.
      * @param cx the app context
      * @param sp the stored values
@@ -451,19 +447,17 @@ public final class RcsKeep {
     static void rcs(Context cx, SharedPreferences sp, Tgm g4, Tel t4, long nw) {
         String ms = t4.msis;
         String rk = Tgm.ck(KRCS, ms, Tgm.BAP);
-        if (!sp.getBoolean(Tgm.ck("mls_kp", ms, Tgm.APP), false) || nw - sp.getLong(rk, 0L) < WAIT) {
+        if (nw - sp.getLong(rk, 0L) < WAIT || sp.getLong(Tgm.ck("reg_exp", ms, Tgm.APP), 0L) - nw > LEAD) {
             return;
         }
         Tgm.RAP = Tgm.APP;
         try {
-            if (Tgm.ctok(cx) != null) {
-                return;
-            }
             sp.edit().putLong(rk, nw).commit();
             RcsClient.p("keep: " + ms + " RCS sign-in, token "
-                    + RcsClient.rrg(cx, g4, t4, Tgm.APP).length + " bytes");
+                    + RcsClient.rrg(cx, g4, t4, Tgm.APP, false).length + " bytes");
         } catch (IOException | RuntimeException e4) {
             RcsClient.err("keep: RCS sign-in of " + ms, e4);
+            sp.edit().putString(Tgm.ck(KERR, ms, Tgm.BAP), "RCS sign-in: " + e4).commit();
         } finally {
             Tgm.RAP = Tgm.BAP;
         }

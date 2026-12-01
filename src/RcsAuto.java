@@ -126,10 +126,10 @@ final class RcsAuto {
         if (!(ex instanceof RcsClient.RegFail)) return ex instanceof IOException ? 1 : 0;
         RcsClient.RegFail rf = (RcsClient.RegFail) ex;
         int tc = rf.tachyon;
-        if (tc == 4 || tc == 5 || tc == 11 || tc == 39) return 2;
+        if (tc == 4 || tc == 5 || tc == 11 || tc == 39 || tc <= 0 && rf.grpc == 16) return 2;
         if (tc == 32 || tc >= 34 && tc <= 37 || tc == 40 || tc == 47) return 0;
         int gr = rf.grpc;
-        return gr == 3 || gr >= 5 && gr <= 7 || gr == 11 || gr == 15 || gr == 16 ? 0 : 1;
+        return gr == 3 || gr >= 5 && gr <= 7 || gr == 11 || gr == 15 ? 0 : 1;
     }
 
     /**
@@ -374,7 +374,7 @@ final class RcsAuto {
     }
 
     /**
-     * Posts a message, and posts it once more w/ a fresh ACS token on TachyonError 4, 5, 10, or 39.
+     * Posts a message, and posts it once more w/ a fresh RCS token on gRPC 16 / TachyonError 4, 5, 11, or 39.
      * @param cx   any context
      * @param line the sending line
      * @param to   the recipient
@@ -388,7 +388,7 @@ final class RcsAuto {
             post(line.msis,Tgm.MSG,"SendMessage",req(to,wr,tk));
         } catch (RcsClient.RegFail ex) {
             if (kind(ex) != 2) throw ex;
-            post(line.msis,Tgm.MSG,"SendMessage",req(to,wr,RcsClient.rtb(cx,line)));
+            post(line.msis,Tgm.MSG,"SendMessage",req(to,wr,RcsClient.r16(cx,line)));
         }
     }
 
