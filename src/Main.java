@@ -1031,13 +1031,14 @@ public final class Main extends Activity implements Chat.Host {
      */
     private void dsave(Uri u) {
         Context ap = getApplicationContext();
-        run("Save a bug report", () -> {
-            try (java.io.OutputStream os = getContentResolver().openOutputStream(u)) {
+        work.execute(() -> {
+            try (java.io.OutputStream os = ap.getContentResolver().openOutputStream(u)) {
                 if (os == null) throw new IOException("no stream for " + u);
                 Info.dump(ap, os, Info.text(ap));
-                return "saved to " + u.getLastPathSegment();
-            } catch (IOException ex) {
-                return "error writing the dump: " + ex;
+            } catch (IOException | RuntimeException ex) {
+                hd.post(() -> {
+                    if (!isDestroyed()) notice("error writing the bug report: " + ex);
+                });
             }
         });
     }
