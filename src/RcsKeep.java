@@ -545,16 +545,20 @@ public final class RcsKeep {
      */
     static synchronized void unreg(Context cx) {
         SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        long nw = System.currentTimeMillis() / 1000L;
         java.util.TreeSet<String> ks = new java.util.TreeSet<>();
         for (java.util.Map.Entry<String, ?> e4 : sp.getAll().entrySet()) {
-            if (e4.getKey().startsWith("reg_tok:") && e4.getValue() instanceof String && !((String) e4.getValue()).isEmpty()) {
-                ks.add(e4.getKey());
+            String k4 = e4.getKey();
+            if (k4.startsWith("reg_tok:") && e4.getValue() instanceof String && !((String) e4.getValue()).isEmpty()
+                    && sp.getLong("reg_exp" + k4.substring(7), 0L) > nw) {
+                ks.add(k4);
             }
         }
         for (String k4 : ks) {
             String[] pt = k4.split(":");
             String ms = pt[1];
             String ap = pt.length > 2 ? pt[2] : Tgm.BAP;
+            sp.edit().remove(Tgm.ck(KRCS, ms, Tgm.BAP)).commit();
             synchronized (RcsClient.class) {
                 String oa = Tgm.RAP;
                 String oi = Tgm.RIP;
