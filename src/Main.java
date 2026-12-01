@@ -970,7 +970,13 @@ public final class Main extends Activity implements Chat.Host {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.setMarginStart(12 * u);
             rw.addView(UiHelper.chip(this, "Open", RCS_FILL, RCS_LIGHT,
-                    () -> startActivity(Dcl.page(this, act))), lp);
+                    () -> {
+                        try {
+                            startActivity(Dcl.page(this, act));
+                        } catch (SecurityException | android.content.ActivityNotFoundException ex) {
+                            notice("error opening the " + name + " page: " + ex);
+                        }
+                    }), lp);
         }
         return rw;
     }
