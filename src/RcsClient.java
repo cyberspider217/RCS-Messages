@@ -1989,6 +1989,9 @@ public class RcsClient {
      * @return one line naming what came back
      */
     static synchronized String pul1(Context cx, Db db, Tel t4) {
+        if (!RcsKeep.role(cx)) {
+            return "pull skipped, this app isn't the default SMS app";
+        }
         String oa = Tgm.RAP;
         String oi = Tgm.RIP;
         mrc();

@@ -5,6 +5,7 @@ package dev.oddbyte.jivingjibe;
 import android.app.AlarmManager;
 import android.app.AppOpsManager;
 import android.app.PendingIntent;
+import android.app.role.RoleManager;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
@@ -85,6 +86,9 @@ public final class RcsKeep {
         }
         if (off(ap)) {
             stop(ap);
+            if (!role(ap)) {
+                EX.execute(() -> unreg(ap));
+            }
             return;
         }
         job(ap);
@@ -517,12 +521,60 @@ public final class RcsKeep {
     }
 
     /**
-     * Reads the flag that says the account holder turned RCS off.
+     * States whether RCS work must stay off: the account holder turned RCS off / this app isn't the default SMS app.
      * @param cx any context
      * @return true while no path may register
      */
     static boolean off(Context cx) {
-        return cx.getSharedPreferences(Cid.PRF, 0).getBoolean("norcs", false);
+        return cx.getSharedPreferences(Cid.PRF, 0).getBoolean("norcs", false) || !role(cx);
+    }
+
+    /**
+     * Checks whether this app holds the SMS role.
+     * @param cx any context
+     * @return true while this app is the default SMS app
+     */
+    static boolean role(Context cx) {
+        return cx.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_SMS);
+    }
+
+    /**
+     * Drops every registration this app stored on the server, so Google Messages gets the line back after a role loss.
+     * Failures get logged and the stored token stays, so the next start tries again.
+     * @param cx the app context
+     */
+    static synchronized void unreg(Context cx) {
+        SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        java.util.TreeSet<String> ks = new java.util.TreeSet<>();
+        for (java.util.Map.Entry<String, ?> e4 : sp.getAll().entrySet()) {
+            if (e4.getKey().startsWith("reg_tok:") && e4.getValue() instanceof String && !((String) e4.getValue()).isEmpty()) {
+                ks.add(e4.getKey());
+            }
+        }
+        for (String k4 : ks) {
+            String[] pt = k4.split(":");
+            String ms = pt[1];
+            String ap = pt.length > 2 ? pt[2] : Tgm.BAP;
+            synchronized (RcsClient.class) {
+                String oa = Tgm.RAP;
+                String oi = Tgm.RIP;
+                String om = Tgm.MS;
+                try {
+                    Tel t4 = RcsClient.tms(cx, ms);
+                    Tgm g4 = RcsClient.tg(cx, t4);
+                    Tgm.MS = ms;
+                    Tgm.RAP = ap;
+                    Tgm.RIP = ap;
+                    RcsClient.p("keep: SMS role lost, " + RcsClient.unrg(cx, g4, t4));
+                } catch (IOException | RuntimeException e4) {
+                    RcsClient.err("keep: SMS role lost, Unregister of " + ms + " under " + ap, e4);
+                } finally {
+                    Tgm.RAP = oa;
+                    Tgm.RIP = oi;
+                    Tgm.MS = om;
+                }
+            }
+        }
     }
 
     /**
@@ -737,7 +789,7 @@ public final class RcsKeep {
     public static final class Line extends BroadcastReceiver {
         /**
          * Starts the keep work for one of the three actions this receiver declares, at most once per {@code LGAP} seconds.
-         * A carrier config change also clears the hard stop of every line.
+         * A carrier config change also clears the hard stop of every line. Losing the SMS role stops all RCS work and drops the registrations right away.
          * @param cx the receiver context
          * @param it the broadcast, whose action names the work
          */
@@ -748,6 +800,19 @@ public final class RcsKeep {
                     || SubscriptionManager.ACTION_DEFAULT_SMS_SUBSCRIPTION_CHANGED.equals(a4)
                     || Telephony.Sms.Intents.ACTION_DEFAULT_SMS_PACKAGE_CHANGED.equals(a4)) {
                 Context ap = cx.getApplicationContext();
+                if (Telephony.Sms.Intents.ACTION_DEFAULT_SMS_PACKAGE_CHANGED.equals(a4)
+                        && !it.getBooleanExtra(Telephony.Sms.Intents.EXTRA_IS_DEFAULT_SMS_APP, true)) {
+                    stop(ap);
+                    PendingResult pr = goAsync();
+                    EX.execute(() -> {
+                        try {
+                            unreg(ap);
+                        } finally {
+                            pr.finish();
+                        }
+                    });
+                    return;
+                }
                 SharedPreferences sp = ap.getSharedPreferences(Cid.PRF, 0);
                 long nw = System.currentTimeMillis() / 1000L;
                 if (off(ap) || Math.abs(nw - sp.getLong(KLINE, 0L)) < LGAP) {
