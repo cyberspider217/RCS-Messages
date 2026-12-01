@@ -28,7 +28,8 @@ final class Acs {
     private final Http h;
     private final String host;
     private String mtk;
-    private final String sid = UUID.randomUUID().toString();
+    private final String sid;
+    private final String slt = UUID.randomUUID().toString();
     private final Tel t;
 
     /**
@@ -37,12 +38,16 @@ final class Acs {
      * @param tel     the telephony values
      * @param str     the ACS host
      * @param context the context
+     * @param s4      the session id that minted the msisdn token, or null to mint a new one
      */
-    Acs(Http http, Tel tel, String str, Context context) {
+    Acs(Http http, Tel tel, String str, Context context, String s4) {
         this.h = http;
         this.t = tel;
         this.host = str;
         this.ctx = context;
+        boolean m4 = s4 == null || s4.isEmpty();
+        this.sid = m4 ? UUID.randomUUID().toString() : s4;
+        RcsClient.p("rcc.14: session " + (m4 ? "minted, no verified session stored" : "of the verified number"));
     }
 
     static final String[] RUNG = {"no auth", "imsi", "msisdn", "attestation", "msisdn token", "temp token"};
@@ -84,6 +89,10 @@ final class Acs {
         for (int n4 = 0; n4 < RUNG.length; n4++) {
             if ((n4 == ATT || n4 == UPI) && !z) {
                 RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " needs droidguard, dg=0 skips it");
+                continue;
+            }
+            if (n4 == TTK && (str == null || str.isEmpty())) {
+                RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + ": ts43 gave no temp token, skipping it");
                 continue;
             }
             this.rung = n4;
@@ -204,10 +213,6 @@ final class Acs {
             hd4.put("rcs_msisdn_token", strTok);
             RcsClient.p("rcc.14: rcs_msisdn_token header attached, " + strTok.length() + " chars");
         }
-        if (this.rung == TTK && str != null && !str.isEmpty()) {
-            hd4.put("as_temp_token", str);
-            RcsClient.p("rcc.14: as_temp_token (ts43 temp token) attached, " + str.length() + " chars");
-        }
         String strGid = RcsClient.NOIID ? null : new Cid(this.ctx).get("iid");
         if (strGid != null && !strGid.isEmpty()) {
             hd4.put("gmscore_instance_id_token", strGid);
@@ -241,6 +246,13 @@ final class Acs {
         if (zUpi) {
             bod4 = ubod(str, strTok);
             strCty = "text/plain";
+        }
+        if (this.rung == TTK) {
+            Http.Mp mp = new Http.Mp();
+            mp.add("as_temp_token", str);
+            bod4 = mp.fin();
+            strCty = mp.ct();
+            RcsClient.p("rcc.14: as_temp_token (ts43 temp token) in the multipart body, " + str.length() + " chars");
         }
         boolean pst = zUpi || this.rung == UPI || this.rung == TTK;
         Http.Rsp rs4 = pst
@@ -439,7 +451,7 @@ final class Acs {
         if (strCk.isEmpty()) {
             throw new IOException("upi needs the cookie that the challenge set, and the jar is empty");
         }
-        byte[] tk4 = new Dg(this.ctx).tok(str2).cke(strCk).vrs(1).run(null, this.sid, str, this.t);
+        byte[] tk4 = new Dg(this.ctx).tok(str2).cke(strCk).vrs(1).ps(this.sid).run(null, this.slt, str, this.t);
         if (RcsClient.UBAD) {
             for (int n4 = 0; n4 < 32 && n4 < tk4.length; n4++) {
                 tk4[n4] = (byte) (tk4[n4] ^ 0xff);
@@ -448,7 +460,7 @@ final class Acs {
         }
         Pbw p4 = new Pbw();
         p4.num(1, 1L);
-        p4.raw(2, Dg.env1(tk4, this.sid, this.t, str2, strCk, strIid, this.sid));
+        p4.raw(2, Dg.env1(tk4, this.slt, this.t, str2, strCk, strIid, this.sid));
         byte[] ou4 = Base64.encode(p4.out(), 2);
         RcsClient.p("upi body: eligibility 1, envelope version 1, droidguard " + tk4.length
                 + " bytes, cookie " + strCk.length() + " chars, body " + ou4.length + " chars base64");
@@ -680,11 +692,14 @@ final class Acs {
         opt(m4, "client_version", RcsClient.CVRS);
         opt(m4, "rcs_profile", RcsClient.RPRO);
         opt(m4, "rcs_version", RcsClient.RVER);
-        if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !this.t.msis.isEmpty()) {
+        boolean u4 = this.rung == UPI;
+        if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !u4 && !this.t.msis.isEmpty()) {
             m4.put("msisdn", this.t.msis);
         }
-        m4.put("token", this.rung == REFR ? this.rtk : "");
-        m4.put("SMS_port", "-1");
+        if (!u4) {
+            m4.put("token", this.rung == REFR ? this.rtk : "");
+            m4.put("SMS_port", "-1");
+        }
         if (this.rung == ATT) {
             m4.put("client_authenticity_support", MUPI);
         }

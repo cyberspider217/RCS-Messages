@@ -495,6 +495,9 @@ public class RcsClient {
      */
     static byte[] rfo(Context cx, Tgm g4, Tel t4, boolean frc) throws IOException {
         try {
+            if (Tgm.crid(cx) == 0L && Cid.nz(cx.getSharedPreferences(Cid.PRF, 0).getString(Tgm.ck("reg_tok"), "")).isEmpty()) {
+                throw new IOException("no stored registration for " + t4.msis + ", RegisterRefresh skipped");
+            }
             return rfr(cx, g4, t4);
         } catch (IOException e4) {
             byte[] lv = Tgm.ctok(cx);
@@ -2893,7 +2896,7 @@ public class RcsClient {
                 return seed(cx, p4.isEmpty() ? "rpc4_Verify_rsp.bin" : p4);
             }
             if ("acsoff".equals(a4)) {
-                return new Acs(new Http(), t4, ahst(t4), cx).off("-4");
+                return new Acs(new Http(), t4, ahst(t4), cx, null).off("-4");
             }
             if ("prov".equals(a4)) {
                 Cfg c5 = prov(cx, t4, CNSON);
@@ -3531,6 +3534,7 @@ public class RcsClient {
      */
     static Cfg prov(Context context, Tel tel, boolean z) throws IOException {
         String strRun;
+        String vs = null;
         Http http = new Http();
         String strTmpTok = null;
         if (!z) {
@@ -3544,7 +3548,9 @@ public class RcsClient {
         } else {
             p("=== constellation number verification ===");
             try {
-                strRun = new Cns(context, new Http(), tel).run();
+                Cns cn = new Cns(context, new Http(), tel);
+                strRun = cn.run();
+                vs = cn.vsid();
             } catch (IOException | RuntimeException e) {
                 err("constellation route stopped", e);
                 strRun = null;
@@ -3572,7 +3578,7 @@ public class RcsClient {
         p("=== rcc.14 autoconfiguration ===");
         String strHost = ahst(tel);
         p("acs host " + strHost);
-        return new Acs(http, tel, strHost, context).run(strTmpTok, strRun, DGON);
+        return new Acs(http, tel, strHost, context, vs).run(strTmpTok, strRun, DGON);
     }
 
     /**

@@ -877,6 +877,7 @@ final class Cns {
         }
         this.c.put(ck("cns_tok"), t4);
         this.c.put(ck("cns_exp"), Long.toString(xp));
+        this.c.put(ck("vsid"), this.sid);
         RcsClient.p("constellation: cached the token, " + t4.length() + " chars, expiry " + xp);
     }
 
@@ -920,6 +921,14 @@ final class Cns {
     }
 
     /** Stores the line's IMSI, number, and session as verified. */
+    /**
+     * Reads the session id that minted the cached token.
+     * @return the stored session id, or null when the store has none
+     */
+    String vsid() {
+        return this.c.get(ck("vsid"));
+    }
+
     void mark() {
         this.c.put(ck("vimsi"), this.t.imsi);
         this.c.put(ck("vmsis"), this.t.msis);

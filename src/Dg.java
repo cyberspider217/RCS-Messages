@@ -192,6 +192,7 @@ final class Dg {
     Map<String, String> bnd;
     String cke = "";
     int vrs = CBV;
+    String psid;
 
     /**
      * Sets the ACS cookie to bind.
@@ -210,6 +211,16 @@ final class Dg {
      */
     Dg vrs(int n4) {
         this.vrs = n4;
+        return this;
+    }
+
+    /**
+     * Sets the provisioning session id for the snapshot map, when it differs from the salt.
+     * @param str the session id
+     * @return this
+     */
+    Dg ps(String str) {
+        this.psid = str;
         return this;
     }
 
@@ -278,7 +289,7 @@ final class Dg {
      * @throws IOException when the dg library returns no token
      */
     private byte[] shot(File soFile, byte[] bArr, String str, String str2, String str3, Tel tel) throws IOException {
-        Map<String, String> mapSnap = this.bnd != null ? this.bnd : snap(str, str2, str3, tel, this.mtk, RcsClient.NOIID ? "" : Cid.nz(new Cid(this.ctx).get("iid")), this.cke, this.vrs);
+        Map<String, String> mapSnap = this.bnd != null ? this.bnd : snap(str, str2, str3, tel, this.mtk, RcsClient.NOIID ? "" : Cid.nz(new Cid(this.ctx).get("iid")), this.cke, this.vrs, this.psid);
         RcsClient.blk("droidguard snapshot map", mapdump(mapSnap));
         int sz = mapSnap.size();
         String[] ks = new String[sz];
@@ -522,9 +533,10 @@ final class Dg {
      * @param str5 the GMS instance id token
      * @param str6 the ACS cookie, or null
      * @param n4   the content binding version
+     * @param str7 the provisioning session id, or null to bind the salt
      * @return the bindings
      */
-    static Map<String, String> snap(String str, String str2, String str3, Tel tel, String str4, String str5, String str6, int n4) {
+    static Map<String, String> snap(String str, String str2, String str3, Tel tel, String str4, String str5, String str6, int n4, String str7) {
         LinkedHashMap linkedHashMap = new LinkedHashMap();
         linkedHashMap.put("APP_NAME", "com.google.android.apps.messaging");
         if (!tel.imsi.isEmpty()) {
@@ -545,7 +557,7 @@ final class Dg {
         if (str6 != null && !str6.isEmpty()) {
             linkedHashMap.put("JIBE_ACS_COOKIE", bind(str6, str2));
         }
-        linkedHashMap.put("PROVISIONING_SESSION_ID", bind(str2, str2));
+        linkedHashMap.put("PROVISIONING_SESSION_ID", bind(str7 == null ? str2 : str7, str2));
         if (n4 < CBV) {
             return linkedHashMap;
         }
@@ -642,7 +654,7 @@ final class Dg {
     /**
      * Wraps a token in a version 1 envelope.
      * @param bArr the token
-     * @param str  the flow
+     * @param str  the salt
      * @param tel  the msisdn's profile
      * @param str2 the field 7 value, or null
      * @param str3 the field 8 value, or null
