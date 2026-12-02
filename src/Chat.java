@@ -54,6 +54,7 @@ import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.animation.AnimationUtils;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
@@ -401,7 +402,7 @@ final class Chat {
     private final Runnable ticker = this::tick;
     private final Runnable lag = this::refresh;
     private FrameLayout root, notes, slot, bav;
-    private ScrollView list;
+    private Lsv list;
     private LinearLayout rows, bars, recBar;
     private TextView recText, typingText, btl;
     private View typingRow, packs, pop, rpg, vly;
@@ -415,9 +416,11 @@ final class Chat {
     private Uri shot;
     private Consumer<String> pickEmoji;
     private String attach, reply = "", newKey, lastMine = "", playUri, ttl = "", hnt;
-    private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy;
-    private int panel, sending, pack, ano;
-    private String ank;
+    private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy, fix;
+    private int panel, sending, pack, ano, lvo, vspn = -1;
+    private String ank, lvk, fkey;
+    private float vel;
+    private long lst;
     private long[] wlo, whi;
     private int aq = -1, jnw;
     private boolean jpl;
@@ -427,6 +430,7 @@ final class Chat {
     private final List<Msg> win = new ArrayList<>();
     private final Map<String, Msg> refs = new HashMap<>();
     private final Map<String, View> ivw = new HashMap<>();
+    private final Map<String, int[]> asz = new HashMap<>();
     private final List<long[]> hits = new ArrayList<>();
     private final Runnable srun = this::sfire;
     private View hbr, sbr;
@@ -469,22 +473,48 @@ final class Chat {
         rows.setGravity(Gravity.BOTTOM);
         rows.setClipChildren(false);
         rows.setPadding(12 * unit, 0, 12 * unit, 8 * unit);
-        list = UiHelper.scroll(ac, rows);
+        list = new Lsv(ac, rows);
         list.setFillViewport(true);
         list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> {
+            if (!fix) {
+                long tnow = AnimationUtils.currentAnimationTimeMillis();
+                if (list.dn) vel = 0;
+                else if (tnow > lst) vel = (sy - oy) * 1000f / (tnow - lst);
+                lst = tnow;
+            }
             stick = wend && !list.canScrollVertically(1);
+            if (!fix) {
+                if (rows.isLayoutRequested()) {
+                    ano -= sy - oy;
+                    lvo -= sy - oy;
+                } else anc();
+            }
             jvis();
             egr();
         });
         View.OnLayoutChangeListener ll = (vw, lf, tp, rt, bt, ol, ot, or, ob) -> {
-            View av = ank == null ? null : ivw.get(ank);
-            if (stick) list.scrollTo(0, rows.getHeight());
-            else if (av != null) {
-                list.scrollTo(0, av.getTop() - ano);
-                stick = wend && !list.canScrollVertically(1);
-                jvis();
+            if (stick) {
+                int bmax = Math.max(0, rows.getHeight() - list.getHeight());
+                if (bmax != list.getScrollY()) {
+                    vel = 0;
+                    shf(bmax - list.getScrollY());
+                }
+            } else {
+                View av = ank == null ? null : ivw.get(ank);
+                int aoff = ano;
+                if (av == null && lvk != null) {
+                    av = ivw.get(lvk);
+                    aoff = lvo;
+                }
+                if (av != null) {
+                    int want = av.getTop() - aoff;
+                    if (want != list.getScrollY()) shf(want - list.getScrollY());
+                    stick = wend && !list.canScrollVertically(1);
+                    jvis();
+                }
             }
-            ank = null;
+            anc();
+            fback();
             egr();
         };
         rows.addOnLayoutChangeListener(ll);
@@ -742,6 +772,7 @@ final class Chat {
         stick = false;
         ank = hk;
         ano = list.getHeight() / 3;
+        vel = 0;
         hlit(ok);
     }
 
@@ -1059,15 +1090,11 @@ final class Chat {
             jnw = pg.nw;
             jpl = pg.np;
         }
-        int[] vr = pg.md == 4 ? null : vis();
-        String fv = vr == null ? null : msgs.get(vr[0]).key, lv = vr == null ? null : msgs.get(vr[1]).key;
-        if (!stick && fv != null) {
-            ank = fv;
-            ano = ivw.get(fv).getTop() - list.getScrollY();
-        }
         if (pg.md == 4) {
             ank = hk;
             ano = list.getHeight() / 3;
+            lvk = null;
+            vel = 0;
         }
         Set<String> had = new HashSet<>();
         for (Msg mg : win) had.add(mg.key);
@@ -1084,10 +1111,10 @@ final class Chat {
         if (pg.md == 2 && pg.hi != null) whi = pg.hi;
         wtop = pg.top;
         wend = pg.end;
-        int fi = fv == null ? -1 : kix(nl, fv), li = lv == null ? -1 : kix(nl, lv);
-        if (stick && vr != null) {
+        int fi = stick ? -1 : kix(nl, ank), li = stick ? -1 : kix(nl, lvk);
+        if (stick && vspn >= 0) {
             li = nl.size() - 1;
-            fi = Math.max(0, li - (vr[1] - vr[0]));
+            fi = Math.max(0, li - vspn);
         }
         if (li >= 0 && nl.size() - 1 - li > KEEP + SLK) {
             nl.subList(li + KEEP + 1, nl.size()).clear();
@@ -1147,6 +1174,7 @@ final class Chat {
             }
         }
         named();
+        fpark();
         rows.removeAllViews();
         ivw.clear();
         if (wtop) rows.addView(topLine());
@@ -1215,7 +1243,14 @@ final class Chat {
      * @return the first and last index in {@code msgs}, or null when no row is laid out in view
      */
     private int[] vis() {
-        if (rows.isLayoutRequested()) return null;
+        return rows.isLayoutRequested() ? null : span();
+    }
+
+    /**
+     * Finds the message rows in view from the current row tops, even while a layout is pending.
+     * @return the first and last index in {@code msgs}, or null when no row is in view
+     */
+    private int[] span() {
         int sy = list.getScrollY(), sh = list.getHeight(), f4 = -1, l4 = -1;
         for (int k = 0; k < msgs.size(); k++) {
             View vw = ivw.get(msgs.get(k).key);
@@ -1249,6 +1284,60 @@ final class Chat {
         if (vr == null) return;
         if (!wtop && vr[0] < SLK) pull(1);
         else if (!wend && msgs.size() - 1 - vr[1] < SLK) pull(2);
+    }
+
+    /** Saves the anchor rows that keep the view still across a layout. */
+    private void anc() {
+        int[] vrng = span();
+        if (vrng != null) vspn = vrng[1] - vrng[0];
+        if (stick) {
+            ank = null;
+            lvk = null;
+            return;
+        }
+        if (vrng == null) return;
+        int frst = vrng[0] == 0 && vrng[1] > 0 ? 1 : vrng[0];
+        int lsti = vrng[1] == msgs.size() - 1 && vrng[1] > vrng[0] ? vrng[1] - 1 : vrng[1];
+        int scry = list.getScrollY();
+        ank = msgs.get(frst).key;
+        ano = ivw.get(ank).getTop() - scry;
+        lvk = msgs.get(lsti).key;
+        lvo = ivw.get(lvk).getTop() - scry;
+    }
+
+    /**
+     * Moves the scroll offset and carries a running fling over to the new content.
+     * @param dy the offset change, in px
+     */
+    private void shf(int dy) {
+        fix = true;
+        list.scrollTo(0, list.getScrollY() + dy);
+        if (!list.dn) {
+            list.fling(0);
+            if (AnimationUtils.currentAnimationTimeMillis() - lst <= 50
+                    && Math.abs(vel) >= ViewConfiguration.get(ac).getScaledMinimumFlingVelocity()) list.fling(Math.round(vel));
+        }
+        fix = false;
+    }
+
+    /** Moves the keyboard focus from a row to the list before the rows get rebuilt. */
+    private void fpark() {
+        if (!rows.hasFocus()) return;
+        View fcvw = rows.getFocusedChild();
+        fkey = null;
+        for (Map.Entry<String, View> entr : ivw.entrySet()) if (entr.getValue() == fcvw) fkey = entr.getKey();
+        list.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        list.requestFocus();
+        list.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+    }
+
+    /** Gives the keyboard focus back to its row when the row sits fully in view. */
+    private void fback() {
+        if (fkey == null) return;
+        View rowv = ivw.get(fkey);
+        fkey = null;
+        int scry = list.getScrollY(), fade = list.getVerticalFadingEdgeLength();
+        if (rowv != null && rowv.getTop() >= scry + fade && rowv.getBottom() <= scry + list.getHeight() - fade) rowv.requestFocus();
     }
 
     /**
@@ -1865,16 +1954,22 @@ final class Chat {
     }
 
     /**
-     * Builds the attachment part of a bubble. The space holds a tile size until the file loads.
+     * Builds the attachment part of a bubble. The space holds the last known size (or a tile size) until the file loads.
      * @param mg  the message
      * @param stk true for a sticker with no bubble
      * @return the frame
      */
     private View attView(Msg mg, boolean stk) {
         FrameLayout bx = new FrameLayout(ac);
-        bx.setMinimumWidth(176 * unit);
-        bx.setMinimumHeight(44 * unit);
-        att(mg.uri, stk ? 120 : 176, at -> fillAtt(bx, mg, at, stk));
+        int mx = stk ? 120 : 176;
+        String ak = mx + ":" + mg.uri;
+        int[] sz = asz.get(ak);
+        bx.setMinimumWidth(sz == null ? 176 * unit : sz[0]);
+        bx.setMinimumHeight(sz == null ? 44 * unit : sz[1]);
+        bx.addOnLayoutChangeListener((vw, lf, tp, rt, bt, ol, ot, or, ob) -> {
+            if (hold == null && bx.getChildCount() > 0) asz.put(ak, new int[]{rt - lf, bt - tp});
+        });
+        att(mg.uri, mx, at -> fillAtt(bx, mg, at, stk));
         return bx;
     }
 
@@ -3686,6 +3781,36 @@ final class Chat {
         vw.setLayoutParams(new ViewGroup.LayoutParams(wd * sc, ht * sc));
         if (run) at.an.start();
         return vw;
+    }
+
+    /** The thread list: a scroll view that knows when a finger is down. */
+    private static final class Lsv extends ScrollView {
+        private boolean dn;
+
+        /**
+         * Builds the list with no overscroll effect and no scroll bar.
+         * @param cx    any context
+         * @param child the content
+         */
+        Lsv(Context cx, View child) {
+            super(cx);
+            setOverScrollMode(View.OVER_SCROLL_NEVER);
+            setVerticalScrollBarEnabled(false);
+            addView(child);
+        }
+
+        /**
+         * Tracks the finger, then hands the event to the scroll view.
+         * @param ev the touch event
+         * @return true when the event got handled
+         */
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            int actn = ev.getActionMasked();
+            if (actn == MotionEvent.ACTION_DOWN) dn = true;
+            else if (actn == MotionEvent.ACTION_UP || actn == MotionEvent.ACTION_CANCEL) dn = false;
+            return super.dispatchTouchEvent(ev);
+        }
     }
 
     /** The composer field, which also takes keyboard and pasted images on Android 11. */
