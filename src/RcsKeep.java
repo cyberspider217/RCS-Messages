@@ -78,6 +78,7 @@ public final class RcsKeep {
      */
     public static void start(Context cx) {
         Context ap = cx.getApplicationContext();
+        cnt(ap);
         Db db = new Db(ap);
         try {
             RcsAuto.plan(ap, db);
@@ -94,6 +95,27 @@ public final class RcsKeep {
         job(ap);
         net(ap);
         wake(ap);
+    }
+
+    /**
+     * Drops the Register and ACS failure counts left by builds that counted setup failures, once.
+     * @param ap the app context
+     */
+    static void cnt(Context ap) {
+        SharedPreferences sp = ap.getSharedPreferences(Cid.PRF, 0);
+        if (sp.getBoolean("cnt2", false)) {
+            return;
+        }
+        SharedPreferences.Editor e4 = sp.edit().putBoolean("cnt2", true);
+        int n4 = 0;
+        for (String k4 : sp.getAll().keySet()) {
+            if (k4.startsWith("reg_n") || k4.startsWith("reg_try") || k4.startsWith("acs_n:") || k4.startsWith("acs_try:")) {
+                e4.remove(k4);
+                n4++;
+            }
+        }
+        e4.commit();
+        RcsClient.p("keep: dropped " + n4 + " stale failure counts");
     }
 
     /**
