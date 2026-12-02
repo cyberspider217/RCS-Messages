@@ -64,6 +64,6 @@ final class SmsIn {
         if (rx != null) d4.reactText(th, id, ad, rx[0], rx[1], "1".equals(rx[2]), ts);
         boolean kp = RcsKeep.onSms(cx, ad, bd, sn4);
         if (kp) d4.sv("vc:" + th, "1");
-        if (!kp) Notify.message(cx, th, ad, bd, ts, id);
+        if (!kp && !"1".equals(d4.gv("vc:" + th))) Notify.message(cx, th, ad, bd, ts, id);
     }
 }

@@ -27,7 +27,7 @@ import java.util.HashSet;
  */
 final class Db extends SQLiteOpenHelper {
     static final String NM = "jj.db";
-    static final int VN = 7;
+    static final int VN = 8;
 
     static final int AUTO = 0;
     static final int SMSMMS = 1;
@@ -130,7 +130,7 @@ final class Db extends SQLiteOpenHelper {
     private static void fdb(SQLiteDatabase d4) {
         d4.execSQL("CREATE TABLE IF NOT EXISTS fold(id INTEGER PRIMARY KEY AUTOINCREMENT, nm TEXT, pos INTEGER, ty INTEGER, unr INTEGER, al INTEGER, qs INTEGER, qe INTEGER, qon INTEGER, wd TEXT, mu INTEGER, gen INTEGER, hid INTEGER NOT NULL DEFAULT 0)");
         d4.execSQL("CREATE TABLE IF NOT EXISTS fmem(fid INTEGER, tid INTEGER, inc INTEGER, PRIMARY KEY(fid,tid))");
-        d4.execSQL("INSERT OR IGNORE INTO fold(id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen, hid) VALUES(?, ?, 0, ?, 0, 0, 1320, 420, 0, '', 0, 0, 1)",
+        d4.execSQL("INSERT OR IGNORE INTO fold(id, nm, pos, ty, unr, al, qs, qe, qon, wd, mu, gen, hid) VALUES(?, ?, 0, ?, 0, 2, 1320, 420, 0, '', 0, 0, 1)",
                 new Object[]{FCODE, FCN, TVC});
     }
 
@@ -143,6 +143,7 @@ final class Db extends SQLiteOpenHelper {
      * reaction table. It also rewrites each old nonzero status, a grpc or HTTP code, to SFAIL.
      * Version 6 adds the folder tables and the code folder row.
      * Version 7 adds the hide-from-All flag of a folder, true for the code folder.
+     * Version 8 turns off notifications for the code folder.
      * @param d4 the database
      * @param o4 the version on disk
      * @param n4 the version this build wants
@@ -184,6 +185,9 @@ final class Db extends SQLiteOpenHelper {
         } else if (o4 < 7) {
             d4.execSQL("ALTER TABLE fold ADD COLUMN hid INTEGER NOT NULL DEFAULT 0");
             d4.execSQL("UPDATE fold SET hid = 1 WHERE id = " + FCODE);
+        }
+        if (o4 >= 6 && o4 < 8) {
+            d4.execSQL("UPDATE fold SET al = 2 WHERE id = " + FCODE);
         }
     }
 
