@@ -63,6 +63,8 @@ final class Acs {
     private String dgt;
     private String iid2;
     private String st = "0";
+    private boolean old;
+    private int cde;
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
     static final ThreadLocal<Long> RA = new ThreadLocal<>();
 
@@ -102,10 +104,11 @@ final class Acs {
     }
 
     /**
-     * Keeps the retry-after end and the failure text from an answer.
+     * Keeps the answer code, the retry-after end, and the failure text from an answer.
      * @param rs4 the answer
      */
     private void ans(Http.Rsp rs4) {
+        this.cde = rs4.code;
         String ra = rs4.hd("retry-after");
         if (ra != null) {
             try {
@@ -175,6 +178,11 @@ final class Acs {
             RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4]);
             Cfg cfg = once(str, z);
             if (cfg == null) {
+                if (n4 == UPI && this.cde == 400 && !this.old) {
+                    this.old = true;
+                    RcsClient.p("rcc.14: rung " + UPI + " answered 400, trying once more w/ msisdn, token and SMS_port in the query");
+                    n4 = ATT - 1;
+                }
                 continue;
             }
             cfgSeen = cfg;
@@ -772,7 +780,7 @@ final class Acs {
         opt(m4, "client_version", RcsClient.CVRS);
         opt(m4, "rcs_profile", RcsClient.RPRO);
         opt(m4, "rcs_version", RcsClient.RVER);
-        boolean u4 = this.rung == UPI;
+        boolean u4 = this.rung == UPI && !this.old;
         if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !u4 && !this.t.msis.isEmpty()) {
             m4.put("msisdn", this.t.msis);
         }
