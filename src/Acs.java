@@ -64,6 +64,7 @@ final class Acs {
     private String iid2;
     private String st = "0";
     private boolean old;
+    private boolean nou;
     private int cde;
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
     static final ThreadLocal<Long> RA = new ThreadLocal<>();
@@ -186,6 +187,13 @@ final class Acs {
                 continue;
             }
             cfgSeen = cfg;
+            if (n4 == UPI && !this.nou && !full(cfg)
+                    && "INVALID_CONFIG_REASON_UNSPECIFIED".equals(cfg.pick(new String[]{"InvalidConfigReason"}))) {
+                this.nou = true;
+                RcsClient.p("rcc.14: rung " + UPI + " answered INVALID_CONFIG_REASON_UNSPECIFIED, trying once more w/o the mls upi parts");
+                n4 = UPI - 1;
+                continue;
+            }
             if (full(cfg)) {
                 RcsClient.p("rcc.14: rung " + RUNG[n4] + " answered version " + cfg.pick(Cfg.VKEY));
                 if (z && cfg.pick(Cfg.MKEY) == null) {
