@@ -2932,7 +2932,7 @@ public class RcsClient {
                 return seed(cx, p4.isEmpty() ? "rpc4_Verify_rsp.bin" : p4);
             }
             if ("acsoff".equals(a4)) {
-                return new Acs(new Http(), t4, ahst(t4), cx, null).off("-4");
+                return new Acs(new Http(), t4, Mcfg.get(cx, t4).host(t4), cx, null).off("-4");
             }
             if ("prov".equals(a4)) {
                 Cfg c5 = prov(cx, t4, CNSON);
@@ -3612,18 +3612,8 @@ public class RcsClient {
             }
         }
         p("=== rcc.14 autoconfiguration ===");
-        String strHost = ahst(tel);
+        String strHost = Mcfg.get(context, tel).host(tel);
         p("acs host " + strHost);
         return new Acs(http, tel, strHost, context, vs).run(strTmpTok, strRun, DGON);
-    }
-
-    /**
-     * Builds the ACS host name of one line from the ACS template and the line MCC.
-     * @param tel the line
-     * @return the host name
-     */
-    static String ahst(Tel tel) {
-        String m4 = tel.mnc.length() >= 3 ? tel.mnc.substring(0, 3) : tel.mnc;
-        return ACS.indexOf("%s") >= 0 ? ACS.replace("%s", m4) : ACS;
     }
 }
