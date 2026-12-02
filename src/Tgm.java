@@ -2530,6 +2530,7 @@ final class Tgm {
     private static final java.util.regex.Pattern MP = java.util.regex.Pattern.compile("MlsError (\\d{1,9})");
     private static final java.util.regex.Pattern HP = java.util.regex.Pattern.compile("HTTP (\\d{1,9})");
     private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration (?:failed \\d+ times for .*|for .* waits for the server retry-after), next try in (\\d+) s");
+    private static final java.util.regex.Pattern NP = java.util.regex.Pattern.compile("autoconfiguration returned none \\((.+)\\)");
     private static final java.util.regex.Pattern XP = java.util.regex.Pattern.compile("^(?:pull failed: )?[A-Za-z0-9_.$]+(?:Exception|Error)(?::.*)?$", java.util.regex.Pattern.DOTALL);
     private static final String[] GN = {"Done", "Cancelled", "Unknown error", "Request refused as invalid", "Timed out",
         "Not found", "Already exists", "Not allowed", "Limit reached", "Not ready for this request",
@@ -2770,7 +2771,8 @@ final class Tgm {
         } else if (a4.find()) {
             fr = "Setup retry in " + a4.group(1) + " s";
         } else if (rw.contains("Register needs the acs rcs token")) {
-            fr = "RCS setup returned no token";
+            java.util.regex.Matcher n4 = NP.matcher(rw);
+            fr = "RCS setup returned no token" + (n4.find() ? " (" + n4.group(1) + ")" : "");
         } else if (rw.contains("refresh failed")) {
             fr = "Renew failed";
         } else if (rw.contains("rst_stream") || rw.contains("goaway")) {

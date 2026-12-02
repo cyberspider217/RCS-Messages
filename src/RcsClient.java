@@ -558,8 +558,9 @@ public class RcsClient {
         Cfg c6 = pacs(cx, t4);
         String a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
         if (a6.isEmpty()) {
+            String w4 = Acs.WHY.get();
             throw new AcsFail("Register needs the acs rcs token for " + t4.msis
-                    + ", autoconfiguration returned none", null);
+                    + ", autoconfiguration returned none" + (w4 == null ? "" : " (" + w4 + ")"), null);
         }
         boolean f26 = !Tgm.APP.equals(Tgm.RIP);
         p(f26 ? "register: acs rcs token " + a6.length() + " chars for field 26" : "register: no field 26");

@@ -63,6 +63,7 @@ final class Acs {
     private String dgt;
     private String iid2;
     private String st = "0";
+    static final ThreadLocal<String> WHY = new ThreadLocal<>();
     static final ThreadLocal<Long> RA = new ThreadLocal<>();
 
     /**
@@ -101,7 +102,7 @@ final class Acs {
     }
 
     /**
-     * Keeps the retry-after end from an answer.
+     * Keeps the retry-after end and the failure text from an answer.
      * @param rs4 the answer
      */
     private void ans(Http.Rsp rs4) {
@@ -119,6 +120,10 @@ final class Acs {
                 RcsClient.p("rcc.14: rung " + this.rung + " got a retry-after that isn't seconds: " + ra);
             }
         }
+        if (rs4.code != 200 && (this.rung == UPI || this.rung == TTK || this.rung == REFR)) {
+            String dm = rs4.hd("x-acs-debug-message");
+            WHY.set("HTTP " + rs4.code + " at the final step" + (dm == null || dm.isEmpty() ? "" : ": " + dm));
+        }
     }
 
     /**
@@ -131,6 +136,7 @@ final class Acs {
      */
     Cfg run(String str, String str2, boolean z) throws IOException {
         this.mtk = str2;
+        WHY.remove();
         RA.remove();
         SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
         this.rtk = sp.getString(pky("acs_tok"), "");
@@ -393,6 +399,7 @@ final class Acs {
         String strRsn = cfgXml.pick(new String[]{"InvalidConfigReason"});
         if (strRsn != null && !strRsn.isEmpty()) {
             RcsClient.p("acs: the server named reason " + strRsn);
+            WHY.set("HTTP 200 at the final step: " + strRsn);
         }
         if ("-1".equals(strPick) && "-1".equals(strPick2)) {
             RcsClient.p("version/validity -1/-1: the operator has disabled rcs for this line");
