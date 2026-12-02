@@ -2529,7 +2529,7 @@ final class Tgm {
     private static final java.util.regex.Pattern TP = java.util.regex.Pattern.compile("TachyonError (\\d{1,9})");
     private static final java.util.regex.Pattern MP = java.util.regex.Pattern.compile("MlsError (\\d{1,9})");
     private static final java.util.regex.Pattern HP = java.util.regex.Pattern.compile("HTTP (\\d{1,9})");
-    private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration failed \\d+ times for .*, next try in (\\d+) s");
+    private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration (?:failed \\d+ times for .*|for .* waits for the server retry-after), next try in (\\d+) s");
     private static final java.util.regex.Pattern XP = java.util.regex.Pattern.compile("^(?:pull failed: )?[A-Za-z0-9_.$]+(?:Exception|Error)(?::.*)?$", java.util.regex.Pattern.DOTALL);
     private static final String[] GN = {"Done", "Cancelled", "Unknown error", "Request refused as invalid", "Timed out",
         "Not found", "Already exists", "Not allowed", "Limit reached", "Not ready for this request",

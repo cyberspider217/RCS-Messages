@@ -531,6 +531,8 @@ public class RcsClient {
                     sp.edit().remove(tk).remove(nk).commit();
                 }
                 return r4;
+            } catch (AcsFail e6) {
+                throw e6;
             } catch (IOException e5) {
                 sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
                 throw e5;
@@ -556,8 +558,8 @@ public class RcsClient {
         Cfg c6 = pacs(cx, t4);
         String a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
         if (a6.isEmpty()) {
-            throw new IOException("Register needs the acs rcs token for " + t4.msis
-                    + ", autoconfiguration returned none");
+            throw new AcsFail("Register needs the acs rcs token for " + t4.msis
+                    + ", autoconfiguration returned none", null);
         }
         boolean f26 = !Tgm.APP.equals(Tgm.RIP);
         p(f26 ? "register: acs rcs token " + a6.length() + " chars for field 26" : "register: no field 26");
@@ -610,20 +612,31 @@ public class RcsClient {
             sp.edit().putLong(tk, lt).commit();
         }
         long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
-        if (nw < at && !Cns.FRC.contains(t4.msis)) {
-            throw new IOException("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s");
+        boolean fr = Cns.FRC.contains(t4.msis);
+        if (nw < at && !fr) {
+            throw new AcsFail("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s", null);
+        }
+        long aw = Math.max(Acs.rwt(cx, Acs.ATT, t4.msis), Acs.rwt(cx, Acs.UPI, t4.msis));
+        if (aw > 0 && !fr && sp.getString("acs_tok_" + t4.msis, "").isEmpty()) {
+            throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the server retry-after, next try in " + aw + " s", null);
         }
         Cfg c6;
         try {
             c6 = prov(cx, t4, nacs(cx, t4));
         } catch (IOException e4) {
-            if (!net(e4)) {
-                sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+            if (net(e4)) {
+                throw e4;
             }
-            throw e4;
+            sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+            throw new AcsFail("error running autoconfiguration for " + t4.msis + ": " + e4, e4);
         }
         if (c6 == null || pick(c6.pick(Cfg.AKEY), "").isEmpty()) {
-            sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+            Long ra = Acs.RA.get();
+            if (ra == null) {
+                sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+            } else {
+                p("acs: " + t4.msis + " waits for the server retry-after, " + (ra - nw) + " s, the back-off stays at " + n);
+            }
         } else {
             sp.edit().remove(tk).remove(nk).commit();
         }
@@ -726,6 +739,18 @@ public class RcsClient {
         String h4 = RGH.isEmpty()
                 ? cx.getSharedPreferences(Cid.PRF, 0).getString("acs_imh_" + Tgm.MS, RGD) : RGH;
         return Tgm.bare(h4);
+    }
+
+    /** Names an autoconfiguration failure, which doesn't count as a failed Register try. */
+    static final class AcsFail extends IOException {
+        /**
+         * Builds a setup failure.
+         * @param m4 the raw error text
+         * @param c4 the cause, or null
+         */
+        AcsFail(String m4, Throwable c4) {
+            super(m4, c4);
+        }
     }
 
     /**
