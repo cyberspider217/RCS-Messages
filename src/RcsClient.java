@@ -3573,6 +3573,7 @@ public class RcsClient {
         String vs = null;
         Http http = new Http();
         String strTmpTok = null;
+        Mcfg mc = Mcfg.get(context, tel);
         if (!z) {
             strRun = null;
             try {
@@ -3598,10 +3599,11 @@ public class RcsClient {
                 p("constellation produced no verified number token");
             }
         }
-        if (TSON) {
+        if (TSON || mc.ts43) {
             p("=== ts43 entitlement, embedded eap-aka ===");
             try {
-                strTmpTok = new Ts43(http, tel, ES, ERLM).tmpTok();
+                strTmpTok = new Ts43(http, tel, mc.es.isEmpty() ? ES : Mcfg.bare(mc.es),
+                        mc.rlm.isEmpty() ? ERLM : mc.rlm).tmpTok();
             } catch (Throwable th) {
                 err("ts43 route stopped", th);
             }
@@ -3612,7 +3614,7 @@ public class RcsClient {
             }
         }
         p("=== rcc.14 autoconfiguration ===");
-        String strHost = Mcfg.get(context, tel).host(tel);
+        String strHost = mc.host(tel);
         p("acs host " + strHost);
         return new Acs(http, tel, strHost, context, vs).run(strTmpTok, strRun, DGON);
     }

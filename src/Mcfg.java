@@ -63,7 +63,7 @@ final class Mcfg {
     /**
      * Gets the flags for a line, from the cache when it's fresh, else from the server.
      * A refresh runs on the first read of each app start and once the cached copy is a day old. A failed refresh keeps
-     * the cached copy and logs the error.
+     * the cached copy and logs the error. A SIM that doesn't use TS.43 loses its "needs SIM check access" flag.
      * @param cx any context
      * @param t4 the line
      * @return the flags
@@ -100,6 +100,11 @@ final class Mcfg {
             }
         }
         Mcfg m4 = new Mcfg(b4);
+        String fk = Tel.ICCN + t4.msis;
+        if (!m4.ts43 && !t4.msis.isEmpty() && sp.contains(fk)) {
+            sp.edit().remove(fk).commit();
+            RcsClient.p("mcfg: " + t4.msis + " doesn't use TS.43, dropped its SIM check flag");
+        }
         RcsClient.p("mcfg: " + ck + " acs_url \"" + m4.acs + "\", mcc_acs_url_format \"" + m4.fmt
                 + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\"");
         return m4;

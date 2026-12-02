@@ -519,7 +519,8 @@ public final class RcsKeep {
 
     /**
      * States whether a line waits for the SIM check appop.
-     * A line needs the appop once a TS.43 sign-in on it hit a {@code SecurityException}.
+     * A line needs the appop once a SIM check on it (TS.43 / a Constellation TS.43 challenge) hit a
+     * {@code SecurityException}. The carrier settings drop the flag on SIMs that don't use TS.43.
      * @param cx any context
      * @param ms the msisdn of the line
      * @return true when the line needs the appop and the appop is off
