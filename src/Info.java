@@ -9,6 +9,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.PersistableBundle;
+import android.telephony.CarrierConfigManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.system.ErrnoException;
@@ -23,6 +25,7 @@ import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -194,7 +197,7 @@ final class Info {
     }
 
     /**
-     * Writes the debug dump zip: info, prefs, perms, logcat, the app and dg logs, wire and dg dumps, and the app databases.
+     * Writes the debug dump zip: info, prefs, perms, the carrier config, logcat, the app and dg logs, wire and dg dumps, and the app databases.
      * Tokens and keys go in raw.
      * @param cx  any context
      * @param os  the stream the zip goes to, which this closes
@@ -223,6 +226,7 @@ final class Info {
             zo.putNextEntry(new ZipEntry("dg/dg.log"));
             DG.copy(zo);
             zo.closeEntry();
+            put(zo, "carrier.txt", carr(ap));
             File dd = ap.getDataDir();
             for (String nm : new String[]{"files/dumps", "files/dg", "shared_prefs", "databases"}) {
                 File[] fs = new File(dd, nm).listFiles();
@@ -234,6 +238,68 @@ final class Info {
                     zo.closeEntry();
                 }
             }
+        }
+    }
+
+    /**
+     * Lists the carrier config and the IMS state of every active SIM.
+     * @param ap the app context
+     * @return the carrier lines, or the raw error per SIM when a read fails
+     */
+    static String carr(Context ap) {
+        StringBuilder sb = new StringBuilder();
+        List<SubscriptionInfo> ls = ap.getSystemService(SubscriptionManager.class).getActiveSubscriptionInfoList();
+        if (ls == null) return "no active SIM\n";
+        CarrierConfigManager cc = ap.getSystemService(CarrierConfigManager.class);
+        TelephonyManager tm0 = ap.getSystemService(TelephonyManager.class);
+        for (SubscriptionInfo si : ls) {
+            int sub = si.getSubscriptionId();
+            sb.append("sub ").append(sub).append(" carrier ").append(si.getCarrierName()).append('\n');
+            try {
+                TelephonyManager tm = tm0.createForSubscriptionId(sub);
+                sb.append("  carrier id ").append(tm.getSimCarrierId()).append(' ').append(tm.getSimCarrierIdName())
+                        .append(", specific ").append(tm.getSimSpecificCarrierId()).append('\n');
+                sb.append("  gid1 ").append(tm.getGroupIdLevel1()).append(", data network ").append(tm.getDataNetworkType()).append('\n');
+            } catch (RuntimeException e4) {
+                sb.append("  error reading telephony: ").append(e4).append('\n');
+            }
+            try {
+                PersistableBundle pb = cc.getConfigForSubId(sub);
+                bnd(sb, "  ", pb);
+            } catch (RuntimeException e4) {
+                sb.append("  error reading the carrier config: ").append(e4).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Writes every key of a bundle, sorted, w/ arrays and nested bundles spelled out.
+     * @param sb the text
+     * @param in the indent
+     * @param pb the bundle, or null
+     */
+    @SuppressWarnings("deprecation")
+    private static void bnd(StringBuilder sb, String in, PersistableBundle pb) {
+        if (pb == null) {
+            sb.append(in).append("null\n");
+            return;
+        }
+        for (String k4 : new java.util.TreeSet<>(pb.keySet())) {
+            Object v4 = pb.get(k4);
+            sb.append(in).append(k4).append(' ');
+            if (v4 instanceof PersistableBundle) {
+                sb.append('\n');
+                bnd(sb, in + "  ", (PersistableBundle) v4);
+                continue;
+            }
+            if (v4 instanceof int[]) sb.append(Arrays.toString((int[]) v4));
+            else if (v4 instanceof long[]) sb.append(Arrays.toString((long[]) v4));
+            else if (v4 instanceof double[]) sb.append(Arrays.toString((double[]) v4));
+            else if (v4 instanceof boolean[]) sb.append(Arrays.toString((boolean[]) v4));
+            else if (v4 instanceof Object[]) sb.append(Arrays.toString((Object[]) v4));
+            else sb.append(v4);
+            sb.append('\n');
         }
     }
 

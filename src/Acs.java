@@ -353,6 +353,7 @@ final class Acs {
         RcsClient.blk("rcc.14 config request", str3);
         RcsClient.blk("rcc.14 config answer", rs4.head());
         RcsClient.blk("rcc.14 config body", rs4.text());
+        Tgm.dmp("acs-" + this.rung + ".txt", (str3 + "\n" + rs4.head() + "\n" + rs4.text()).getBytes(StandardCharsets.UTF_8));
         ans(rs4);
         if (zUpi) {
             this.non = "";
