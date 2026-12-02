@@ -66,4 +66,33 @@ final class SmsIn {
         if (kp) d4.sv("vc:" + th, "1");
         if (!kp && !"1".equals(d4.gv("vc:" + th))) Notify.message(cx, th, ad, bd, ts, id);
     }
+
+    /**
+     * Logs every SMS_RECEIVED and DATA_SMS_RECEIVED broadcast (any port), so a bug report shows each SMS that reached the phone.
+     */
+    public static final class Raw extends android.content.BroadcastReceiver {
+        /**
+         * Writes the action, the port, the sender, and the text / data of each part to the app log.
+         * @param cx the context
+         * @param it the broadcast intent
+         */
+        @Override
+        public void onReceive(Context cx, Intent it) {
+            SmsMessage[] m4 = Telephony.Sms.Intents.getMessagesFromIntent(it);
+            RcsClient.p("sms raw: " + it.getAction() + " data " + it.getDataString() + " sub "
+                    + it.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                    + ", " + (m4 == null ? 0 : m4.length) + " parts");
+            if (m4 == null) {
+                return;
+            }
+            for (SmsMessage s4 : m4) {
+                if (s4 == null) {
+                    RcsClient.p("sms raw: part that doesn't decode");
+                    continue;
+                }
+                RcsClient.p("sms raw: from " + s4.getOriginatingAddress() + " at " + s4.getTimestampMillis()
+                        + " body " + s4.getMessageBody() + " data " + (s4.getUserData() == null ? "none" : Sip.hex(s4.getUserData())));
+            }
+        }
+    }
 }

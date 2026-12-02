@@ -723,6 +723,7 @@ public class RcsClient {
         Http.Rsp r4 = H2.post("https://" + h4 + "/" + Tgm.REG + "/" + mth, hd, pb,
                 "application/grpc", RUA, new Http().tmo);
         blk(mth + " answer", r4.head());
+        p("register: " + mth + " answer body " + Sip.hex(r4.body));
         Tgm.dmp(mth + "_" + Tgm.RAP + "_rsp.bin", r4.body);
         Tgm.ST.put(mth, r4.code + " grpc-status " + Tgm.gst(r4));
         return r4;
