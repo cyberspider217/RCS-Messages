@@ -3059,6 +3059,7 @@ public final class Main extends Activity implements Chat.Host {
                 chip("Delete keys", "wipe", null), chip("Turn off RCS on server", "acsoff", null));
         grp(bd, "Group encryption", chip("RCS sign-in", "rreg", null),
                 chip("RCS record sign-in", "rregr", null), chip("Refresh RCS config", "prov", null),
+                chip("Drop RCS config", "acsclr", null),
                 chip("Get certificate", "cert", pn),
                 chip("Publish packages", "mlsup", null), chip("Claim packages", "mlscl", pn),
                 chip("Send MLS test", "mlsgo", pn));

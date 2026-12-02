@@ -2897,6 +2897,13 @@ public class RcsClient {
                 TGM.clear();
                 return "registration cache cleared";
             }
+            if ("acsclr".equals(a4)) {
+                android.content.SharedPreferences.Editor e5 = sp.edit();
+                for (String k5 : new String[]{"acs_tok_", "acs_ver_", "acs_proof_"}) e5.remove(k5 + t4.msis);
+                for (int n5 = 0; n5 <= Acs.RFA; n5++) e5.remove(Acs.rky(n5, t4.msis));
+                e5.remove("acs_try:" + t4.msis).remove("acs_n:" + t4.msis).commit();
+                return "RCS config dropped for " + t4.msis;
+            }
             if ("cnsclr".equals(a4)) {
                 sp.edit().remove("cns_tok:" + t4.msis).remove("cns_exp:" + t4.msis).commit();
                 return "constellation token cleared";
