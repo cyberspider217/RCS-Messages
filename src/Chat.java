@@ -431,6 +431,7 @@ final class Chat {
     private final Map<String, Msg> refs = new HashMap<>();
     private final Map<String, View> ivw = new HashMap<>();
     private final Map<String, int[]> asz = new HashMap<>();
+    private final Set<String> abad = new HashSet<>();
     private final List<long[]> hits = new ArrayList<>();
     private final Runnable srun = this::sfire;
     private View hbr, sbr;
@@ -795,9 +796,10 @@ final class Chat {
         for (String k4 : Objects.equals(ok, hk) ? new String[]{hk} : new String[]{ok, hk}) {
             View vw = k4 == null ? null : ivw.get(k4);
             if (vw == null) continue;
-            int at = rows.indexOfChild(vw);
+            int at = rows.indexOfChild(vw), cidx = kix(msgs, k4);
             rows.removeViewAt(at);
-            View nv = item(kix(msgs, k4));
+            View nv = item(cidx);
+            nv.setTag(rsig(cidx));
             ivw.put(k4, nv);
             rows.addView(nv, at);
         }
@@ -1075,7 +1077,7 @@ final class Chat {
     }
 
     /**
-     * Merges a page into the window, drops the rows far from the view, and redraws the list.
+     * Merges a page into the window, drops the rows far from the view, and redraws the rows that changed.
      * @param pg the page
      */
     private void show(Page pg) {
@@ -1174,26 +1176,48 @@ final class Chat {
             }
         }
         named();
-        fpark();
-        rows.removeAllViews();
-        ivw.clear();
-        if (wtop) rows.addView(topLine());
-        LocalDate dy = null;
+        Map<Object, View> prev = new HashMap<>();
+        for (int cpos = 0; cpos < rows.getChildCount(); cpos++) prev.put(rows.getChildAt(cpos).getTag(), rows.getChildAt(cpos));
+        List<View> want = new ArrayList<>();
+        Map<String, View> kmap = new HashMap<>();
+        if (wtop) want.add(rget(prev, Arrays.asList("t", rcs, ttl, hnt), this::topLine));
+        LocalDate dy = null, tday = LocalDate.now();
         for (int ix = 0; ix < msgs.size(); ix++) {
             Msg mg = msgs.get(ix);
             LocalDate dd = day(mg.ts);
-            if (!dd.equals(dy)) rows.addView(dayLine(dd));
+            if (!dd.equals(dy)) want.add(rget(prev, Arrays.asList("d", dd, tday), () -> dayLine(dd)));
             dy = dd;
-            if (!newKey.isEmpty() && newKey.equals(mg.key)) rows.addView(newLine());
-            View vw = item(ix);
-            ivw.put(mg.key, vw);
-            rows.addView(vw);
+            if (!newKey.isEmpty() && newKey.equals(mg.key)) want.add(rget(prev, Arrays.asList("n", newKey), this::newLine));
+            int cidx = ix;
+            View vw = rget(prev, rsig(ix), () -> item(cidx));
+            kmap.put(mg.key, vw);
+            want.add(vw);
         }
-        typingRow = null;
         if (wend) {
-            for (Later.Item it : pg.lat) if (!gone.contains("later" + it.id)) rows.addView(pending(it));
-            rows.addView(typingRow());
+            for (Later.Item it : pg.lat) {
+                if (gone.contains("later" + it.id)) continue;
+                want.add(rget(prev, Arrays.asList("l", it.id, it.when, it.uri, it.text, when(it.when)), () -> pending(it)));
+            }
+            want.add(rget(prev, Collections.singletonList("y"), this::typingRow));
+        } else {
+            typingRow = null;
         }
+        Set<View> keep = new HashSet<>(want);
+        View fcvw = rows.getFocusedChild();
+        if (fcvw != null && !keep.contains(fcvw)) fpark();
+        for (int cpos = rows.getChildCount() - 1; cpos >= 0; cpos--) if (!keep.contains(rows.getChildAt(cpos))) rows.removeViewAt(cpos);
+        for (int cpos = 0; cpos < want.size(); cpos++) {
+            View rowv = want.get(cpos);
+            if (rows.getChildAt(cpos) == rowv) continue;
+            if (rowv.getParent() == rows) {
+                if (rowv.hasFocus()) fpark();
+                rows.removeView(rowv);
+            }
+            rows.addView(rowv, cpos);
+        }
+        ivw.clear();
+        ivw.putAll(kmap);
+        rows.requestLayout();
         typing();
         strips();
         jvis();
@@ -1338,6 +1362,39 @@ final class Chat {
         fkey = null;
         int scry = list.getScrollY(), fade = list.getVerticalFadingEdgeLength();
         if (rowv != null && rowv.getTop() >= scry + fade && rowv.getBottom() <= scry + list.getHeight() - fade) rowv.requestFocus();
+    }
+
+    /**
+     * Builds the tag of a message row (equal tags mean the row looks the same).
+     * @param rpos the index in {@code msgs}
+     * @return the tag
+     */
+    private List<Object> rsig(int rpos) {
+        Msg cmsg = msgs.get(rpos), qmsg = cmsg.rp == null ? null : keys.get(cmsg.rp);
+        boolean head = !run(rpos > 0 ? msgs.get(rpos - 1) : null, cmsg);
+        boolean tail = !run(cmsg, rpos + 1 < msgs.size() ? msgs.get(rpos + 1) : null);
+        boolean bsyk = busy.contains(cmsg.key), slwk = slow(cmsg);
+        boolean mrow = tail || cmsg.mine && (bsyk || cmsg.st == SENDING || cmsg.st == FAILED || slwk);
+        return Arrays.asList("m", cmsg.key, head, tail, cmsg.key.equals(hk), cmsg.key.equals(lastMine), rcs, bsyk, slwk,
+                cmsg.mine, cmsg.unread, cmsg.body, cmsg.uri, cmsg.wire, cmsg.sender, cmsg.rp, cmsg.ts, cmsg.xp, cmsg.st,
+                new ArrayList<>(cmsg.rc.entrySet()), group && !cmsg.mine && (head || tail) ? who(cmsg) : null,
+                qmsg == null ? null : who(qmsg), qmsg == null ? null : preview(qmsg), mrow ? time(cmsg.ts) : null,
+                abad.contains(cmsg.uri) ? new Object() : null);
+    }
+
+    /**
+     * Gives the row for a tag (an old row when one matches).
+     * @param prev the old rows by tag (a row handed back gets dropped from the map)
+     * @param rtag the tag
+     * @param make builds a new row
+     * @return the row
+     */
+    private static View rget(Map<Object, View> prev, List<Object> rtag, Supplier<View> make) {
+        View rowv = prev.remove(rtag);
+        if (rowv != null) return rowv;
+        rowv = make.get();
+        rowv.setTag(rtag);
+        return rowv;
     }
 
     /**
@@ -1994,7 +2051,12 @@ final class Chat {
                 a.error = ex.toString();
             }
             MAIN.post(() -> {
-                if (a.error == null) atts.put(ck, a);
+                if (a.error == null) {
+                    atts.put(ck, a);
+                    abad.remove(us);
+                } else {
+                    abad.add(us);
+                }
                 done.accept(a);
             });
         });
