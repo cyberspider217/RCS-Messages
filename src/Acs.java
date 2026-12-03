@@ -165,6 +165,10 @@ final class Acs {
                 RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " isn't part of the upi flow, skipping it");
                 continue;
             }
+            if (n4 == 0 && !this.t.imsi.isEmpty()) {
+                RcsClient.p("rcc.14: rung 0, " + RUNG[0] + " has no Bugle match when the SIM gives an IMSI, skipping it");
+                continue;
+            }
             if ((n4 == ATT || n4 == UPI) && !this.upi) {
                 RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " is a upi rung, the carrier has upi off, skipping it");
                 continue;
