@@ -630,7 +630,14 @@ public class RcsClient {
         }
         Cfg c6;
         try {
-            c6 = prov(cx, t4, nacs(cx, t4));
+            boolean z6 = nacs(cx, t4);
+            c6 = prov(cx, t4, z6);
+            String w6 = Acs.WHY.get();
+            if (!z6 && CNSON && m6.upi() && (c6 == null || pick(c6.pick(Cfg.AKEY), "").isEmpty())
+                    && w6 != null && w6.contains("rcs_msisdn_token")) {
+                p("acs: " + t4.msis + " got \"" + w6 + "\", verifying the number and running setup once more");
+                c6 = prov(cx, t4, true);
+            }
         } catch (IOException e4) {
             if (net(e4)) {
                 throw e4;
