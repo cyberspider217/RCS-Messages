@@ -386,7 +386,9 @@ public final class RcsKeep {
                         sp.edit().putLong(fk, nw).commit();
                     }
                     Cns.FRC.remove(ms);
-                    sp.edit().remove(ek).commit();
+                    if (!Cid.nz(sp.getString(ek, "")).startsWith("RCS sign-in: ")) {
+                        sp.edit().remove(ek).commit();
+                    }
                     mset(cx, sp, g4, t4, nw);
                     rcs(cx, sp, g4, t4, nw);
                     Tgm.RAP = Tgm.BAP;
@@ -406,6 +408,10 @@ public final class RcsKeep {
             }
             if (pr.startsWith("pull failed") || pr.startsWith("pull grpc-status")
                     || pr.startsWith("no usable")) {
+                String se = Cid.nz(sp.getString(ek, ""));
+                if (se.startsWith("RCS sign-in: ")) {
+                    return FAIL + Tgm.fe(cx, se);
+                }
                 sp.edit().putString(ek, pr).commit();
                 return FAIL + Tgm.fe(cx, pr);
             }
@@ -482,7 +488,14 @@ public final class RcsKeep {
     static void rcs(Context cx, SharedPreferences sp, Tgm g4, Tel t4, long nw) {
         String ms = t4.msis;
         String rk = Tgm.ck(KRCS, ms, Tgm.BAP);
-        if (nw - sp.getLong(rk, 0L) < WAIT || sp.getLong(Tgm.ck("reg_exp", ms, Tgm.APP), 0L) - nw > LEAD) {
+        String ek = Tgm.ck(KERR, ms, Tgm.BAP);
+        if (sp.getLong(Tgm.ck("reg_exp", ms, Tgm.APP), 0L) - nw > LEAD) {
+            if (Cid.nz(sp.getString(ek, "")).startsWith("RCS sign-in: ")) {
+                sp.edit().remove(ek).commit();
+            }
+            return;
+        }
+        if (nw - sp.getLong(rk, 0L) < WAIT) {
             return;
         }
         Tgm.RAP = Tgm.APP;
@@ -490,9 +503,10 @@ public final class RcsKeep {
             sp.edit().putLong(rk, nw).commit();
             RcsClient.p("keep: " + ms + " RCS sign-in, token "
                     + RcsClient.rrg(cx, g4, t4, Tgm.APP, false).length + " bytes");
+            sp.edit().remove(ek).commit();
         } catch (IOException | RuntimeException e4) {
             RcsClient.err("keep: RCS sign-in of " + ms, e4);
-            sp.edit().putString(Tgm.ck(KERR, ms, Tgm.BAP), "RCS sign-in: " + e4).commit();
+            sp.edit().putString(ek, "RCS sign-in: " + e4).commit();
         } finally {
             Tgm.RAP = Tgm.BAP;
         }
