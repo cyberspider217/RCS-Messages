@@ -159,6 +159,10 @@ final class Acs {
         }
         boolean aw = false;
         for (int n4 = 0; n4 < RUNG.length; n4++) {
+            if (n4 < ATT && this.upi && z) {
+                RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " isn't part of the upi flow, skipping it");
+                continue;
+            }
             if ((n4 == ATT || n4 == UPI) && !this.upi) {
                 RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " is a upi rung, the carrier has upi off, skipping it");
                 continue;
