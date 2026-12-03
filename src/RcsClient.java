@@ -593,7 +593,7 @@ public class RcsClient {
     }
 
     /**
-     * Runs autoconfiguration for a line, w/ the ACS back-off (the Register button skips it).
+     * Runs autoconfiguration for a line, w/ the ACS back-off (the Register button skips it, but not the carrier retry-after).
      * @param cx the app context
      * @param t4 the line
      * @return the configuration, or null when ACS returned none
