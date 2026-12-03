@@ -185,6 +185,8 @@ public final class Main extends Activity implements Chat.Host {
             return b.getAllocationByteCount();
         }
     };
+    /** True while {@code phw} watches the contacts provider. */
+    private boolean phon;
     private final ContentObserver phw = new ContentObserver(hd) {
         /**
          * Drops the decoded contact photos when a contact changes.
@@ -206,7 +208,6 @@ public final class Main extends Activity implements Chat.Host {
         UiHelper.window(this);
         String fe = fonts();
         db = Db.one(this);
-        getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, phw);
         Later.rearm(this);
         if (st != null) {
             vw = st.getInt("vw", -1);
@@ -352,10 +353,14 @@ public final class Main extends Activity implements Chat.Host {
         take(it);
     }
 
-    /** Starts the RCS keepalive, sets the store listener and checks onboarding again. */
+    /** Starts the RCS keepalive, the contacts watcher (w/ the contacts perm), sets the store listener and checks onboarding again. */
     @Override
     protected void onResume() {
         super.onResume();
+        if (!phon && has(android.Manifest.permission.READ_CONTACTS)) {
+            getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, phw);
+            phon = true;
+        }
         Context apcx = getApplicationContext();
         work.execute(() -> {
             try {
@@ -410,7 +415,7 @@ public final class Main extends Activity implements Chat.Host {
         if (chat != null) chat.close();
         chat = null;
         work.shutdown();
-        getContentResolver().unregisterContentObserver(phw);
+        if (phon) getContentResolver().unregisterContentObserver(phw);
         super.onDestroy();
     }
 
