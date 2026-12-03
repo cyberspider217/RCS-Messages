@@ -161,7 +161,10 @@ final class RcsAuto {
         if (pe.length == 0) return 0;
         byte[] r = look(ms,pe,tk);
         int all = 7;
-        for (String n : pe) { int b = RcsClient.cbits(r,n); db.cps(n,b); all &= b; }
+        for (String n : pe) {
+            int b = RcsClient.cbits(r,n); db.cps(n,b); all &= b;
+            db.sv("kh:" + Db.ckey(n),RcsClient.tagv(r,n,Tgm.MTAG[0][0]));
+        }
         return all;
     }
 

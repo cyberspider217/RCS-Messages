@@ -1754,19 +1754,19 @@ final class Tgm {
      * {1: Lgqvh Id, 2: int32 KDS version}. Bugle sets Lgrka.2 to the integer of the peer tag
      * +g.gsma.rcs.mls.mls-kds (bs6/ddlr.smali:1765, bs2/dcle.smali:1401).
      * @param tok the verified auth token
+     * @param kvs the mls-kds value of each peer, in the order of {@code phs}
      * @param phs the peer msisdns to claim packages for
-     * @param kv the peer mls-kds value
      * @return the serialized Lgrjq
      */
-    byte[] ckp(byte[] tok, int kv, String... phs) {
+    byte[] ckp(byte[] tok, int[] kvs, String... phs) {
         Pbw p4 = new Pbw();
         p4.raw(1, khdr(UUID.randomUUID().toString(), tok, APP));
         p4.num(3, 2);
         p4.num(4, 1);
-        for (String ph : phs) {
+        for (int n4 = 0; n4 < phs.length; n4++) {
             Pbw a4 = new Pbw();
-            a4.raw(1, idp(ph, APP));
-            a4.num(2, kv);
+            a4.raw(1, idp(phs[n4], APP));
+            a4.num(2, kvs[n4]);
             p4.raw(5, a4.out());
         }
         return p4.out();

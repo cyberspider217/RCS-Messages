@@ -1156,6 +1156,19 @@ public class RcsClient {
      * @throws IOException when the body does not decode
      */
     static int umb(byte[] b4) throws IOException {
+        String[] t4 = utag(b4);
+        int o4 = t4[0].contains("mls") ? 4 : 0;
+        if (t4[0].equals("+g.3gpp.iari-ref") && (t4[1].contains("iari.rcse.im") || t4[1].contains("iari.rcs.fthttp"))) o4 |= 1;
+        return o4;
+    }
+
+    /**
+     * Splits a feature tag into its name and value.
+     * @param b4 the tag bytes
+     * @return the name and the value, empty when absent
+     * @throws IOException when the body does not decode
+     */
+    static String[] utag(byte[] b4) throws IOException {
         String nm = "", vl = "";
         Pbr r4 = new Pbr(b4);
         while (r4.more()) {
@@ -1168,9 +1181,63 @@ public class RcsClient {
                 r4.skip();
             }
         }
-        int o4 = nm.contains("mls") ? 4 : 0;
-        if (nm.equals("+g.3gpp.iari-ref") && (vl.contains("iari.rcse.im") || vl.contains("iari.rcs.fthttp"))) o4 |= 1;
-        return o4;
+        return new String[]{nm, vl};
+    }
+
+    /**
+     * Reads a feature tag value for an address out of a LookupRegistered answer.
+     * @param b4 the unframed response body
+     * @param ad the address to match
+     * @param nm the tag name
+     * @return the value, or empty when the address shows no such tag
+     * @throws IOException when the body does not decode
+     */
+    static String tagv(byte[] b4, String ad, String nm) throws IOException {
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 4 && r4.wt == 2) {
+                String v4 = xtv(r4.blob(), ad, nm);
+                if (!v4.isEmpty()) return v4;
+            } else {
+                r4.skip();
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Reads a feature tag value out of a registration result.
+     * @param b4 the result bytes
+     * @param ad the address this result must name
+     * @param nm the tag name
+     * @return the value, or empty when the result names another address / shows no such tag
+     * @throws IOException when the body does not decode
+     */
+    static String xtv(byte[] b4, String ad, String nm) throws IOException {
+        boolean hit = false;
+        String o4 = "";
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 1 && r4.wt == 2) {
+                hit = ad.equals(idn(r4.blob()));
+            } else if (r4.fld == 5 && r4.wt == 2) {
+                Pbr w4 = new Pbr(r4.blob());
+                while (w4.more()) {
+                    w4.next();
+                    if (w4.fld == 6 && w4.wt == 2) {
+                        String[] t4 = utag(w4.blob());
+                        if (o4.isEmpty() && t4[0].equals(nm)) o4 = t4[1];
+                    } else {
+                        w4.skip();
+                    }
+                }
+            } else {
+                r4.skip();
+            }
+        }
+        return hit ? o4 : "";
     }
 
     /**
@@ -2849,7 +2916,10 @@ public class RcsClient {
         }
         if ("mlscl".equals(ac)) {
             if (arg == null || arg.trim().isEmpty()) return "A claim needs a peer number. No network request";
-            byte[] rb = g4.krpc("ClaimKeyPackages", g4.ckp(tk, Integer.parseInt(Tgm.MTAG[0][1]), arg.trim()));
+            String[] pr = {arg.trim()};
+            Db d4 = Db.one(cx);
+            RcsAuto.caps(d4, ms, pr, tk);
+            byte[] rb = g4.krpc("ClaimKeyPackages", g4.ckp(tk, Mtg.khs(d4, pr), pr));
             return "KDS returned " + Tgm.ckps(rb).size() + " package(s). Peer trust unchecked";
         }
         if ("mlsgo".equals(ac)) {

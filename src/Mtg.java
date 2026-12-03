@@ -151,6 +151,23 @@ final class Mtg {
     }
 
     /**
+     * Reads the cached mls-kds tag value of each peer, the KDS hint Bugle puts in a claim (bs6/ddlr.smali L1700).
+     * @param dbh   app database
+     * @param peers the peer numbers in E.164
+     * @return the hint of each peer, in the order of {@code peers}
+     * @throws IOException when a peer has no cached hint / a hint that isn't a number
+     */
+    static int[] khs(Db dbh, String[] peers) throws IOException {
+        int[] o4 = new int[peers.length];
+        for (int n4 = 0; n4 < peers.length; n4++) {
+            String h4 = dbh.gv("kh:" + Db.ckey(peers[n4]));
+            if (!h4.matches("[0-9]{1,9}")) throw new IOException(peers[n4] + " has an invalid mls-kds tag: '" + h4 + "'");
+            o4[n4] = Integer.parseInt(h4);
+        }
+        return o4;
+    }
+
+    /**
      * Makes a 1:1 MLS group with the peer and posts CreateMlsConversation for it to the Mls service on {@code host}.
      * @param lin  the line inputs
      * @param dbh  app database
@@ -175,7 +192,7 @@ final class Mtg {
             era = Tgm.gera(gres) + 1;
             gtxt = gtid(gres);
         }
-        List<byte[]> kpms = Tgm.ckps(kdsc.krpc("ClaimKeyPackages", kdsc.ckp(tokn, Integer.parseInt(Tgm.MTAG[0][1]), peers)));
+        List<byte[]> kpms = Tgm.ckps(kdsc.krpc("ClaimKeyPackages", kdsc.ckp(tokn, khs(dbh, peers), peers)));
         String msid = RcsMls.mxid(UUID.randomUUID());
         synchronized (MlsIn.lk(lin.line)) {
             MlsChatStore.Snapshot snap = lin.stor.load(lin.line, MlsIn.CHAT);
