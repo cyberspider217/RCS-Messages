@@ -2530,6 +2530,7 @@ final class Tgm {
     private static final java.util.regex.Pattern MP = java.util.regex.Pattern.compile("MlsError (\\d{1,9})");
     private static final java.util.regex.Pattern HP = java.util.regex.Pattern.compile("HTTP (\\d{1,9})");
     private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration (?:failed \\d+ times for .*|for .* waits for the server retry-after), next try in (\\d+) s");
+    private static final java.util.regex.Pattern CP = java.util.regex.Pattern.compile("waits for the carrier retry-after on every step, carrier \"([^\"]*)\", next try in (\\d+) s");
     private static final java.util.regex.Pattern NP = java.util.regex.Pattern.compile("autoconfiguration returned none \\((.+)\\)");
     private static final java.util.regex.Pattern XP = java.util.regex.Pattern.compile("^(?:pull failed: )?[A-Za-z0-9_.$]+(?:Exception|Error)(?::.*)?$", java.util.regex.Pattern.DOTALL);
     private static final String[] GN = {"Done", "Cancelled", "Unknown error", "Request refused as invalid", "Timed out",
@@ -2757,6 +2758,7 @@ final class Tgm {
         java.util.regex.Matcher g4 = GP.matcher(rw);
         java.util.regex.Matcher h4 = HP.matcher(rw);
         java.util.regex.Matcher a4 = AP.matcher(rw);
+        java.util.regex.Matcher c4 = CP.matcher(rw);
         boolean hg = g4.find();
         int gs = hg ? Integer.parseInt(g4.group(1)) : -1;
         int ht = h4.find() ? Integer.parseInt(h4.group(1)) : 200;
@@ -2768,6 +2770,10 @@ final class Tgm {
                     m4.find() ? Integer.parseInt(m4.group(1)) : -1, rw.contains("ErrorInfo SERVER_THROTTLED"), ht);
         } else if (rw.contains("no verification code arrived")) {
             fr = "No verification code arrived";
+        } else if (c4.find()) {
+            long m5 = (Long.parseLong(c4.group(2)) + 59) / 60;
+            fr = (c4.group(1).isEmpty() ? "The carrier" : c4.group(1)) + "'s setup server asked for a wait. Next try in "
+                    + (m5 >= 60 ? m5 / 60 + " h " : "") + m5 % 60 + " min.";
         } else if (a4.find()) {
             fr = "Setup retry in " + a4.group(1) + " s";
         } else if (rw.contains("Register needs the acs rcs token")) {

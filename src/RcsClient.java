@@ -619,6 +619,15 @@ public class RcsClient {
         if (aw > 0 && !fr && sp.getString("acs_tok_" + t4.msis, "").isEmpty()) {
             throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the server retry-after, next try in " + aw + " s", null);
         }
+        Mcfg m6 = Mcfg.get(cx, t4);
+        long cw = Math.min(Acs.rwt(cx, 1, t4.msis), Acs.rwt(cx, 2, t4.msis));
+        if (cw > 0 && !m6.upi() && !t4.imsi.isEmpty() && !TSON && !m6.ts43
+                && sp.getString("acs_tok_" + t4.msis, "").isEmpty()) {
+            CharSequence cn = cx.getSystemService(android.telephony.TelephonyManager.class)
+                    .createForSubscriptionId(t4.sid).getSimCarrierIdName();
+            throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the carrier retry-after on every step, carrier \""
+                    + (cn == null ? "" : cn) + "\", next try in " + cw + " s", null);
+        }
         Cfg c6;
         try {
             c6 = prov(cx, t4, nacs(cx, t4));
