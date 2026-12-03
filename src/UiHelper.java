@@ -77,6 +77,7 @@ final class UiHelper {
 
     private static Typeface regular, bold, mono;
     private static boolean pix = true;
+    private static float scl = 1f;
 
     /**
      * Sets the three faces for all new views.
@@ -84,13 +85,29 @@ final class UiHelper {
      * @param b  the bold face
      * @param m  the mono face, for code
      * @param px true for the pixel font (no anti-alias), false for a normal font
+     * @param sc the text size factor for {@code r} and {@code b}
      * @throws NullPointerException if a face is missing
      */
-    static void init(Typeface r, Typeface b, Typeface m, boolean px) {
+    static void init(Typeface r, Typeface b, Typeface m, boolean px, float sc) {
         regular = Objects.requireNonNull(r);
         bold = Objects.requireNonNull(b);
         mono = Objects.requireNonNull(m);
         pix = px;
+        scl = sc;
+    }
+
+    /**
+     * Measures the cap height of a face.
+     * @param t the face
+     * @return the ink height of "H" at 1000 px
+     */
+    static float cap(Typeface t) {
+        Paint p4 = new Paint();
+        p4.setTypeface(t);
+        p4.setTextSize(1000f);
+        Rect r4 = new Rect();
+        p4.getTextBounds("H", 0, 1, r4);
+        return r4.height();
     }
 
     /**
@@ -156,7 +173,7 @@ final class UiHelper {
     static void size(TextView tv, float units) {
         int u = unit(tv.getContext());
         float fs = tv.getResources().getConfiguration().fontScale;
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(units * u * fs));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(units * u * fs * scl));
         tv.setLineHeight(Math.round((units + 2) * u * fs));
         int fl = tv.getPaintFlags();
         tv.setPaintFlags(pix ? fl & ~Paint.ANTI_ALIAS_FLAG : fl | Paint.ANTI_ALIAS_FLAG);

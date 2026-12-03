@@ -255,22 +255,23 @@ public final class Main extends Activity implements Chat.Host {
      */
     private String fonts() {
         Typeface m = face("pixel_operator_mono.ttf");
+        Typeface po = face("pixel_operator.ttf");
         String k = prefs().getString("font", "px");
         if (k.equals("sys")) {
-            UiHelper.init(Typeface.DEFAULT, Typeface.DEFAULT_BOLD, m, false);
+            UiHelper.init(Typeface.DEFAULT, Typeface.DEFAULT_BOLD, m, false, UiHelper.cap(po) / UiHelper.cap(Typeface.DEFAULT));
             return null;
         }
         String er = null;
         if (k.equals("file")) {
             try {
                 Typeface r = cfont(new java.io.File(getFilesDir(), "font"));
-                UiHelper.init(r, Typeface.create(r, 700, false), m, false);
+                UiHelper.init(r, Typeface.create(r, 700, false), m, false, 1f);
                 return null;
             } catch (IOException | IllegalArgumentException ex) {
                 er = "error loading custom font: " + ex;
             }
         }
-        UiHelper.init(face("pixel_operator.ttf"), face("pixel_operator_bold.ttf"), m, true);
+        UiHelper.init(po, face("pixel_operator_bold.ttf"), m, true, 1f);
         return er;
     }
 
