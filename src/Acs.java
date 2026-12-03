@@ -31,6 +31,7 @@ final class Acs {
     private final String sid;
     private final String slt = UUID.randomUUID().toString();
     private final Tel t;
+    private final boolean upi;
 
     /**
      * Creates an ACS client.
@@ -39,8 +40,10 @@ final class Acs {
      * @param str     the ACS host
      * @param context the context
      * @param s4      the session id that minted the msisdn token, or null to mint a new one
+     * @param u4      true when the carrier wants UPI provisioning
      */
-    Acs(Http http, Tel tel, String str, Context context, String s4) {
+    Acs(Http http, Tel tel, String str, Context context, String s4, boolean u4) {
+        this.upi = u4;
         this.h = http;
         this.t = tel;
         this.host = str;
@@ -156,6 +159,10 @@ final class Acs {
         }
         boolean aw = false;
         for (int n4 = 0; n4 < RUNG.length; n4++) {
+            if ((n4 == ATT || n4 == UPI) && !this.upi) {
+                RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " is a upi rung, the carrier has upi off, skipping it");
+                continue;
+            }
             if ((n4 == ATT || n4 == UPI) && !z) {
                 RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " needs droidguard, dg=0 skips it");
                 continue;
@@ -196,7 +203,7 @@ final class Acs {
             }
             if (full(cfg)) {
                 RcsClient.p("rcc.14: rung " + RUNG[n4] + " answered version " + cfg.pick(Cfg.VKEY));
-                if (z && cfg.pick(Cfg.MKEY) == null) {
+                if (z && this.upi && cfg.pick(Cfg.MKEY) == null) {
                     this.rtk = sp.getString(pky("acs_tok"), "");
                     this.rvr = sp.getString(pky("acs_ver"), "1");
                     RcsClient.p("rcc.14: this configuration carries no mls proof, running the refresh pair");
@@ -223,7 +230,7 @@ final class Acs {
         if (this.rtk.isEmpty() || wts(REFR)) {
             return null;
         }
-        if (z && !wts(RFA)) {
+        if (z && this.upi && !wts(RFA)) {
             this.rung = RFA;
             RcsClient.p("rcc.14: rung " + RFA + ", refresh attestation, advertising " + MREF);
             once(str, z);
@@ -310,8 +317,10 @@ final class Acs {
             hd4.put("gmscore_instance_id_token", strGid);
             RcsClient.p("rcc.14: gmscore_instance_id_token header attached, " + strGid.length() + " chars");
         }
-        hd4.put("supported_provisioning_types", RcsClient.SPT);
-        RcsClient.p("rcc.14: supported_provisioning_types header = \"" + RcsClient.SPT + "\"");
+        if (this.upi) {
+            hd4.put("supported_provisioning_types", RcsClient.SPT);
+            RcsClient.p("rcc.14: supported_provisioning_types header = \"" + RcsClient.SPT + "\"");
+        }
         String tik = tik();
         if (tik != null) {
             hd4.put("tachyon_identity_key", tik);

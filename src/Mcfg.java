@@ -29,6 +29,7 @@ final class Mcfg {
     final String es;
     final String rlm;
     final boolean ts43;
+    final int us;
 
     /**
      * Reads the flags out of a serialized onboarding flags message (ggeh).
@@ -38,6 +39,7 @@ final class Mcfg {
     private Mcfg(byte[] b4) throws IOException {
         String a4 = "", f4 = "", e4 = "", r4 = "";
         boolean t4 = false;
+        int u4 = 0;
         Pbr p5 = new Pbr(b4);
         while (p5.more()) {
             p5.next();
@@ -49,6 +51,8 @@ final class Mcfg {
                 else r4 = s4;
             } else if (p5.wt == 0 && p5.fld == 55) {
                 t4 = p5.vi() != 0;
+            } else if (p5.wt == 0 && p5.fld == 33) {
+                u4 = (int) p5.vi();
             } else {
                 p5.skip();
             }
@@ -58,6 +62,15 @@ final class Mcfg {
         this.es = e4;
         this.rlm = r4;
         this.ts43 = t4;
+        this.us = u4;
+    }
+
+    /**
+     * Tells if the carrier wants UPI provisioning (bs7/eloz.smali, upi_enabled_state ENABLED_WITH_ACS_FALLBACK / ENABLED_WITHOUT_ACS_FALLBACK).
+     * @return true when the line should run the UPI rungs
+     */
+    boolean upi() {
+        return us == 2 || us == 3;
     }
 
     /**
@@ -106,7 +119,7 @@ final class Mcfg {
             RcsClient.p("mcfg: " + t4.msis + " doesn't use TS.43, dropped its SIM check flag");
         }
         RcsClient.p("mcfg: " + ck + " acs_url \"" + m4.acs + "\", mcc_acs_url_format \"" + m4.fmt
-                + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\"");
+                + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)"));
         return m4;
     }
 
