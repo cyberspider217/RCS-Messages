@@ -1596,7 +1596,10 @@ public class RcsClient {
             try { db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,0,null,null,null); }
             catch (android.database.SQLException | IllegalArgumentException | IllegalStateException | SecurityException ex) { return res + ". History write failed: " + ex.getMessage(); }
             return res;
-        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) { return "Send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage())); }
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+            p("send: thread " + th + " failed: " + ex);
+            return "Send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage()));
+        }
     }
 
     /**
