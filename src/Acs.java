@@ -32,6 +32,7 @@ final class Acs {
     private final String slt = UUID.randomUUID().toString();
     private final Tel t;
     private final boolean upi;
+    private final Mcfg mc;
 
     /**
      * Creates an ACS client.
@@ -40,10 +41,11 @@ final class Acs {
      * @param str     the ACS host
      * @param context the context
      * @param s4      the session id that minted the msisdn token, or null to mint a new one
-     * @param u4      true when the carrier wants UPI provisioning
+     * @param mc4     the carrier settings for the line
      */
-    Acs(Http http, Tel tel, String str, Context context, String s4, boolean u4) {
-        this.upi = u4;
+    Acs(Http http, Tel tel, String str, Context context, String s4, Mcfg mc4) {
+        this.mc = mc4;
+        this.upi = mc4.upi();
         this.h = http;
         this.t = tel;
         this.host = str;
@@ -800,8 +802,8 @@ final class Acs {
         opt(m4, "terminal_sw_version", RcsClient.pick(RcsClient.TSWV, this.t.swv()));
         opt(m4, "client_vendor", RcsClient.CVEN);
         opt(m4, "client_version", RcsClient.CVRS);
-        opt(m4, "rcs_profile", RcsClient.RPRO);
-        opt(m4, "rcs_version", RcsClient.RVER);
+        opt(m4, "rcs_profile", RcsClient.pick(RcsClient.RPRO, this.mc.prf));
+        opt(m4, "rcs_version", RcsClient.pick(RcsClient.RVER, this.mc.rvr));
         boolean u4 = this.rung == UPI && !this.old;
         if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !u4 && !this.t.msis.isEmpty()) {
             m4.put("msisdn", this.t.msis);

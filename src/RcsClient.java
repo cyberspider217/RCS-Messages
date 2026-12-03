@@ -20,8 +20,6 @@ import java.util.UUID;
 public class RcsClient {
     static final int GRPN = 5;
     static final String BPKG = "com.google.android.apps.messaging";
-    static final String CVER = "RCSAndrd-1.0";
-    static final String PROF = "UP_2.6";
     static final String TAG = "rcsc";
     static final String VEND = "goog";
     static final String TGKEY = "AIzaSyCB5sc4sgRVObMraVTM-ymBkANcjiQXcV0";
@@ -256,9 +254,9 @@ public class RcsClient {
         }
         CLOAK = "1".equals(arg(strArr, "cloak", "0"));
         DTYP = arg(strArr, "device_type", "phone");
-        RPRO = arg(strArr, "rcs_profile", "UP_2.3");
-        RVER = arg(strArr, "rcs_version", "6.0");
-        CVRS = arg(strArr, "client_version", "RCSAndrd-1.0");
+        RPRO = arg(strArr, "rcs_profile", "");
+        RVER = arg(strArr, "rcs_version", "");
+        CVRS = arg(strArr, "client_version", "20261007-04.00");
         DGH = arg(strArr, "dgh", "");
         Ts43.APPID = arg(strArr, "tsapp", "ap2014");
         CAPS = arg(strArr, "caps", "");
@@ -2934,7 +2932,7 @@ public class RcsClient {
             }
             if ("acsoff".equals(a4)) {
                 Mcfg m4 = Mcfg.get(cx, t4);
-                return new Acs(new Http(), t4, m4.host(t4), cx, null, m4.upi()).off("-4");
+                return new Acs(new Http(), t4, m4.host(t4), cx, null, m4).off("-4");
             }
             if ("prov".equals(a4)) {
                 Cfg c5 = prov(cx, t4, CNSON);
@@ -3618,6 +3616,6 @@ public class RcsClient {
         p("=== rcc.14 autoconfiguration ===");
         String strHost = mc.host(tel);
         p("acs host " + strHost);
-        return new Acs(http, tel, strHost, context, vs, mc.upi()).run(strTmpTok, strRun, DGON);
+        return new Acs(http, tel, strHost, context, vs, mc).run(strTmpTok, strRun, DGON);
     }
 }

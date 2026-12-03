@@ -30,6 +30,8 @@ final class Mcfg {
     final String rlm;
     final boolean ts43;
     final int us;
+    final String prf;
+    final String rvr;
 
     /**
      * Reads the flags out of a serialized onboarding flags message (ggeh).
@@ -40,6 +42,7 @@ final class Mcfg {
         String a4 = "", f4 = "", e4 = "", r4 = "";
         boolean t4 = false;
         int u4 = 0;
+        String pf4 = "", rv4 = "";
         Pbr p5 = new Pbr(b4);
         while (p5.more()) {
             p5.next();
@@ -51,6 +54,10 @@ final class Mcfg {
                 else r4 = s4;
             } else if (p5.wt == 0 && p5.fld == 55) {
                 t4 = p5.vi() != 0;
+            } else if (p5.wt == 2 && (p5.fld == 14 || p5.fld == 15)) {
+                String s4 = new String(p5.blob(), StandardCharsets.UTF_8).trim();
+                if (p5.fld == 14) pf4 = s4;
+                else rv4 = s4;
             } else if (p5.wt == 0 && p5.fld == 33) {
                 u4 = (int) p5.vi();
             } else {
@@ -63,6 +70,8 @@ final class Mcfg {
         this.rlm = r4;
         this.ts43 = t4;
         this.us = u4;
+        this.prf = pf4.isEmpty() ? "UP_T" : pf4;
+        this.rvr = rv4.isEmpty() ? "5.1B" : rv4;
     }
 
     /**
@@ -119,7 +128,8 @@ final class Mcfg {
             RcsClient.p("mcfg: " + t4.msis + " doesn't use TS.43, dropped its SIM check flag");
         }
         RcsClient.p("mcfg: " + ck + " acs_url \"" + m4.acs + "\", mcc_acs_url_format \"" + m4.fmt
-                + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)"));
+                + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)")
+                + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\"");
         return m4;
     }
 
