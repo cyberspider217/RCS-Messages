@@ -156,12 +156,13 @@ final class MlsIn {
                 RcsClient.p("mls in: " + msid + " in thread " + thid + " from own line " + from + ", not stored");
                 return;
             }
+            text = RcsClient.utx(text.getBytes(StandardCharsets.UTF_8), "mls " + msid);
             String gi = RcsClient.gidt(dbh, thid);
             if (!gi.isEmpty()) dbh.gadd(gi, false, from, line);
             long ts = System.currentTimeMillis();
             if (sb >= 0) dbh.ssb(thid, sb);
             dbh.lnk(msid, dbh.add(thid, 0, text, ts, Db.WMLS, 0, null, null, from));
-            Notify.message(cx, thid, from, text, ts, msid);
+            Notify.message(cx, thid, from, text.isEmpty() ? Chat.NOSHOW : text, ts, msid);
         }
     }
 

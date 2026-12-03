@@ -2510,7 +2510,33 @@ public class RcsClient {
         if (d4.length == 0) {
             d4 = fld(c4, 3);
         }
-        return new String(d4, StandardCharsets.UTF_8);
+        return utx(d4, new String(t4, StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Decodes message text, logging the raw bytes when they aren't clean UTF-8 text.
+     * @param d4 the bytes
+     * @param w4 what the bytes are, for the log
+     * @return the text, or empty when the bytes aren't text
+     */
+    static String utx(byte[] d4, String w4) {
+        String s4;
+        try {
+            s4 = StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(d4)).toString();
+        } catch (java.nio.charset.CharacterCodingException e4) {
+            p("text: " + w4 + " part isn't valid UTF-8, " + d4.length + " bytes, raw " + Base64.encodeToString(d4, Base64.NO_WRAP));
+            return "";
+        }
+        for (int n4 = 0; n4 < s4.length(); n4++) {
+            char c4 = s4.charAt(n4);
+            if (Character.isISOControl(c4) && c4 != '\n' && c4 != '\r' && c4 != '\t') {
+                p("text: " + w4 + " part holds control char " + (int) c4 + ", " + d4.length + " bytes, raw " + Base64.encodeToString(d4, Base64.NO_WRAP));
+                return "";
+            }
+        }
+        return s4;
     }
 
     /**
