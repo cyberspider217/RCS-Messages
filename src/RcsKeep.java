@@ -223,7 +223,7 @@ public final class RcsKeep {
     /**
      * Finishes the registration of a line that waits for its verification code.
      * It returns at once and runs Verify on the keep thread. A body that does not match the
-     * Messages verification text changes nothing.
+     * Messages verification text changes nothing, and a code that got used in the last 30 min gets skipped.
      * @param cx   any context
      * @param from the sender address, which the match ignores
      * @param body the message text, null for none
@@ -240,6 +240,15 @@ public final class RcsKeep {
         }
         String cd = m4.group(1);
         Context ap = cx.getApplicationContext();
+        SharedPreferences sp = ap.getSharedPreferences(Cid.PRF, 0);
+        long nw = System.currentTimeMillis() / 1000L;
+        synchronized (RUN) {
+            if (nw - sp.getLong("vc_used:" + cd, 0L) < WAIT) {
+                RcsClient.p("keep: verification code from " + from + " already used, skipping it");
+                return true;
+            }
+            sp.edit().putLong("vc_used:" + cd, nw).commit();
+        }
         RcsClient.p("keep: a verification code arrived from " + from);
         EX.execute(() -> vrf(ap, cd, sb));
         return true;

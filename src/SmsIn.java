@@ -68,11 +68,11 @@ final class SmsIn {
     }
 
     /**
-     * Logs every SMS_RECEIVED and DATA_SMS_RECEIVED broadcast (any port), so a bug report shows each SMS that reached the phone.
+     * Logs every SMS_RECEIVED and DATA_SMS_RECEIVED broadcast (any port), and hands SMS_RECEIVED text to the RCS keeper.
      */
     public static final class Raw extends android.content.BroadcastReceiver {
         /**
-         * Writes the action, the port, the sender, and the text / data of each part to the app log.
+         * Writes the action, the port, the sender, and the text / data of each part to the app log, then passes SMS_RECEIVED text to {@code RcsKeep.onSms}.
          * @param cx the context
          * @param it the broadcast intent
          */
@@ -85,6 +85,8 @@ final class SmsIn {
             if (m4 == null) {
                 return;
             }
+            StringBuilder sb = new StringBuilder();
+            String ad = null;
             for (SmsMessage s4 : m4) {
                 if (s4 == null) {
                     RcsClient.p("sms raw: part that doesn't decode");
@@ -92,6 +94,16 @@ final class SmsIn {
                 }
                 RcsClient.p("sms raw: from " + s4.getOriginatingAddress() + " at " + s4.getTimestampMillis()
                         + " body " + s4.getMessageBody() + " data " + (s4.getUserData() == null ? "none" : Sip.hex(s4.getUserData())));
+                if (s4.getMessageBody() != null) {
+                    sb.append(s4.getMessageBody());
+                }
+                if (ad == null) {
+                    ad = s4.getOriginatingAddress();
+                }
+            }
+            if (Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(it.getAction())) {
+                RcsKeep.onSms(cx, ad, sb.toString(), it.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+                        SubscriptionManager.INVALID_SUBSCRIPTION_ID));
             }
         }
     }
