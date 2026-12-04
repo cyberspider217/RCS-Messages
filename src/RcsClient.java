@@ -95,6 +95,12 @@ public class RcsClient {
     static final long CPT = 3600000L;
     static final String NORP = "Trouble with RCS chats. Try sending without a reply.";
     static final int RMAX = 7;
+    static final long MRF = 864000L;
+    static final long MJT = 960L;
+    static final long MXS = 604800L;
+    static final long MAG = 2678400L;
+    static final long MCX = 2592000L;
+    static final long MPF = 5184000L;
     static final int CTMO = 15000;
     static String DGENC;
 
@@ -2963,6 +2969,57 @@ public class RcsClient {
     static void mown(byte[][] ch, String ms, byte[] ip, byte[] jp, long now) throws IOException {
         RcsTrust.Result rs = RcsTrust.own(ch, new RcsTrust.Peer(ms, ip, new byte[][]{jp}), java.time.Instant.ofEpochSecond(now));
         if (!rs.trusted) throw new IOException("KDS certificate: " + rs.detail);
+    }
+
+    /**
+     * Reads the validity window from the stored MLS cert chain for a line.
+     * @param sp the rcsc prefs
+     * @param ms the line in E.164
+     * @return the leaf notBefore and the earliest notAfter in the chain, in epoch seconds, or null when the line has no chain
+     * @throws java.security.cert.CertificateException when a stored cert doesn't parse
+     * @throws IllegalArgumentException                when a chain line isn't base64
+     */
+    static long[] mage(android.content.SharedPreferences sp, String ms) throws java.security.cert.CertificateException {
+        String ch = sp.getString(Tgm.ck("mls_chain", ms, Tgm.APP), "").trim();
+        if (ch.isEmpty()) return null;
+        java.security.cert.CertificateFactory cf = java.security.cert.CertificateFactory.getInstance("X.509");
+        long nb = -1, na = Long.MAX_VALUE;
+        for (String ln : ch.split("\n")) {
+            java.security.cert.X509Certificate c4 = (java.security.cert.X509Certificate) cf.generateCertificate(
+                    new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(ln)));
+            if (nb < 0) nb = c4.getNotBefore().getTime() / 1000;
+            na = Math.min(na, c4.getNotAfter().getTime() / 1000);
+        }
+        return new long[]{nb, na};
+    }
+
+    /**
+     * Tells whether the MLS cert of a line needs a refresh, like Bugle (bs3/ddql.smali L1250-1550).
+     * @param ag  the window from {@code mage}, or null when the line has no chain
+     * @param now the current epoch second
+     * @param ms  the line in E.164, for the log
+     * @return true when there's no chain, the cert is stale, or the chain expires soon
+     */
+    static boolean mrnw(long[] ag, long now, String ms) {
+        if (ag == null) {
+            p("mls: " + ms + " has no certificate chain, needs a download");
+            return true;
+        }
+        long tg = ag[0] + MRF, jt = tg + java.util.concurrent.ThreadLocalRandom.current().nextLong(MJT + 1) * 60, sn = ag[1] - MXS;
+        boolean r4 = now > jt || now > sn;
+        p("mls: " + ms + " certificate refresh target " + java.time.Instant.ofEpochSecond(tg) + ", w/ jitter " + java.time.Instant.ofEpochSecond(jt)
+                + ", expiring soon after " + java.time.Instant.ofEpochSecond(sn) + ", now " + java.time.Instant.ofEpochSecond(now) + ", needs refresh " + r4);
+        return r4;
+    }
+
+    /**
+     * Tells whether the MLS cert of a line is young enough to publish the MLS caps, like Bugle (bs3/ddql.smali L1890-2200).
+     * @param ag  the window from {@code mage}, or null when the line has no chain
+     * @param now the current epoch second
+     * @return true when the chain exists and its age is valid
+     */
+    static boolean mcap(long[] ag, long now) {
+        return ag != null && now < ag[0] + MAG && now < ag[1] - MCX;
     }
 
     /**

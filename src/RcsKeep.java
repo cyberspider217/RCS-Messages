@@ -439,7 +439,7 @@ public final class RcsKeep {
     }
 
     /**
-     * Sets up MLS for a line that has no published key packages, once per {@code WAIT}: RCS sign-in, config refresh, cert, and packages.
+     * Sets up MLS for a line, or renews its MLS cert when it's due (bs3/ddru.smali L1283), retrying once per {@code WAIT}: RCS sign-in, config refresh, cert, and packages.
      * @param cx the app context
      * @param sp the stored values
      * @param g4 the client of the line
@@ -449,14 +449,19 @@ public final class RcsKeep {
     static void mset(Context cx, SharedPreferences sp, Tgm g4, Tel t4, long nw) {
         String ms = t4.msis;
         String mk = Tgm.ck("mset", ms, Tgm.BAP);
-        if (sp.getBoolean(Tgm.ck("mls_kp", ms, Tgm.APP), false)) {
-            return;
-        }
+        boolean up = sp.getBoolean(Tgm.ck("mls_kp", ms, Tgm.APP), false);
         if (nw - sp.getLong(mk, 0L) < WAIT) {
             RcsClient.p("keep: " + ms + " MLS setup waits " + (WAIT - nw + sp.getLong(mk, 0L)) + "s");
             return;
         }
         try {
+            RcsClient.p("keep: " + ms + " checking if the MLS certificate needs a refresh");
+            long[] ag = RcsClient.mage(sp, ms);
+            boolean rn = RcsClient.mrnw(ag, nw, ms);
+            if (up && !rn) {
+                RcsClient.p("keep: " + ms + " MLS certificate needs no refresh");
+                return;
+            }
             if (!Cid.nz(sp.getString(Tgm.ck("reg_pend", ms, Tgm.APP), "")).isEmpty()) {
                 RcsClient.p("keep: " + ms + " MLS setup waits for the RCS verification code");
                 return;
@@ -469,12 +474,22 @@ public final class RcsKeep {
                     return;
                 }
             }
-            if (sp.getString(Tgm.ck("mls_chain", ms, Tgm.APP), "").trim().isEmpty()) {
-                RcsClient.p("keep: " + ms + " has no mls chain, running autoconfiguration w/ the ACS back-off");
-                if (RcsClient.pacs(cx, t4) == null) {
-                    throw new IOException("autoconfiguration returned no configuration for " + ms);
+            if (rn) {
+                String pf = sp.getString("acs_proof_" + ms, "");
+                if (ag == null || pf.isEmpty() || Acs.pex(pf) - RcsClient.MPF <= nw) {
+                    RcsClient.p("keep: " + ms + " ACS signature " + (pf.isEmpty() ? "missing" : "expires " + java.time.Instant.ofEpochSecond(Acs.pex(pf)))
+                            + ", running a config refresh w/ the ACS back-off before the certificate request");
+                    if (RcsClient.pacs(cx, t4) == null) {
+                        throw new IOException("autoconfiguration returned no configuration for " + ms);
+                    }
                 }
-                RcsClient.p("keep: " + ms + " " + RcsClient.mact(cx, sp, ms, "cert", ""));
+                String old = sp.getString(Tgm.ck("mls_chain", ms, Tgm.APP), "");
+                RcsClient.p("keep: " + ms + " proceeding w/ certificate chain refresh");
+                String rs = RcsClient.mact(cx, sp, ms, "cert", "");
+                RcsClient.p("keep: " + ms + " " + rs);
+                if (old.equals(sp.getString(Tgm.ck("mls_chain", ms, Tgm.APP), ""))) {
+                    throw new IOException("error refreshing the MLS certificate of " + ms + ": " + rs);
+                }
             }
             RcsClient.p("keep: " + ms + " " + RcsClient.mact(cx, sp, ms, "mlsup", ""));
         } catch (java.net.UnknownHostException e4) {

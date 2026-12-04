@@ -793,13 +793,27 @@ final class Tgm {
     }
 
     /**
-     * Tells whether KDS accepted a KeyPackage upload for one line.
-     * mact writes the mls_kp key after an UploadKeyPackages call that succeeds.
+     * Tells whether a line can advertise the MLS caps, like Bugle (bs3/ddrl.smali L1643-1845).
      * @param ms the line in E.164
-     * @return true when mact stored the flag, false with no app context or no flag
+     * @return true when KDS holds KeyPackages for the line and its cert age is valid, false with no app context
      */
     static boolean mlup(String ms) {
-        return RcsClient.CTX != null && RcsClient.CTX.getSharedPreferences(Cid.PRF, 0).getBoolean(ck("mls_kp", ms, APP), false);
+        if (RcsClient.CTX == null) return false;
+        android.content.SharedPreferences sp = RcsClient.CTX.getSharedPreferences(Cid.PRF, 0);
+        if (!sp.getBoolean(ck("mls_kp", ms, APP), false)) {
+            RcsClient.p("mls: " + ms + " has no KeyPackages on KDS, no MLS caps");
+            return false;
+        }
+        long[] ag;
+        try {
+            ag = RcsClient.mage(sp, ms);
+        } catch (java.security.cert.CertificateException | IllegalArgumentException e4) {
+            RcsClient.err("mls: error validating the certificate chain age of " + ms + ", no MLS caps", e4);
+            return false;
+        }
+        if (RcsClient.mcap(ag, System.currentTimeMillis() / 1000)) return true;
+        RcsClient.p("mls: " + ms + " certificate age is invalid, no MLS caps");
+        return false;
     }
 
     /**
