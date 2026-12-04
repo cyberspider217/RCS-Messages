@@ -495,18 +495,38 @@ public class RcsClient {
      * @throws IOException when the refresh failed on the network / no Register may run yet / the Register failed
      */
     static byte[] rfo(Context cx, Tgm g4, Tel t4, boolean frc) throws IOException {
+        return rfo(cx, g4, t4, frc, false);
+    }
+
+    /**
+     * Renews the registration w/ RegisterRefresh, and w/ Register when the refresh fails.
+     * @param cx  the app context
+     * @param g4  the client with the stored signing key
+     * @param t4  the selected line
+     * @param frc true to skip the Register back-off gate (the Register button)
+     * @param fr  true for Bugle's FORCE_REFRESH: refresh a live token too, and register again just on TachyonError 4, 5, or 14
+     * @return the new token, or the live token when it isn't expiring yet and {@code fr} is false
+     * @throws RegFail     when the server refused the forced refresh w/o TachyonError 4, 5, or 14 / the Register that followed
+     * @throws IOException when the refresh failed on the network / no Register may run yet / the Register failed
+     */
+    static byte[] rfo(Context cx, Tgm g4, Tel t4, boolean frc, boolean fr) throws IOException {
+        boolean ns = Tgm.crid(cx) == 0L && Cid.nz(cx.getSharedPreferences(Cid.PRF, 0).getString(Tgm.ck("reg_tok"), "")).isEmpty();
         try {
-            if (Tgm.crid(cx) == 0L && Cid.nz(cx.getSharedPreferences(Cid.PRF, 0).getString(Tgm.ck("reg_tok"), "")).isEmpty()) {
+            if (ns) {
                 throw new IOException("no stored registration for " + t4.msis + ", RegisterRefresh skipped");
             }
             return rfr(cx, g4, t4);
         } catch (IOException e4) {
             byte[] lv = Tgm.ctok(cx);
-            if (lv != null && !frc) {
+            if (lv != null && !frc && !fr) {
                 err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", keeping the live token", e4);
                 return lv;
             }
             if (net(e4)) {
+                throw e4;
+            }
+            if (fr && !ns && !tre(e4)) {
+                err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", forced refresh failed w/o TachyonError 4, 5, or 14, Bugle sends no Register for that", e4);
                 throw e4;
             }
             android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
@@ -539,6 +559,19 @@ public class RcsClient {
                 throw e5;
             }
         }
+    }
+
+    /**
+     * Tells if a RegisterRefresh error calls for a new Register, like Bugle's dfou.
+     * @param e4 the refresh error
+     * @return true for a RegFail w/ TachyonError 4 (REGISTRATION_NOT_FOUND), 5 (REGISTRATION_UNAUTHENTICATED), or 14 (GAIA_ID_MISMATCH)
+     */
+    static boolean tre(IOException e4) {
+        if (!(e4 instanceof RegFail)) {
+            return false;
+        }
+        int tc = ((RegFail) e4).tachyon;
+        return tc == 4 || tc == 5 || tc == 14;
     }
 
     /**
@@ -706,30 +739,32 @@ public class RcsClient {
     }
 
     /**
-     * Drops the dead RCS token of a line after gRPC 16 and signs in again, skipping the back-off (Bugle does the same in dhbk).
+     * Refreshes the RCS registration of a line after gRPC 16, keeping the stored token and the back-offs (Bugle's FORCE_REFRESH in dhbk).
      * @param cx any context
      * @param t4 the line
      * @return the new RCS token bytes
-     * @throws IOException when the sign-in fails / no live token got stored
+     * @throws IOException when the refresh fails / the Register after TachyonError 4, 5, or 14 fails / no live token got stored
      */
     static synchronized byte[] r16(Context cx, Tel t4) throws IOException {
         String ms = t4.msis;
-        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
-        sp.edit().putLong(Tgm.ck("reg_exp", ms, Tgm.APP), 0L)
-                .remove(Tgm.ck("acs_rtk", ms, Tgm.APP)).remove(Tgm.ck("acs_rtx", ms, Tgm.APP))
-                .remove(Tgm.ck("reg_try", ms, Tgm.APP)).remove(Tgm.ck("reg_n", ms, Tgm.APP))
-                .remove("acs_try:" + ms).remove("acs_n:" + ms).commit();
         String om = Tgm.MS;
+        String ap = Tgm.RAP;
+        String ip = Tgm.RIP;
         try {
-            p("r16: " + ms + " got gRPC 16, signing in to RCS again");
-            rrg(cx, tg(cx, t4), t4, Tgm.APP, true);
+            Tgm g4 = tg(cx, t4);
+            mrc();
+            p("r16: " + ms + " got gRPC 16, forcing a RegisterRefresh w/ the stored RCS token, back-offs stay");
+            rfo(cx, g4, t4, false, true);
         } finally {
             Tgm.MS = om;
+            Tgm.RAP = ap;
+            Tgm.RIP = ip;
         }
-        byte[] tk = areg(sp, ms);
+        byte[] tk = areg(cx.getSharedPreferences(Cid.PRF, 0), ms);
         if (tk == null) {
-            throw new IOException("error signing in to RCS for " + ms + ": no live token stored");
+            throw new IOException("error refreshing the RCS registration for " + ms + ": no live token stored");
         }
+        p("r16: " + ms + " has a live RCS token again, " + tk.length + " bytes");
         return tk;
     }
 
