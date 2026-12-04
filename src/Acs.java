@@ -68,7 +68,7 @@ final class Acs {
     private String dgt;
     private String iid2;
     private String st = "0";
-    private boolean old;
+    private boolean hlt;
     private boolean nou;
     private int cde;
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
@@ -179,6 +179,25 @@ final class Acs {
     }
 
     /**
+     * Picks whether the last refused answer stops the pass, the way Bugle's provisioning states do.
+     * @param n4 the rung that got the answer
+     * @return true when the pass stops and waits for the back-off
+     */
+    private boolean halt(int n4) {
+        int c4 = this.cde;
+        if (c4 == 200) {
+            return false;
+        }
+        boolean up = (n4 == 0 && c4 == 511) || (n4 == 1 && c4 == 403)
+                || ((n4 == ATT || n4 == RFA) && c4 == 500) || (n4 == REFR && (c4 == 403 || c4 == 511));
+        RcsClient.p("rcc.14: " + SN[n4] + " answered " + c4 + (up
+                ? ", Bugle moves on to the next step for this code, climbing"
+                : ", stopping the pass, the back-off runs next"));
+        this.hlt = !up;
+        return this.hlt;
+    }
+
+    /**
      * Walks the auth rungs until the server answers w/ a full configuration.
      * @param str  the as_temp_token (ts43 temp token), or null
      * @param str2 the msisdn token, or null
@@ -210,7 +229,7 @@ final class Acs {
         if (cfgSeen != null && full(cfgSeen)) {
             return cfgSeen;
         }
-        if (wts("the rung walk")) {
+        if (this.hlt || wts("the rung walk")) {
             return cfgSeen;
         }
         for (int n4 = 0; n4 < RUNG.length; n4++) {
@@ -240,12 +259,10 @@ final class Acs {
             this.rung = n4;
             RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4]);
             Cfg cfg = once(str, z);
+            if (halt(n4)) {
+                return cfgSeen;
+            }
             if (cfg == null) {
-                if (n4 == UPI && this.cde == 400 && !this.old) {
-                    this.old = true;
-                    RcsClient.p("rcc.14: rung " + UPI + " answered 400, trying once more w/ msisdn, token and SMS_port in the query");
-                    n4 = ATT - 1;
-                }
                 continue;
             }
             cfgSeen = cfg;
@@ -289,7 +306,7 @@ final class Acs {
             this.rung = RFA;
             RcsClient.p("rcc.14: rung " + RFA + ", refresh attestation, advertising " + MREF);
             once(str, z);
-            if (wts(SN[REFR])) {
+            if (halt(RFA) || wts(SN[REFR])) {
                 return null;
             }
         }
@@ -300,7 +317,9 @@ final class Acs {
             RcsClient.p("rcc.14: rung refresh answered version " + c4.pick(Cfg.VKEY));
             return c4;
         }
-        RcsClient.p("rcc.14: rung refresh carried no configuration, climbing");
+        if (!halt(REFR)) {
+            RcsClient.p("rcc.14: rung refresh carried no configuration, climbing");
+        }
         return c4;
     }
 
@@ -866,7 +885,7 @@ final class Acs {
         opt(m4, "client_version", RcsClient.CVRS);
         opt(m4, "rcs_profile", RcsClient.pick(RcsClient.RPRO, this.mc.prf));
         opt(m4, "rcs_version", RcsClient.pick(RcsClient.RVER, this.mc.rvr));
-        boolean u4 = this.rung == UPI && !this.old;
+        boolean u4 = this.rung == UPI;
         if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !u4 && !this.t.msis.isEmpty()) {
             m4.put("msisdn", this.t.msis);
         }

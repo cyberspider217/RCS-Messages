@@ -90,6 +90,8 @@ public class RcsClient {
     static boolean BINDID = true;
     static boolean ISSAT = true;
     static final long RGAP = 3600L;
+    static final long AGAP = 900L;
+    static final long ATOP = 86400L;
     static final long CPT = 3600000L;
     static final String NORP = "Trouble with RCS chats. Try sending without a reply.";
     static final int RMAX = 7;
@@ -566,7 +568,7 @@ public class RcsClient {
                 Long ra = Acs.RA.get();
                 int n = sp.getInt("acs_n:" + t4.msis, 0);
                 long nx = ra != null ? ra - nw
-                        : n == 0 ? 0L : sp.getLong("acs_try:" + t4.msis, nw) + (RGAP << Math.min(n - 1, RMAX)) - nw;
+                        : n == 0 ? 0L : sp.getLong("acs_try:" + t4.msis, nw) + abo(n) - nw;
                 CharSequence cn = cx.getSystemService(android.telephony.TelephonyManager.class)
                         .createForSubscriptionId(t4.sid).getSimCarrierIdName();
                 s6 = " [carrier \"" + (cn == null ? "" : cn) + "\", next try in " + Math.max(nx, 0L) + " s, steps: "
@@ -608,6 +610,15 @@ public class RcsClient {
     }
 
     /**
+     * Gives the ACS back-off gap after failed passes, like Bugle's provisioning RetryState.
+     * @param n4 the failed pass count
+     * @return the gap in seconds, 0 when no pass failed
+     */
+    static long abo(int n4) {
+        return n4 == 0 ? 0L : Math.min(AGAP << Math.min(n4 - 1, RMAX), ATOP);
+    }
+
+    /**
      * Runs autoconfiguration for a line, w/ the ACS back-off (the Register button skips it, but not the carrier retry-after).
      * @param cx the app context
      * @param t4 the line
@@ -633,7 +644,7 @@ public class RcsClient {
             throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the server retry-after, carrier \""
                     + (cn == null ? "" : cn) + "\", next try in " + rw + " s", null);
         }
-        long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
+        long at = n == 0 ? 0L : lt + abo(n);
         boolean fr = Cns.FRC.contains(t4.msis);
         if (nw < at && !fr) {
             throw new AcsFail("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s", null);
@@ -660,6 +671,7 @@ public class RcsClient {
             Long ra = Acs.RA.get();
             if (ra == null) {
                 sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+                p("acs: " + t4.msis + " got no rcs token, " + (n + 1) + " failed passes, next pass in " + abo(n + 1) + " s");
             } else {
                 p("acs: " + t4.msis + " waits for the server retry-after, " + (ra - nw) + " s, the back-off stays at " + n);
             }
