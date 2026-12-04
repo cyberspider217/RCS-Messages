@@ -480,7 +480,8 @@ public final class RcsKeep {
                 }
             }
             if (sp.getString(Tgm.ck("mls_chain", ms, Tgm.APP), "").trim().isEmpty()) {
-                if (RcsClient.prov(cx, t4, RcsClient.CNSON) == null) {
+                RcsClient.p("keep: " + ms + " has no mls chain, running autoconfiguration w/ the ACS back-off");
+                if (RcsClient.pacs(cx, t4) == null) {
                     throw new IOException("autoconfiguration returned no configuration for " + ms);
                 }
                 RcsClient.p("keep: " + ms + " " + RcsClient.mact(cx, sp, ms, "cert", ""));

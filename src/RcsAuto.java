@@ -265,8 +265,8 @@ final class RcsAuto {
 
     /**
      * Uploads one file to the RCS content server of a line. The server url is the ACS value
-     * ftHTTPCSURI that Acs.sav stores from each full configuration. With no stored url, a
-     * fresh autoconfiguration runs.
+     * ftHTTPCSURI that Acs.sav stores from each full configuration. With no stored url,
+     * autoconfiguration runs w/ the ACS back-off.
      * @param cx   any context of the app
      * @param wire the Tachygram client of the line
      * @param ln   the line
@@ -275,13 +275,14 @@ final class RcsAuto {
      * @param fb   the file bytes
      * @param tk   the registration token
      * @return the blob url at index 0 and its expiry at index 1
-     * @throws IOException when autoconfiguration names no content server or the upload fails
+     * @throws IOException when the ACS back-off still runs / autoconfiguration names no content server / the upload fails
      */
     private static String[] upload(Context cx, Tgm wire, Tel ln, String nm, String mt, byte[] fb, byte[] tk) throws IOException {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
         String bs = sp.getString("acs_fts_" + ln.msis,"");
         if (bs.isEmpty()) {
-            Cfg c6 = RcsClient.prov(cx,ln,false);
+            RcsClient.p("upload: " + ln.msis + " has no stored content server, running autoconfiguration w/ the ACS back-off");
+            Cfg c6 = RcsClient.pacs(cx,ln);
             bs = c6 == null ? "" : RcsClient.pick(c6.pick(Cfg.FKEY),"");
         }
         if (bs.isEmpty()) throw new IOException("No RCS content server (ftHTTPCSURI) stored for " + ln.msis + ". Autoconfiguration sends it with the next full configuration.");
