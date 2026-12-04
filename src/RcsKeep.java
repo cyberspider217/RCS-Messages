@@ -409,7 +409,7 @@ public final class RcsKeep {
                         sp.edit().remove(ek).commit();
                     }
                     mset(cx, sp, g4, t4, nw);
-                    rcs(cx, sp, g4, t4, nw);
+                    rcs(cx, sp, g4, t4, nw, frc);
                     Tgm.RAP = Tgm.BAP;
                     lv = Tgm.ctok(cx) != null;
                 }
@@ -503,8 +503,9 @@ public final class RcsKeep {
      * @param g4 the client of the line
      * @param t4 the line
      * @param nw the current epoch second
+     * @param frc true to skip the try gap and the Register back-off (the Register button)
      */
-    static void rcs(Context cx, SharedPreferences sp, Tgm g4, Tel t4, long nw) {
+    static void rcs(Context cx, SharedPreferences sp, Tgm g4, Tel t4, long nw, boolean frc) {
         String ms = t4.msis;
         String rk = Tgm.ck(KRCS, ms, Tgm.BAP);
         String ek = Tgm.ck(KERR, ms, Tgm.BAP);
@@ -514,14 +515,14 @@ public final class RcsKeep {
             }
             return;
         }
-        if (nw - sp.getLong(rk, 0L) < WAIT) {
+        if (!frc && nw - sp.getLong(rk, 0L) < WAIT) {
             return;
         }
         Tgm.RAP = Tgm.APP;
         try {
             sp.edit().putLong(rk, nw).commit();
             RcsClient.p("keep: " + ms + " RCS sign-in, token "
-                    + RcsClient.rrg(cx, g4, t4, Tgm.APP, false).length + " bytes");
+                    + RcsClient.rrg(cx, g4, t4, Tgm.APP, frc).length + " bytes");
             sp.edit().remove(ek).commit();
         } catch (IOException | RuntimeException e4) {
             RcsClient.err("keep: RCS sign-in of " + ms, e4);
