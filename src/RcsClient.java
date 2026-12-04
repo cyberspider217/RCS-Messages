@@ -3091,9 +3091,11 @@ public class RcsClient {
             Tgm g4 = tg(cx, t4);
             if ("reg".equals(a4)) {
                 Cns.FRC.add(t4.msis);
+                Db d4 = new Db(cx);
                 try {
-                    return "register ok, token " + rfo(cx, g4, t4, true).length + " bytes";
+                    return "register: " + RcsKeep.one(cx, d4, t4, true);
                 } finally {
+                    d4.close();
                     Cns.FRC.remove(t4.msis);
                 }
             }
