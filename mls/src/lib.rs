@@ -520,6 +520,8 @@ fn call_op(op: i32, input: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
             let tree = mls_rs::group::ExportedTree::from_bytes(&input[6])?;
             let (mut gs, _) = cl.join_group(Some(tree), &welcome, Some(tm))?;
             let gid = gs.group_id().to_vec();
+            store.delete_group(&gid);
+            hist.retain(|(id, _)| id != &gid);
             let ep = gs.current_epoch().to_be_bytes().to_vec();
             let auth = gs.epoch_authenticator()?.as_ref().to_vec();
             let st = save(&mut gs, &kp, &store, &mut hist)?;
@@ -1032,6 +1034,85 @@ mod tests {
         let encoded = enc_state(&kp, &gs, &hist)?;
         assert!(encoded.starts_with(MAGIC));
         assert_eq!(dec_state(&encoded)?.2.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn rejoin() -> Result<()> {
+        let pki = Pki::new()?;
+        let roots = vec![pki.root.clone()];
+        let now = MlsTime::now().seconds_since_epoch();
+        let (ac, ask) = pki.leaf("Alice")?;
+        let (bc, bsk) = pki.leaf("Bob")?;
+        let (cc, csk) = pki.leaf("Charlie")?;
+        let gid = b"0f8fad5b-d9cb-469f-a165-70867728950e".to_vec();
+        let mut old = base(&[], &bc, &bsk, &roots, now)?;
+        old.extend([1u32.to_be_bytes().to_vec(), gid.clone()]);
+        let mut bst = call_op(2, &old)?[0].clone();
+        let mut rost = Vec::new();
+        let mut ep = Vec::new();
+        for st in 0..5 {
+            let mut chg = base(&bst, &bc, &bsk, &roots, now)?;
+            let op = if st % 2 == 0 {
+                chg.extend([gid.clone(), call_op(1, &base(&[], &cc, &csk, &roots, now)?)?[1].clone(), Vec::new()]);
+                3
+            } else {
+                chg.extend([gid.clone(), leaf_index(&rost, &cc[0])?.to_be_bytes().to_vec(), Vec::new()]);
+                14
+            };
+            let mut acc = base(&call_op(op, &chg)?[0], &bc, &bsk, &roots, now)?;
+            acc.push(gid.clone());
+            let out = call_op(4, &acc)?;
+            bst = out[0].clone();
+            ep = out[1].clone();
+            rost = out[3].clone();
+        }
+        assert_eq!(ep, 5u64.to_be_bytes());
+        let bkp = call_op(1, &base(&bst, &bc, &bsk, &roots, now)?)?;
+        let mut mk = base(&[], &ac, &ask, &roots, now)?;
+        mk.extend([2u32.to_be_bytes().to_vec(), gid.clone()]);
+        let alc = call_op(2, &mk)?;
+        let mut add = base(&alc[0], &ac, &ask, &roots, now)?;
+        add.extend([gid.clone(), bkp[1].clone(), Vec::new()]);
+        let added = call_op(11, &add)?;
+        let mut acc = base(&added[0], &ac, &ask, &roots, now)?;
+        acc.push(gid.clone());
+        let alc = call_op(4, &acc)?;
+        let wel = unpack(&added[2])?.into_iter().next().ok_or_else(|| anyhow!("no welcome message"))?;
+        let mut jn = base(&bkp[0], &bc, &bsk, &roots, now)?;
+        jn.extend([wel, added[3].clone()]);
+        let bob = call_op(12, &jn)?;
+        assert_eq!(bob[1], gid);
+        assert_eq!(bob[2], 1u64.to_be_bytes());
+        let mut ctl = base(&bob[0], &bc, &bsk, &roots, now)?;
+        ctl.push(gid.clone());
+        assert_eq!(call_op(15, &ctl)?[1], 2u32.to_be_bytes());
+        let mut enc = base(&alc[0], &ac, &ask, &roots, now)?;
+        enc.extend([gid.clone(), b"era 2".to_vec(), b"new era".to_vec()]);
+        let sent = call_op(6, &enc)?;
+        let mut rcv = base(&bob[0], &bc, &bsk, &roots, now)?;
+        rcv.extend([Vec::new(), sent[1].clone()]);
+        let got = call_op(7, &rcv)?;
+        assert_eq!(got[2], b"new era");
+        assert_eq!(got[7], 1u64.to_be_bytes());
+        let kpc = call_op(1, &base(&[], &cc, &csk, &roots, now)?)?;
+        let mut add2 = base(&sent[0], &ac, &ask, &roots, now)?;
+        add2.extend([gid.clone(), kpc[1].clone(), Vec::new()]);
+        let cmt = call_op(3, &add2)?;
+        let mut acc2 = base(&cmt[0], &ac, &ask, &roots, now)?;
+        acc2.push(gid.clone());
+        let alc2 = call_op(4, &acc2)?;
+        let mut rc2 = base(&got[0], &bc, &bsk, &roots, now)?;
+        rc2.extend([gid.clone(), cmt[1].clone()]);
+        let gc = call_op(7, &rc2)?;
+        assert_eq!(gc[1], b"commit");
+        assert_eq!(gc[9], 2u64.to_be_bytes());
+        let mut enc2 = base(&alc2[0], &ac, &ask, &roots, now)?;
+        enc2.extend([gid.clone(), Vec::new(), b"epoch 2".to_vec()]);
+        let s2 = call_op(6, &enc2)?;
+        let mut rc3 = base(&gc[0], &bc, &bsk, &roots, now)?;
+        rc3.extend([gid, s2[1].clone()]);
+        assert_eq!(call_op(7, &rc3)?[2], b"epoch 2");
         Ok(())
     }
 
