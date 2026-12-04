@@ -3695,7 +3695,7 @@ public class RcsClient {
      * Runs the autoconfiguration route for a line.
      * @param context any context
      * @param tel     the line
-     * @param z       true to verify the number w/ Constellation first
+     * @param z       true to verify the number w/ Constellation first, false to send the cached unexpired number token (if any)
      * @return the configuration
      * @throws IOException when autoconfiguration fails
      */
@@ -3706,7 +3706,9 @@ public class RcsClient {
         String strTmpTok = null;
         Mcfg mc = Mcfg.get(context, tel);
         if (!z) {
-            strRun = null;
+            Cns cn = new Cns(context, new Http(), tel);
+            strRun = cn.ctk();
+            if (strRun != null) vs = cn.vsid();
             try {
                 new Cid(context).ready(http);
                 p("instance id ready for the ts43 path");
