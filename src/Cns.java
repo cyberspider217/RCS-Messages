@@ -979,9 +979,12 @@ final class Cns {
      * @throws IOException when the status isn't 200
      */
     byte[] call(String str, String str2, byte[] bArr) throws IOException {
+        long t0 = System.currentTimeMillis();
+        RcsClient.blk("constellation " + str2 + " request, " + bArr.length + "B", Mls.hx(bArr));
         Http.Rsp rspPost = this.h.post(RPC + str + "/" + str2,
                 Http.gh(KEY, "com.google.android.gms", CERT), bArr, "application/x-protobuf");
-        RcsClient.p("constellation: " + str2 + " -> " + rspPost.code + " " + rspPost.body.length + "B");
+        RcsClient.p("constellation: " + str2 + " -> " + rspPost.code + " " + rspPost.body.length + "B in " + (System.currentTimeMillis() - t0) + " ms");
+        RcsClient.blk("constellation " + str2 + " answer", rspPost.head() + Mls.hx(rspPost.body));
         if (rspPost.code != 200) {
             this.lc = code(rspPost.body);
             throw new IOException(str2 + " answered " + rspPost.code + " " + stat(rspPost.body));

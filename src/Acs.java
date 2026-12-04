@@ -398,9 +398,19 @@ final class Acs {
             RcsClient.p("rcc.14: as_temp_token (ts43 temp token) in the multipart body, " + str.length() + " chars");
         }
         boolean pst = zUpi || this.rung == UPI || this.rung == TTK;
+        long t0 = System.currentTimeMillis();
         Http.Rsp rs4 = pst
             ? this.h.post(str3, hh4, bod4, strCty)
             : this.h.get(str3, hh4);
+        RcsClient.p("rcc.14: rung " + this.rung + " answered " + rs4.code + " in " + (System.currentTimeMillis() - t0) + " ms");
+        StringBuilder rq = new StringBuilder((pst ? "POST " : "GET ") + str3 + "\n");
+        for (java.util.Map.Entry<String, String> e6 : hh4.entrySet()) {
+            rq.append(e6.getKey()).append(": ").append(e6.getValue()).append('\n');
+        }
+        if (strCty != null) {
+            rq.append("Content-Type: ").append(strCty).append('\n').append(new String(bod4, StandardCharsets.UTF_8));
+        }
+        str3 = rq.toString();
         RcsClient.blk("rcc.14 config request", str3);
         RcsClient.blk("rcc.14 config answer", rs4.head());
         RcsClient.blk("rcc.14 config body", rs4.text());
