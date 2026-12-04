@@ -586,7 +586,7 @@ public class RcsClient {
      * @param g4 the client with the stored signing key
      * @param t4 the selected line
      * @return the new token, after storing it as the registration or as the pending token
-     * @throws IOException when the acs token, number token, attestation, transport or answer checks fail, leaving the cached registration unchanged
+     * @throws IOException when the acs token, attestation, transport or answer checks fail, leaving the cached registration unchanged
      */
     static byte[] rnw(Context cx, Tgm g4, Tel t4) throws IOException {
         Cfg c6 = pacs(cx, t4);
@@ -616,7 +616,7 @@ public class RcsClient {
         if (DGON) {
             g4.dg(dgtr(cx, t4, t4.msis));
         }
-        g4.inst(cnq(cx, t4, "Register"));
+        g4.inst(cnq(cx, t4));
         byte[] bd;
         if (Tgm.APP.equals(Tgm.RAP)) {
             bd = rchk(rgp(cx, "Register", g4.rbody(null)), "Register");
@@ -897,22 +897,26 @@ public class RcsClient {
     }
 
     /**
-     * Mints the Constellation verified number token that a registration call needs.
-     * Both Register and RegisterRefresh carry it in register data field 34, so both
-     * fail early when the mint returns nothing.
+     * Mints the Constellation verified number token for Register data field 34.
      * @param cx the app context
      * @param t4 the selected line
-     * @param m4 the calling method name, used in the error text
-     * @return the token, never empty
-     * @throws IOException when the mint fails or returns no token, leaving the registration alone
+     * @return the token, or an empty string when Cns fails / returns none (Register then goes out w/o field 34, like Bugle's dgku)
+     * @throws IOException when the mint gets interrupted
      */
-    static String cnq(Context cx, Tel t4, String m4) throws IOException {
-        String c5 = new Cns(cx, new Http(), t4).run();
-        if (c5 == null || c5.isEmpty()) {
-            throw new IOException(m4 + " needs a constellation msisdn token for "
-                    + t4.msis + ", the mint returned none");
+    static String cnq(Context cx, Tel t4) throws IOException {
+        try {
+            String c5 = new Cns(cx, new Http(), t4).run();
+            if (c5 != null && !c5.isEmpty()) {
+                p("register: " + t4.msis + " field 34 carries the Constellation token, " + c5.length() + " chars");
+                return c5;
+            }
+            p("register: " + t4.msis + " Constellation IID token is not available. Cns returned none, Register goes out w/o field 34");
+        } catch (java.io.InterruptedIOException e4) {
+            throw e4;
+        } catch (IOException e4) {
+            err("register: " + t4.msis + " Constellation IID token is not available. Cns failed, Register goes out w/o field 34", e4);
         }
-        return c5;
+        return "";
     }
 
     /**
