@@ -661,7 +661,7 @@ final class RcsAuto {
     }
 
     /**
-     * Sends a stored RCS row as SMS (same row) / as MMS (new row) in a direct chat.
+     * Sends a stored RCS row as SMS (same row) / as MMS (new row) in a direct chat, then revokes its RCS copy.
      * @param cx  any context
      * @param db  the store
      * @param th  the chat thread
@@ -672,29 +672,36 @@ final class RcsAuto {
         synchronized (gate(th)) {
             String res;
             String ur;
+            String wi;
+            String[] pe;
+            Tel ln;
             try {
                 String[] mv = db.gv(key).split(",",4);
                 if (mv.length < 2) throw new IOException("The message " + key + " is gone.");
                 if (mv.length > 3 && !mv[3].isEmpty() && Integer.parseInt(mv[3]) >= Db.RDLV) throw new IOException("The message " + key + " is already delivered.");
                 ur = mv.length > 2 && !mv[2].isEmpty() ? mv[2] : null;
                 String tx = db.mtx(Long.parseLong(key.substring(2)));
-                String[] pe = db.rec(th);
+                pe = db.rec(th);
                 if (pe.length != 1 || db.grp(th)) throw new IOException("Send as text works in direct chats.");
-                Tel ln = RcsClient.asub(cx,db,th);
+                ln = RcsClient.asub(cx,db,th);
+                wi = db.gv("w:" + key);
                 res = ur == null ? RcsClient.sms(cx,ln,pe[0],tx) : MmsOut.send(cx,db,th,ln,pe,tx,ur);
             } catch (IOException | RuntimeException ex) {
                 return "Send failed: " + Tgm.fe(cx,txt(ex));
             }
-            if (!Later.sent(res)) return res;
+            if (!Later.sent(res)) {
+                RcsClient.p("revoke: " + key + " didn't go out as text, its RCS copy stays");
+                return res;
+            }
+            rvk(cx,ln,pe,wi);
             try {
-                String id = db.gv("w:" + key);
                 db.del("rt:" + key);
                 db.del("nd:" + key);
                 if (ur == null) {
                     db.sxs(key,Db.WSMS,Db.SSENT);
-                    db.lnk(id,key);
+                    db.lnk(wi,key);
                 } else {
-                    db.lnk(id,"n:" + res.substring("MMS queued: ".length()));
+                    db.lnk(wi,"n:" + res.substring("MMS queued: ".length()));
                     db.delete(key);
                 }
                 late(cx,db,false);
@@ -703,6 +710,49 @@ final class RcsAuto {
             }
             return res;
         }
+    }
+
+    /**
+     * Revokes the RCS copy of a row that went out as text, like Bugle's ProcessPendingRevocationsAction.
+     * @param cx any context
+     * @param ln the sending line
+     * @param pe the chat's peer numbers
+     * @param wi the wire id of the RCS copy
+     */
+    private static void rvk(Context cx, Tel ln, String[] pe, String wi) {
+        if (wi.isEmpty()) {
+            RcsClient.p("revoke: the row has no RCS wire id, nothing to revoke");
+            return;
+        }
+        byte[] tk = RcsClient.areg(cx.getSharedPreferences(Cid.PRF,0),ln.msis);
+        if (tk == null) {
+            RcsClient.p("revoke: " + wi + " skipped, line " + ln.msis + " has no live RCS token");
+            return;
+        }
+        try {
+            byte[] to = dest(nums(cx,ln,pe)[0],false);
+            try {
+                post(ln.msis,Tgm.MSG,"RevokeMessagesById",rvq(to,wi,tk));
+            } catch (RcsClient.RegFail ex) {
+                if (kind(ex) != 2) throw ex;
+                RcsClient.p("revoke: " + wi + " needs a fresh token, posting again");
+                post(ln.msis,Tgm.MSG,"RevokeMessagesById",rvq(to,wi,RcsClient.r16(cx,ln)));
+            }
+            RcsClient.p("revoke: " + wi + " revoked on line " + ln.msis);
+        } catch (IOException | IllegalArgumentException | IllegalStateException | SecurityException ex) {
+            RcsClient.err("revoking " + wi + ", the text copy stands",ex);
+        }
+    }
+
+    /**
+     * Builds a RevokeMessagesById request (Lgqsj).
+     * @param to the peer the RCS copy went to
+     * @param wi the wire id to revoke
+     * @param tk the registration token
+     * @return the request
+     */
+    private static byte[] rvq(byte[] to, String wi, byte[] tk) {
+        Pbw p = new Pbw(); p.raw(1,head(tk)); p.str(2,wi); p.raw(3,to); return p.out();
     }
 
     /**
