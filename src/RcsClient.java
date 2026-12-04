@@ -3093,7 +3093,7 @@ public class RcsClient {
                 Cns.FRC.add(t4.msis);
                 Db d4 = new Db(cx);
                 try {
-                    return "register: " + RcsKeep.one(cx, d4, t4, true);
+                    return RcsKeep.one(cx, d4, t4, true);
                 } finally {
                     d4.close();
                     Cns.FRC.remove(t4.msis);
