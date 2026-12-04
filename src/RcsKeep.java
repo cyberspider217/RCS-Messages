@@ -58,6 +58,25 @@ public final class RcsKeep {
     private static final java.util.Set<String> RUN =
             java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     private static volatile boolean NET;
+    private static volatile Runnable LSN;
+
+    /**
+     * Sets the listener that runs each time a line's RCS pass ends.
+     * @param r the listener (it runs on the keep thread), or null to drop it
+     */
+    static void lsn(Runnable r) {
+        LSN = r;
+    }
+
+    /**
+     * Marks a line's RCS pass as done and runs the listener.
+     * @param ms the line number
+     */
+    private static void done(String ms) {
+        RUN.remove(ms);
+        Runnable r = LSN;
+        if (r != null) r.run();
+    }
     private static final java.util.concurrent.atomic.AtomicBoolean QD =
             new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -172,8 +191,8 @@ public final class RcsKeep {
                 RcsClient.p("keep: " + ms + " " + one(ap, db, t4, true));
             } finally {
                 Cns.FRC.remove(ms);
-                RUN.remove(ms);
                 db.close();
+                done(ms);
             }
             Push.poke(ap);
         });
@@ -282,7 +301,7 @@ public final class RcsKeep {
                 RcsClient.err("keep: verify failed for " + ms, e4);
                 sp.edit().putString(Tgm.ck(KERR, ms, Tgm.BAP), String.valueOf(e4)).commit();
             } finally {
-                RUN.remove(ms);
+                done(ms);
             }
         }
         wake(cx);
@@ -312,7 +331,7 @@ public final class RcsKeep {
                 try {
                     RcsClient.p("keep: " + t4.msis + " " + one(cx, db, t4, false));
                 } finally {
-                    RUN.remove(t4.msis);
+                    done(t4.msis);
                 }
                 long xr = sp.getLong(Tgm.ck("reg_exp", t4.msis, Tgm.APP), 0L) - LEAD + SLOP;
                 for (long xp : new long[] {sp.getLong(Tgm.ck("reg_exp", t4.msis, Tgm.BAP), 0L), xr}) {

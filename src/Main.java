@@ -139,6 +139,7 @@ public final class Main extends Activity implements Chat.Host {
     private String fwdUri;
     private String sect = "";
     private TextView res;
+    private LinearLayout sco;
     private String pnum;
     private int pfr = CHAT;
     private int dfr = CHAT;
@@ -370,6 +371,9 @@ public final class Main extends Activity implements Chat.Host {
             }
         });
         Db.watch(() -> hd.post(this::rlq));
+        RcsKeep.lsn(() -> hd.post(() -> {
+            if (vw == SETTINGS && sco != null && !isDestroyed()) lines(sco);
+        }));
         if (!rsd && smsOwned()) {
             rsd = true;
             work.execute(() -> {
@@ -407,6 +411,7 @@ public final class Main extends Activity implements Chat.Host {
     protected void onPause() {
         super.onPause();
         Db.watch(null);
+        RcsKeep.lsn(null);
     }
 
     /** Saves the chat draft and stops the worker. */
@@ -2434,6 +2439,7 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout sims = UiHelper.column(this);
         sims.addView(UiHelper.row(this, "Checking SIM cards", null, null, null));
         bd.addView(sims);
+        sco = sims;
         bd.addView(sims(SETTINGS, 0, "New chats use", this::settings));
         int bp = bubp();
         bd.addView(UiHelper.row(this, "Chat bubbles", bp == NotificationManager.BUBBLE_PREFERENCE_ALL ? "All chats"
