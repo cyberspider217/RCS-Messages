@@ -699,7 +699,7 @@ final class Push {
          * @param ms the msisdn of the line
          * @param b4 the InboxMessage bytes
          * @param ep true for an EPHEMERAL message
-         * @throws IOException when the line holds no token, the store fails with tries left, or the ack fails
+         * @throws IOException when the line holds no token / the ack fails
          */
         static void item1(Context cx, String ms, byte[] b4, boolean ep) throws IOException {
             Tel t4 = line(cx, ms);

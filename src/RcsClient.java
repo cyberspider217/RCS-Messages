@@ -2191,30 +2191,21 @@ public class RcsClient {
         }
     }
 
-    static final int PFMAX = 5;
-
     /**
-     * Counts a failed store of an inbound message, and gives up on it after {@code PFMAX} tries.
+     * Logs a failed store of an inbound message w/ its try count, and leaves it on the server.
      * @param db the local store
      * @param b4 the InboxMessage bytes
      * @param e4 the store error
-     * @return the message id to ack, once the message got stored as failed
-     * @throws IOException when the message holds no id / the message still has tries left
+     * @return null, so the message gets no ack
+     * @throws IOException when the message bytes don't decode
      */
     static String pfl(Db db, byte[] b4, Exception e4) throws IOException {
         String id = wid(b4);
-        if (id.isEmpty()) {
-            throw new IOException("error storing a message with no id: " + e4, e4);
-        }
         String k4 = "pfn:" + id;
         int n4 = pi(db.gv(k4), 0) + 1;
         db.sv(k4, Integer.toString(n4));
-        if (n4 < PFMAX) {
-            throw new IOException("error storing message " + id + ", try " + n4 + " of " + PFMAX + ": " + e4, e4);
-        }
-        db.sv("pfb:" + id, Base64.encodeToString(b4, Base64.NO_WRAP));
-        err("message " + id + " failed " + n4 + " times, stored as failed and acked", e4);
-        return id;
+        err("error storing message " + (id.isEmpty() ? "with no id" : id) + ", try " + n4 + ", held", e4);
+        return null;
     }
 
     /**
