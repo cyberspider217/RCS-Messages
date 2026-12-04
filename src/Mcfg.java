@@ -30,6 +30,7 @@ final class Mcfg {
     final String rlm;
     final boolean ts43;
     final int us;
+    final boolean he;
     final String prf;
     final String rvr;
 
@@ -40,7 +41,7 @@ final class Mcfg {
      */
     private Mcfg(byte[] b4) throws IOException {
         String a4 = "", f4 = "", e4 = "", r4 = "";
-        boolean t4 = false;
+        boolean t4 = false, k4 = false;
         int u4 = 0;
         String pf4 = "", rv4 = "";
         Pbr p5 = new Pbr(b4);
@@ -60,6 +61,8 @@ final class Mcfg {
                 else rv4 = s4;
             } else if (p5.wt == 0 && p5.fld == 33) {
                 u4 = (int) p5.vi();
+            } else if (p5.wt == 0 && p5.fld == 29) {
+                k4 = p5.vi() != 0;
             } else {
                 p5.skip();
             }
@@ -70,6 +73,7 @@ final class Mcfg {
         this.rlm = r4;
         this.ts43 = t4;
         this.us = u4;
+        this.he = !k4;
         this.prf = pf4.isEmpty() ? "UP_T" : pf4;
         this.rvr = rv4.isEmpty() ? "5.1B" : rv4;
     }

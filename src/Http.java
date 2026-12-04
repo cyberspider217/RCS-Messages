@@ -31,6 +31,7 @@ import javax.net.ssl.SSLSocketFactory;
 final class Http {
     final Map<String, String> jar = Collections.synchronizedMap(new LinkedHashMap<>());
     int tmo = 120000;
+    android.net.Network net;
 
     /**
      * Creates a client w/ an empty cookie jar.
@@ -265,7 +266,24 @@ final class Http {
         Url url = url(str2);
         Socket socket = null;
         try {
-            if (url.tls) {
+            if (this.net != null) {
+                Socket raw = new Socket();
+                this.net.bindSocket(raw);
+                InetAddress ia = this.net.getByName(url.host);
+                RcsClient.p("http: " + url.host + " over " + this.net + " at " + ia.getHostAddress());
+                raw.connect(new InetSocketAddress(ia, url.port), this.tmo);
+                raw.setSoTimeout(this.tmo);
+                socket = raw;
+                if (url.tls) {
+                    SSLSocket ss = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, url.host, url.port, true);
+                    SSLParameters sp = ss.getSSLParameters();
+                    sp.setServerNames(Collections.singletonList(new SNIHostName(url.host)));
+                    sp.setEndpointIdentificationAlgorithm("HTTPS");
+                    ss.setSSLParameters(sp);
+                    ss.startHandshake();
+                    socket = ss;
+                }
+            } else if (url.tls) {
                 SSLSocket sSLSocket = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
                 sSLSocket.connect(new InetSocketAddress(addr(url.host), url.port), this.tmo);
                 sSLSocket.setSoTimeout(this.tmo);

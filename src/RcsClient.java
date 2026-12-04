@@ -93,6 +93,7 @@ public class RcsClient {
     static final long CPT = 3600000L;
     static final String NORP = "Trouble with RCS chats. Try sending without a reply.";
     static final int RMAX = 7;
+    static final int CTMO = 15000;
     static String DGENC;
 
     /**
@@ -3739,7 +3740,81 @@ public class RcsClient {
         }
         p("=== rcc.14 autoconfiguration ===");
         String strHost = mc.host(tel);
-        p("acs host " + strHost);
-        return new Acs(http, tel, strHost, context, vs, mc).run(strTmpTok, strRun, DGON);
+        p("acs host " + strHost + ", header enrichment " + (mc.he ? "on" : "off"));
+        android.net.ConnectivityManager.NetworkCallback cb = mc.he ? cell(context, tel, http) : null;
+        try {
+            Cfg c4 = new Acs(http, tel, strHost, context, vs, mc).run(strTmpTok, strRun, DGON);
+            if (mc.he && http.net == null && (c4 == null || pick(c4.pick(Cfg.AKEY), "").isEmpty())) {
+                String w4 = Acs.WHY.get();
+                Acs.WHY.set((w4 == null ? "" : w4 + ", ") + "the carrier reads the number from mobile data and this request went over another network, turn on mobile data for this SIM and try again");
+            }
+            return c4;
+        } finally {
+            if (cb != null) {
+                context.getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(cb);
+                p("acs: mobile network for sub " + tel.sid + " released");
+            }
+        }
+    }
+
+    /**
+     * Binds a client to the mobile network of a line, so a header enrichment carrier sees the request come from the SIM.
+     * @param cx any context
+     * @param t4 the line
+     * @param h4 the client to bind
+     * @return the callback to unregister once the request is done, or null when mobile data is off / no mobile network comes up in time
+     * @throws IllegalStateException when the wait gets interrupted
+     */
+    static android.net.ConnectivityManager.NetworkCallback cell(Context cx, Tel t4, Http h4) {
+        android.telephony.TelephonyManager tm = cx.getSystemService(android.telephony.TelephonyManager.class)
+                .createForSubscriptionId(t4.sid);
+        if (!tm.isDataEnabled()) {
+            p("acs: mobile data is off for sub " + t4.sid + ", the request goes over the default network");
+            return null;
+        }
+        android.net.ConnectivityManager cm = cx.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkRequest nr = new android.net.NetworkRequest.Builder()
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .setNetworkSpecifier(new android.net.TelephonyNetworkSpecifier.Builder().setSubscriptionId(t4.sid).build())
+                .build();
+        java.util.concurrent.CompletableFuture<android.net.Network> f4 = new java.util.concurrent.CompletableFuture<>();
+        java.util.concurrent.atomic.AtomicBoolean ua = new java.util.concurrent.atomic.AtomicBoolean();
+        android.net.ConnectivityManager.NetworkCallback cb = new android.net.ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(android.net.Network n4) {
+                f4.complete(n4);
+            }
+
+            @Override
+            public void onUnavailable() {
+                ua.set(true);
+                f4.complete(null);
+            }
+        };
+        long t0 = System.currentTimeMillis();
+        p("acs: requesting the mobile network for sub " + t4.sid + ", wait " + CTMO + " ms");
+        cm.requestNetwork(nr, cb, CTMO);
+        android.net.Network n4;
+        try {
+            n4 = f4.get(CTMO + 1000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+            n4 = null;
+            p("acs: mobile network wait ended: " + e);
+        } catch (InterruptedException e) {
+            cm.unregisterNetworkCallback(cb);
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("error waiting for the mobile network: " + e, e);
+        }
+        if (n4 == null) {
+            p("acs: no mobile network for sub " + t4.sid + " after " + (System.currentTimeMillis() - t0) + " ms" + (ua.get() ? " (unavailable)" : "") + ", the request goes over the default network");
+            if (!ua.get()) cm.unregisterNetworkCallback(cb);
+            return null;
+        }
+        android.net.LinkProperties lp = cm.getLinkProperties(n4);
+        p("acs: mobile network " + n4 + " for sub " + t4.sid + " after " + (System.currentTimeMillis() - t0) + " ms, iface "
+                + (lp == null ? "unknown" : lp.getInterfaceName() + ", addresses " + lp.getLinkAddresses() + ", dns " + lp.getDnsServers()));
+        h4.net = n4;
+        return cb;
     }
 }
