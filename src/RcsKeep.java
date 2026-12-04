@@ -33,7 +33,6 @@ import java.util.regex.Pattern;
  */
 public final class RcsKeep {
     static final String KEEP = "dev.oddbyte.jivingjibe.KEEP";
-    static final String KSTOP = "keep_stop";
     static final String KERR = "keep_err";
     static final String KCODE = "keep_code";
     static final String KFRC = "keep_frc";
@@ -87,8 +86,6 @@ public final class RcsKeep {
 
     /**
      * Starts the keep alive work of this process.
-     * A hard stop on a line stays put, since just the Register button, a Verify, and a carrier
-     * config change clear it.
      * @param cx any context
      * @throws IllegalArgumentException when the manifest declares no RcsKeep$Job service, or
      *     declares it without android.permission.BIND_JOB_SERVICE, which JobScheduler reports
@@ -138,7 +135,7 @@ public final class RcsKeep {
     }
 
     /**
-     * Clears every stop, error and pending code of every line, and asks for one pass now.
+     * Clears every error and pending code of every line, and asks for one pass now.
      * It returns at once, and each line reads back Registering until its pass ends. The caller
      * clears the norcs flag first, because every path stops while that flag is true.
      * @param cx any context
@@ -153,8 +150,7 @@ public final class RcsKeep {
         SharedPreferences.Editor ed = ap.getSharedPreferences(Cid.PRF, 0).edit();
         for (Tel t4 : RcsClient.lns(ap)) {
             String ms = t4.msis;
-            ed.remove(Tgm.ck(KSTOP, ms, Tgm.BAP))
-                    .remove(Tgm.ck(KERR, ms, Tgm.BAP))
+            ed.remove(Tgm.ck(KERR, ms, Tgm.BAP))
                     .remove(Tgm.ck(KCODE, ms, Tgm.BAP));
             RUN.add(ms);
         }
@@ -178,7 +174,6 @@ public final class RcsKeep {
         Tel t4 = RcsClient.tsb(ap, sb);
         String ms = t4.msis;
         ap.getSharedPreferences(Cid.PRF, 0).edit()
-                .remove(Tgm.ck(KSTOP, ms, Tgm.BAP))
                 .remove(Tgm.ck(KERR, ms, Tgm.BAP))
                 .remove(Tgm.ck(KCODE, ms, Tgm.BAP))
                 .remove(Tgm.ck("mset", ms, Tgm.BAP)).commit();
@@ -216,10 +211,6 @@ public final class RcsKeep {
             return NONUM;
         }
         SharedPreferences sp = ap.getSharedPreferences(Cid.PRF, 0);
-        String st = Cid.nz(sp.getString(Tgm.ck(KSTOP, ms, Tgm.BAP), ""));
-        if (!st.isEmpty()) {
-            return FAIL + Tgm.fe(ap, st);
-        }
         if (blk(ap, ms)) {
             return "Waiting for SIM check access";
         }
@@ -294,7 +285,6 @@ public final class RcsKeep {
                 }
                 RcsClient.p("keep: " + ms + " " + r4);
                 sp.edit().remove(Tgm.ck(KCODE, ms, Tgm.BAP))
-                        .remove(Tgm.ck(KSTOP, ms, Tgm.BAP))
                         .remove(Tgm.ck(KERR, ms, Tgm.BAP))
                         .remove(Tgm.ck("mset", ms, Tgm.BAP)).commit();
             } catch (IOException | RuntimeException e4) {
@@ -356,7 +346,7 @@ public final class RcsKeep {
      * packages.
      * A denied SIM check appop or blocked dynamic code loading ends the pass with no network
      * call. A line with no phone number ends it with no network call as well, because each
-     * store key and each sign-in names the number. A stored stop or a pending code skips the renewal and still drains the queue,
+     * store key and each sign-in names the number. A code wait that timed out or a pending code skips the renewal and still drains the queue,
      * because the pull runs on the token the autoconfiguration answer carries.
      * It holds the RcsClient monitor over the renewal, because the scope, the line and the
      * wire format live in static fields that every caller of RcsClient shares.
@@ -372,7 +362,6 @@ public final class RcsKeep {
             return NONUM;
         }
         SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
-        String sk = Tgm.ck(KSTOP, ms, Tgm.BAP);
         String ek = Tgm.ck(KERR, ms, Tgm.BAP);
         String ok = Tgm.ck(KCODE, ms, Tgm.BAP);
         String fk = Tgm.ck(KFRC, ms, Tgm.BAP);
@@ -387,10 +376,11 @@ public final class RcsKeep {
         if (cd != 0L && nw - cd < WAIT) {
             return "Registering";
         }
-        String st = Cid.nz(sp.getString(sk, ""));
+        String st = "";
         if (cd != 0L) {
             st = "no verification code arrived within " + WAIT + " seconds";
-            sp.edit().remove(ok).putString(sk, st).commit();
+            RcsClient.p("keep: " + ms + " " + st + ", the Register back-off picks the next try");
+            sp.edit().remove(ok).putString(ek, st).commit();
         }
         boolean lv = false;
         try {
@@ -438,7 +428,7 @@ public final class RcsKeep {
         } catch (RcsClient.RegFail e4) {
             RcsClient.err("keep: " + ms, e4);
             String tx = Cid.nz(e4.getMessage());
-            sp.edit().putString(e4.hard() ? sk : ek, tx).commit();
+            sp.edit().putString(ek, tx).commit();
             return FAIL + Tgm.fe(cx, tx);
         } catch (IOException | RuntimeException e4) {
             RcsClient.err("keep: " + ms, e4);
@@ -860,7 +850,7 @@ public final class RcsKeep {
     public static final class Line extends BroadcastReceiver {
         /**
          * Starts the keep work for one of the three actions this receiver declares, at most once per {@code LGAP} seconds.
-         * A carrier config change also clears the hard stop of every line. Losing the SMS role stops all RCS work and drops the registrations right away.
+         * Losing the SMS role stops all RCS work and drops the registrations right away.
          * @param cx the receiver context
          * @param it the broadcast, whose action names the work
          */
@@ -889,13 +879,7 @@ public final class RcsKeep {
                 if (off(ap) || Math.abs(nw - sp.getLong(KLINE, 0L)) < LGAP) {
                     return;
                 }
-                SharedPreferences.Editor ed = sp.edit().putLong(KLINE, nw);
-                if (CarrierConfigManager.ACTION_CARRIER_CONFIG_CHANGED.equals(a4)) {
-                    for (Tel t4 : RcsClient.lns(ap)) {
-                        ed.remove(Tgm.ck(KSTOP, t4.msis, Tgm.BAP));
-                    }
-                }
-                ed.commit();
+                sp.edit().putLong(KLINE, nw).commit();
                 PendingResult pr = goAsync();
                 EX.execute(() -> {
                     try {

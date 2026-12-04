@@ -472,42 +472,42 @@ public class RcsClient {
     }
 
     /**
-     * Renews the registration of the current scope w/ RegisterRefresh, and w/ Register when the refresh fails.
+     * Renews the registration of the current scope w/ RegisterRefresh, and w/ Register when none is stored / the refresh fails w/ TachyonError 4, 5, or 14.
      * @param cx the app context
      * @param g4 the client with the stored signing key
      * @param t4 the selected line
      * @return the new token
-     * @throws RegFail     when the server refused the Register that followed
-     * @throws IOException when the Register that followed failed
+     * @throws RegFail     when the server refused the refresh / the Register that followed
+     * @throws IOException when the refresh / the Register that followed failed
      */
     static byte[] rfo(Context cx, Tgm g4, Tel t4) throws IOException {
         return rfo(cx, g4, t4, false);
     }
 
     /**
-     * Renews the registration w/ RegisterRefresh, and w/ Register when the refresh fails and the token is expiring.
-     * @param cx the app context
-     * @param g4 the client with the stored signing key
-     * @param t4 the selected line
-     * @param frc true to skip the Register back-off gate (the Register button)
+     * Renews the registration w/ RegisterRefresh, and w/ Register when none is stored / the refresh fails w/ TachyonError 4, 5, or 14 / the Register button asks.
+     * @param cx  the app context
+     * @param g4  the client with the stored signing key
+     * @param t4  the selected line
+     * @param frc true for the Register button, which skips the Register back-off gate and registers again after any refresh error
      * @return the new token, or the live token when it isn't expiring yet
-     * @throws RegFail     when the server refused the Register that followed
-     * @throws IOException when the refresh failed on the network / no Register may run yet / the Register failed
+     * @throws RegFail     when the server refused the refresh / the Register that followed
+     * @throws IOException when the refresh failed / no Register may run yet / the Register failed
      */
     static byte[] rfo(Context cx, Tgm g4, Tel t4, boolean frc) throws IOException {
         return rfo(cx, g4, t4, frc, false);
     }
 
     /**
-     * Renews the registration w/ RegisterRefresh, and w/ Register when the refresh fails.
+     * Renews the registration w/ RegisterRefresh, and w/ Register when none is stored / the refresh fails w/ TachyonError 4, 5, or 14 / the Register button asks.
      * @param cx  the app context
      * @param g4  the client with the stored signing key
      * @param t4  the selected line
-     * @param frc true to skip the Register back-off gate (the Register button)
-     * @param fr  true for Bugle's FORCE_REFRESH: refresh a live token too, and register again just on TachyonError 4, 5, or 14
+     * @param frc true for the Register button, which skips the Register back-off gate and registers again after any refresh error
+     * @param fr  true for Bugle's FORCE_REFRESH, which doesn't fall back to the live token when the refresh fails
      * @return the new token, or the live token when it isn't expiring yet and {@code fr} is false
-     * @throws RegFail     when the server refused the forced refresh w/o TachyonError 4, 5, or 14 / the Register that followed
-     * @throws IOException when the refresh failed on the network / no Register may run yet / the Register failed
+     * @throws RegFail     when the server refused the refresh / the Register that followed
+     * @throws IOException when the refresh failed / no Register may run yet / the Register failed
      */
     static byte[] rfo(Context cx, Tgm g4, Tel t4, boolean frc, boolean fr) throws IOException {
         boolean ns = Tgm.crid(cx) == 0L && Cid.nz(cx.getSharedPreferences(Cid.PRF, 0).getString(Tgm.ck("reg_tok"), "")).isEmpty();
@@ -525,8 +525,8 @@ public class RcsClient {
             if (net(e4)) {
                 throw e4;
             }
-            if (fr && !ns && !tre(e4)) {
-                err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", forced refresh failed w/o TachyonError 4, 5, or 14, Bugle sends no Register for that", e4);
+            if (!ns && !frc && !tre(e4)) {
+                err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", refresh failed w/o TachyonError 4, 5, or 14, Bugle sends no Register for that, the next keep pass refreshes again", e4);
                 throw e4;
             }
             android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
@@ -830,7 +830,7 @@ public class RcsClient {
     /**
      * Names one registration call that the server refused.
      * It carries the HTTP code, the gRPC status and the TachyonError of the trailer, so a
-     * caller picks between another try and a stop without reading the text again.
+     * caller picks its next step without reading the text again.
      */
     static final class RegFail extends IOException {
         final int http;
@@ -849,14 +849,6 @@ public class RcsClient {
             this.http = ht;
             this.grpc = gr;
             this.tachyon = tc;
-        }
-
-        /**
-         * States whether another try of the same call leads nowhere.
-         * @return true for an HTTP 4xx, for gRPC 7 and for gRPC 16
-         */
-        boolean hard() {
-            return (http >= 400 && http < 500) || grpc == 7 || grpc == 16;
         }
     }
 
