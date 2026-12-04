@@ -557,8 +557,22 @@ public class RcsClient {
         String a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
         if (a6.isEmpty()) {
             String w4 = Acs.WHY.get();
+            java.util.ArrayList<String> st = Acs.STP.get();
+            String s6 = "";
+            if (!st.isEmpty()) {
+                android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+                long nw = System.currentTimeMillis() / 1000L;
+                Long ra = Acs.RA.get();
+                int n = sp.getInt("acs_n:" + t4.msis, 0);
+                long nx = ra != null ? ra - nw
+                        : n == 0 ? 0L : sp.getLong("acs_try:" + t4.msis, nw) + (RGAP << Math.min(n - 1, RMAX)) - nw;
+                CharSequence cn = cx.getSystemService(android.telephony.TelephonyManager.class)
+                        .createForSubscriptionId(t4.sid).getSimCarrierIdName();
+                s6 = " [carrier \"" + (cn == null ? "" : cn) + "\", next try in " + Math.max(nx, 0L) + " s, steps: "
+                        + String.join(", ", st) + "]";
+            }
             throw new AcsFail("Register needs the acs rcs token for " + t4.msis
-                    + ", autoconfiguration returned none" + (w4 == null ? "" : " (" + w4 + ")"), null);
+                    + ", autoconfiguration returned none" + (w4 == null ? "" : " (" + w4 + ")") + s6, null);
         }
         boolean f26 = !Tgm.APP.equals(Tgm.RIP);
         p(f26 ? "register: acs rcs token " + a6.length() + " chars for field 26" : "register: no field 26");

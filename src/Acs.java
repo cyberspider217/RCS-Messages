@@ -73,6 +73,31 @@ final class Acs {
     private int cde;
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
     static final ThreadLocal<Long> RA = new ThreadLocal<>();
+    static final ThreadLocal<java.util.ArrayList<String>> STP = ThreadLocal.withInitial(java.util.ArrayList::new);
+    static final String[] SN = {"no-auth step", "SIM step", "number step", "attestation step", "number token step", "temp token step", "refresh step", "refresh attestation step"};
+
+    /**
+     * Names an ACS answer code the way Bugle's config refresh does.
+     * @param c4 the HTTP code
+     * @param w4 the server reason phrase, or null
+     * @return the reason text, empty when the code has no name and the server sent no phrase
+     */
+    static String rsn(int c4, String w4) {
+        switch (c4) {
+            case 400: return "Bad Request";
+            case 401: return "Unauthorized";
+            case 403: return "Forbidden";
+            case 404: return "Not Found";
+            case 405: return "Method Not Allowed";
+            case 429: return "Too Many Requests";
+            case 500: return "Internal Server Error";
+            case 501: return "Not Supported";
+            case 503: return "Service Unavailable";
+            case 504: return "Gateway Timeout";
+            case 511: return "Network Authentication Required";
+            default: return w4 == null ? "" : w4.trim();
+        }
+    }
 
     /**
      * Builds the store key for the retry-after end of a rung.
@@ -129,8 +154,14 @@ final class Acs {
                 RcsClient.p("rcc.14: rung " + this.rung + " got a retry-after that isn't seconds: " + ra);
             }
         }
+        String dm = rs4.hd("x-acs-debug-message");
+        if (rs4.code != 200) {
+            String r5 = rsn(rs4.code, rs4.why);
+            STP.get().add(SN[this.rung] + " " + rs4.code + (r5.isEmpty() ? "" : " " + r5)
+                    + (dm == null || dm.isEmpty() ? "" : ": " + dm));
+            RcsClient.p("rcc.14: rung " + this.rung + " refused, " + rs4.code + " " + r5 + ", x-acs-debug-message " + (dm == null ? "none" : "\"" + dm + "\""));
+        }
         if (rs4.code != 200 && (this.rung == UPI || this.rung == TTK || this.rung == REFR)) {
-            String dm = rs4.hd("x-acs-debug-message");
             WHY.set("HTTP " + rs4.code + " at the final step" + (dm == null || dm.isEmpty() ? "" : ": " + dm));
         }
     }
@@ -147,6 +178,7 @@ final class Acs {
         this.mtk = str2;
         WHY.remove();
         RA.remove();
+        STP.get().clear();
         SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
         this.rtk = sp.getString(pky("acs_tok"), "");
         this.rvr = sp.getString(pky("acs_ver"), "1");

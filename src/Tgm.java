@@ -2531,6 +2531,7 @@ final class Tgm {
     private static final java.util.regex.Pattern HP = java.util.regex.Pattern.compile("HTTP (\\d{1,9})");
     private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration (?:failed \\d+ times for .*|for .* waits for the server retry-after), next try in (\\d+) s");
     private static final java.util.regex.Pattern CP = java.util.regex.Pattern.compile("waits for the carrier retry-after on every step, carrier \"([^\"]*)\", next try in (\\d+) s");
+    private static final java.util.regex.Pattern SP = java.util.regex.Pattern.compile("autoconfiguration returned none.*? \\[carrier \"([^\"]*)\", next try in (\\d+) s, steps: (.+)\\]$", java.util.regex.Pattern.DOTALL);
     private static final java.util.regex.Pattern NP = java.util.regex.Pattern.compile("autoconfiguration returned none \\((.+)\\)");
     private static final java.util.regex.Pattern XP = java.util.regex.Pattern.compile("^(?:pull failed: )?[A-Za-z0-9_.$]+(?:Exception|Error)(?::.*)?$", java.util.regex.Pattern.DOTALL);
     private static final String[] GN = {"Done", "Cancelled", "Unknown error", "Request refused as invalid", "Timed out",
@@ -2776,6 +2777,12 @@ final class Tgm {
                     + (m5 >= 60 ? m5 / 60 + " h " : "") + m5 % 60 + " min.";
         } else if (a4.find()) {
             fr = "Setup retry in " + a4.group(1) + " s";
+        } else if (SP.matcher(rw).find()) {
+            java.util.regex.Matcher s4 = SP.matcher(rw);
+            s4.find();
+            long m5 = (Long.parseLong(s4.group(2)) + 59) / 60;
+            fr = (s4.group(1).isEmpty() ? "The carrier" : s4.group(1)) + "'s setup server refused setup: " + s4.group(3) + "."
+                    + (m5 == 0 ? "" : " Next try in " + (m5 >= 60 ? m5 / 60 + " h " : "") + m5 % 60 + " min.");
         } else if (rw.contains("Register needs the acs rcs token")) {
             java.util.regex.Matcher n4 = NP.matcher(rw);
             fr = "RCS setup returned no token" + (n4.find() ? " (" + n4.group(1) + ")" : "");
