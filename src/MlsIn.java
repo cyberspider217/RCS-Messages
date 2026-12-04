@@ -408,15 +408,28 @@ final class MlsIn {
             else dlv(g4, tk, lctx, rto, msid, wire);
             return ack;
         } catch (IllegalStateException ex) {
-            if (!String.valueOf(ex.getMessage()).contains("epoch history is unavailable")) {
+            if (String.valueOf(ex.getMessage()).contains("epoch history is unavailable")) {
+                RcsClient.err("mls in: message " + inid + " from " + addr + " names an epoch this line holds no keys for, era " + era(wire) + ", group " + (grid.isEmpty() ? "1:1" : grid) + ", held", ex);
+            } else {
                 RcsClient.err("mls in: message " + inid + " from " + addr + " failed, held", ex);
-                return null;
             }
-            RcsClient.err("mls in: message " + inid + " from " + addr + " is from an old epoch, dropped", ex);
-            return inid;
+            return null;
         } catch (IOException | GeneralSecurityException | RuntimeException ex) {
             RcsClient.err("mls in: message " + inid + " from " + addr + " failed, held", ex);
             return null;
+        }
+    }
+
+    /**
+     * Reads the Era-ID of a part for a log line.
+     * @param wire the parsed part
+     * @return the Era-ID, or the read error text
+     */
+    private static String era(MlsWire wire) {
+        try {
+            return Long.toString(wire.era());
+        } catch (IOException ex) {
+            return "unreadable (" + ex.getMessage() + ")";
         }
     }
 

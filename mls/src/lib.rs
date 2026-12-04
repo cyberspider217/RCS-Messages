@@ -445,7 +445,7 @@ fn call_op(op: i32, input: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
             if ep_msg == gs.current_epoch() && hist_get(&hist, &gid, ep_msg).is_none() {
                 remember(&mut hist, &gs)?;
             }
-            let meta = hist_get(&hist, &gid, ep_msg).ok_or_else(|| anyhow!("message epoch history is unavailable"))?;
+            let meta = hist_get(&hist, &gid, ep_msg).ok_or_else(|| anyhow!("message epoch history is unavailable, message epoch {}, group epoch {}", ep_msg, gs.current_epoch()))?;
             let got = gs.process_incoming_message(incoming)?;
             let (kind, plain, aad, ix, sender_id, gen) = match got {
                 ReceivedMessage::ApplicationMessage(app) => {
