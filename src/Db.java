@@ -1761,6 +1761,28 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Gets the thread of a stored row.
+     * @param key the row key: m: and the SMS id, n: and the MMS id, or l: and the local rowid
+     * @return the thread id, or -1 when the row is gone
+     * @throws IllegalArgumentException when the key has another form
+     * @throws IllegalStateException    when the provider returns no cursor
+     */
+    long kth(String key) {
+        if (!key.matches("[mnl]:[0-9]+")) throw new IllegalArgumentException("row key has an invalid form: " + key);
+        long id = Long.parseLong(key.substring(2));
+        if (key.startsWith("l:")) {
+            try (Cursor c4 = getReadableDatabase().rawQuery("SELECT tid FROM local_msg WHERE rowid=?", new String[]{Long.toString(id)})) {
+                return c4.moveToFirst() ? c4.getLong(0) : -1;
+            }
+        }
+        Uri u4 = ContentUris.withAppendedId(key.startsWith("m:") ? Telephony.Sms.CONTENT_URI : MM, id);
+        try (Cursor c4 = this.cx.getContentResolver().query(u4, new String[]{"thread_id"}, null, null, null)) {
+            if (c4 == null) throw new IllegalStateException("error reading " + u4 + ": no cursor");
+            return c4.moveToFirst() ? c4.getLong(0) : -1;
+        }
+    }
+
+    /**
      * Ties one wire message id to the stored row that carries it.
      * A receipt names the message id alone, so the store needs this map to find the row.
      * @param m4 the wire message id, the same value the send put in the request header

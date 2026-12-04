@@ -2410,7 +2410,7 @@ public class RcsClient {
         boolean rr = ad.startsWith("+") || ad.length() == 32;
         if (!db.gv("x:" + id).isEmpty()) {
             p("pull: " + id + " from " + ad + " already landed, delivered receipt goes again");
-            if (rr) rsnd(cx, g4, tk, ad, Db.RDLV, ci);
+            if (rr) rsnd(cx, g4, tk, ad, Db.RDLV, ci, gi);
             return id;
         }
         if (!rr) {
@@ -2424,7 +2424,7 @@ public class RcsClient {
                     System.currentTimeMillis());
             p("pull: " + id + " from " + ad + ", reaction " + ("1".equals(rx[2]) ? "removed" : "added")
                     + (rk.isEmpty() ? ", which names no local row" : " on " + rk));
-            if (rr) rsnd(cx, g4, tk, ad, Db.RDLV, ci);
+            if (rr) rsnd(cx, g4, tk, ad, Db.RDLV, ci, gi);
             return id;
         }
         int wt = Db.WRCS;
@@ -2456,9 +2456,11 @@ public class RcsClient {
         if (!rp.isEmpty()) db.setReplyWire(key, rp);
         Tgm.typingPut(th, ad, 0L);
         if (rr) {
-            rsnd(cx, g4, tk, ad, Db.RDLV, ci);
-            String q4 = db.gv("rd:" + ad);
-            db.sv("rd:" + ad, (q4.isEmpty() ? "" : q4 + "\n") + ci);
+            rsnd(cx, g4, tk, ad, Db.RDLV, ci, gi);
+            String qk = "rd:" + (gi.isEmpty() ? ad : gi);
+            String q4 = db.gv(qk);
+            db.sv(qk, (q4.isEmpty() ? "" : q4 + "\n") + ci + (gi.isEmpty() ? "" : " " + ad));
+            p("pull: read receipt for " + ci + " queued under " + qk);
         }
         return id;
     }
@@ -2478,38 +2480,43 @@ public class RcsClient {
      * @param ad  the msisdn that sent the message
      * @param knd Db.RDLV for delivered and Db.RDSP for read
      * @param tgt the client message id the receipt answers
+     * @param gi  the group id of a group message (which also keys the toggle), empty for a 1:1 message
      */
-    static void rsnd(Context cx, Tgm g4, byte[] tk, String ad, int knd, String tgt) {
-        if (!Tgm.rcon(cx, knd, ad)) {
-            p("receipt: " + Db.rnm(knd) + " is off for " + ad);
+    static void rsnd(Context cx, Tgm g4, byte[] tk, String ad, int knd, String tgt, String gi) {
+        String ck = gi.isEmpty() ? ad : gi;
+        if (!Tgm.rcon(cx, knd, ck)) {
+            p("receipt: " + Db.rnm(knd) + " is off for " + ck);
             return;
         }
         String ts = Tgm.rfmt(System.currentTimeMillis());
         try {
-            Http.Rsp r4 = g4.rcpt(ad, knd, tgt, ts, tk);
-            p("receipt: " + Db.rnm(knd) + " for " + tgt + " at " + ts
-                    + " grpc-status " + Tgm.gst(r4));
+            Http.Rsp r4 = g4.rcpt(ad, knd, tgt, ts, tk, gi);
+            p("receipt: " + Db.rnm(knd) + " for " + tgt + " at " + ts + " to " + ad
+                    + (gi.isEmpty() ? "" : " in group " + gi) + " grpc-status " + Tgm.gst(r4));
         } catch (IOException e4) {
             err("receipt send failed", e4);
         }
     }
 
     /**
-     * Picks the peer that gets read receipts for a thread.
+     * Picks the read receipt queue of a thread.
      * @param cx any context
      * @param db the local store
      * @param t  the system thread id
-     * @return the peer address, or null for a local, encrypted or SMS thread, or a peer with read
-     *         receipts off
+     * @return the group id for a group thread, else the peer address, or null for a local, encrypted
+     *         or SMS thread, or a thread w/ read receipts off
      */
     static String rdto(Context cx, Db db, long t) {
         if (db.loc(t) || db.seen(t) || db.mode(t) == Db.E2EE || db.fp(t) != Db.PNONE) return null;
         String ad = db.addr(t);
-        return Tgm.rcon(cx, 2, ad) ? ad : null;
+        if (!Tgm.rcon(cx, 2, ad)) return null;
+        String gi = gidt(db, t);
+        return gi.isEmpty() ? ad : gi;
     }
 
     /**
-     * Sends the queued receipts of a peer and clears the queue.
+     * Sends the queued read receipts of a peer / group and clears the queue.
+     * A group read goes to its sender w/ the group Id, and a 1:1 queue never sends a group message's read.
      * @param cx any context
      * @param db the app database
      * @param g4 the transport
@@ -2523,9 +2530,27 @@ public class RcsClient {
             return 0;
         }
         db.sv("rd:" + ad, "");
+        boolean gp = ad.matches("[0-9a-f]{32}");
         int n4 = 0;
         for (String s4 : q4.split("\n")) {
-            rsnd(cx, g4, tk, ad, Db.RDSP, s4);
+            if (gp) {
+                int sp = s4.indexOf(' ');
+                if (sp < 0) rsnd(cx, g4, tk, ad, Db.RDSP, s4, "");
+                else rsnd(cx, g4, tk, s4.substring(sp + 1), Db.RDSP, s4.substring(0, sp), ad);
+            } else {
+                String k4 = db.gv("x:" + s4);
+                long th = k4.isEmpty() ? -1 : db.kth(k4);
+                if (th < 0) {
+                    p("receipt: queued read " + s4 + " for " + ad + " names no local row, skipped");
+                    continue;
+                }
+                String g6 = gidt(db, th);
+                if (!g6.isEmpty()) {
+                    p("receipt: queued read " + s4 + " for " + ad + " sits in group " + g6 + ", not sent as 1:1");
+                    continue;
+                }
+                rsnd(cx, g4, tk, ad, Db.RDSP, s4, "");
+            }
             n4++;
         }
         return n4;
@@ -3342,7 +3367,7 @@ public class RcsClient {
                     return "receipt kind " + RK + " is off for " + DEST;
                 }
                 String ts = RTX.isEmpty() ? Tgm.rfmt(System.currentTimeMillis()) : RTX;
-                Http.Rsp r4 = g4.rcpt(DEST, RK, RTG, ts, tk);
+                Http.Rsp r4 = g4.rcpt(DEST, RK, RTG, ts, tk, "");
                 return "receipt grpc-status " + Tgm.gst(r4) + ", kind " + RK + " on " + RTG;
             }
             if ("rdsnd".equals(a4)) {

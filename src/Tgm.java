@@ -1142,17 +1142,26 @@ final class Tgm {
      * Builds the SendMessage body of one receipt.
      * The body mirrors a chat message, so field 1 names the destination, field 2 carries the
      * entry and field 3 carries the header with the auth token.
-     * @param to the destination msisdn or 32 hex character group id
+     * A group receipt goes to the sender w/ the group Id at entry field 10, like Bugle
+     * (bs3/drkp$a.smali sets the recipient to the sender, bs7/gcfp.smali writes the group to Lgqpz field 10).
+     * @param to  the destination msisdn or 32 hex character group id
      * @param knd 1 for delivered and 2 for read
      * @param tgt the client message id the receipt answers
-     * @param ts the time of that message, in RFC3339 form
+     * @param ts  the time of that message, in RFC3339 form
      * @param tok the verified auth token
+     * @param gi  the group id of a group message, empty for a 1:1 message
      * @return the serialized Lgqqb
      */
-    byte[] rcptb(String to, int knd, String tgt, String ts, byte[] tok) {
+    byte[] rcptb(String to, int knd, String tgt, String ts, byte[] tok, String gi) {
         Pbw p4 = new Pbw();
         p4.raw(1, did(to));
-        p4.raw(2, destWrap(idp(this.msis), rcpay(knd, tgt, ts), knd));
+        byte[] e4 = destWrap(idp(this.msis), rcpay(knd, tgt, ts), knd);
+        if (!gi.isEmpty()) {
+            Pbw g5 = new Pbw();
+            g5.raw(10, gidp(gi));
+            e4 = Mls.cat(e4, g5.out());
+        }
+        p4.raw(2, e4);
         p4.raw(3, ahdr(UUID.randomUUID().toString(), tok));
         p4.num(15, 0L);
         return p4.out();
@@ -1160,17 +1169,18 @@ final class Tgm {
 
     /**
      * Sends one delivery or read receipt.
-     * @param to the destination msisdn or 32 hex character group id
+     * @param to  the destination msisdn or 32 hex character group id
      * @param knd 1 for delivered and 2 for read
      * @param tgt the client message id the receipt answers
-     * @param ts the time of that message, in RFC3339 form
+     * @param ts  the time of that message, in RFC3339 form
      * @param tok the verified auth token
+     * @param gi  the group id of a group message, empty for a 1:1 message
      * @return the raw response, whose grpc-status header carries the real verdict
      * @throws IOException when the call fails on the wire
      */
-    Http.Rsp rcpt(String to, int knd, String tgt, String ts, byte[] tok)
+    Http.Rsp rcpt(String to, int knd, String tgt, String ts, byte[] tok, String gi)
             throws IOException {
-        return rpc(MSG, "SendMessage", rcptb(to, knd, tgt, ts, tok));
+        return rpc(MSG, "SendMessage", rcptb(to, knd, tgt, ts, tok, gi));
     }
 
     /**
