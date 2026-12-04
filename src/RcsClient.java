@@ -612,7 +612,7 @@ public class RcsClient {
      * @param cx the app context
      * @param t4 the line
      * @return the configuration, or null when ACS returned none
-     * @throws IOException when the back-off wait still runs / autoconfiguration fails
+     * @throws IOException when the server retry-after / the back-off wait still runs / autoconfiguration fails
      */
     static Cfg pacs(Context cx, Tel t4) throws IOException {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
@@ -625,31 +625,27 @@ public class RcsClient {
             lt = nw;
             sp.edit().putLong(tk, lt).commit();
         }
+        long rw = Acs.rwt(cx, t4.msis);
+        if (rw > 0) {
+            p("acs: " + t4.msis + " waits " + rw + " s more for the server retry-after, the Register button doesn't skip it");
+            CharSequence cn = cx.getSystemService(android.telephony.TelephonyManager.class)
+                    .createForSubscriptionId(t4.sid).getSimCarrierIdName();
+            throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the server retry-after, carrier \""
+                    + (cn == null ? "" : cn) + "\", next try in " + rw + " s", null);
+        }
         long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
         boolean fr = Cns.FRC.contains(t4.msis);
         if (nw < at && !fr) {
             throw new AcsFail("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s", null);
         }
-        long aw = Math.max(Acs.rwt(cx, Acs.ATT, t4.msis), Acs.rwt(cx, Acs.UPI, t4.msis));
-        if (aw > 0 && !fr && sp.getString("acs_tok_" + t4.msis, "").isEmpty()) {
-            throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the server retry-after, next try in " + aw + " s", null);
-        }
         Mcfg m6 = Mcfg.get(cx, t4);
-        long cw = Math.min(Acs.rwt(cx, 1, t4.msis), Acs.rwt(cx, 2, t4.msis));
-        if (cw > 0 && !m6.upi() && !t4.imsi.isEmpty() && !TSON && !m6.ts43
-                && sp.getString("acs_tok_" + t4.msis, "").isEmpty()) {
-            CharSequence cn = cx.getSystemService(android.telephony.TelephonyManager.class)
-                    .createForSubscriptionId(t4.sid).getSimCarrierIdName();
-            throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the carrier retry-after on every step, carrier \""
-                    + (cn == null ? "" : cn) + "\", next try in " + cw + " s", null);
-        }
         Cfg c6;
         try {
             boolean z6 = nacs(cx, t4);
             c6 = prov(cx, t4, z6);
             String w6 = Acs.WHY.get();
             if (!z6 && CNSON && m6.upi() && (c6 == null || pick(c6.pick(Cfg.AKEY), "").isEmpty())
-                    && w6 != null && w6.contains("rcs_msisdn_token")) {
+                    && w6 != null && w6.contains("rcs_msisdn_token") && Acs.rwt(cx, t4.msis) <= 0) {
                 p("acs: " + t4.msis + " got \"" + w6 + "\", verifying the number and running setup once more");
                 c6 = prov(cx, t4, true);
             }
@@ -3020,7 +3016,7 @@ public class RcsClient {
             if ("acsclr".equals(a4)) {
                 android.content.SharedPreferences.Editor e5 = sp.edit();
                 for (String k5 : new String[]{"acs_tok_", "acs_ver_", "acs_proof_"}) e5.remove(k5 + t4.msis);
-                for (int n5 = 0; n5 <= Acs.RFA; n5++) e5.remove(Acs.rky(n5, t4.msis));
+                e5.remove(Acs.rky(t4.msis));
                 e5.remove("acs_try:" + t4.msis).remove("acs_n:" + t4.msis).commit();
                 return "RCS config dropped for " + t4.msis;
             }

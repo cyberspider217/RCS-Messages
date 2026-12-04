@@ -100,38 +100,63 @@ final class Acs {
     }
 
     /**
-     * Builds the store key for the retry-after end of a rung.
-     * @param n4 the rung
+     * Builds the store key for the retry-after end of a line.
      * @param ms the line number
      * @return the key name
      */
-    static String rky(int n4, String ms) {
-        return "acs_ra:" + n4 + ":" + ms;
+    static String rky(String ms) {
+        return "acs_ra:" + ms;
     }
 
     /**
-     * Reads how long a rung still waits for the server retry-after.
+     * Reads how long autoconfiguration of a line still waits for the server retry-after.
      * @param cx any context
-     * @param n4 the rung
      * @param ms the line number
-     * @return the seconds left, 0 or less when the rung may run
+     * @return the seconds left, 0 or less when the pass may run
      */
-    static long rwt(Context cx, int n4, String ms) {
-        return cx.getSharedPreferences("rcsc", 0).getLong(rky(n4, ms), 0L) - System.currentTimeMillis() / 1000L;
+    static long rwt(Context cx, String ms) {
+        return cx.getSharedPreferences("rcsc", 0).getLong(rky(ms), 0L) - System.currentTimeMillis() / 1000L;
     }
 
     /**
-     * Checks the retry-after wait of a rung and logs a skip.
-     * @param n4 the rung
-     * @return true when the rung has to wait
+     * Checks the retry-after wait of the line before the next request and logs a stop.
+     * @param w4 the next request, for the log line
+     * @return true when the pass has to stop and wait
      */
-    private boolean wts(int n4) {
-        long w4 = rwt(this.ctx, n4, this.t.msis);
-        if (w4 <= 0) {
+    private boolean wts(String w4) {
+        long s4 = rwt(this.ctx, this.t.msis);
+        if (s4 <= 0) {
             return false;
         }
-        RcsClient.p("rcc.14: rung " + n4 + " waits " + w4 + " s more for the server retry-after, skipping it");
+        long e5 = System.currentTimeMillis() / 1000L + s4;
+        if (RA.get() == null || RA.get() < e5) {
+            RA.set(e5);
+        }
+        RcsClient.p("rcc.14: " + w4 + " waits " + s4 + " s more for the server retry-after, stopping the pass");
         return true;
+    }
+
+    /**
+     * Keeps the retry-after end from an answer, which holds the whole pass of the line.
+     * @param rs4 the answer
+     * @param w4  the request that got the answer, for the log line
+     */
+    private void rat(Http.Rsp rs4, String w4) {
+        String ra = rs4.hd("retry-after");
+        if (ra == null) {
+            return;
+        }
+        try {
+            long s4 = Long.parseLong(ra.trim());
+            long e5 = System.currentTimeMillis() / 1000L + s4;
+            this.ctx.getSharedPreferences("rcsc", 0).edit().putLong(rky(this.t.msis), e5).commit();
+            if (RA.get() == null || RA.get() < e5) {
+                RA.set(e5);
+            }
+            RcsClient.p("rcc.14: " + w4 + " got retry-after " + s4 + " s, the whole pass waits that long");
+        } catch (NumberFormatException e4) {
+            RcsClient.p("rcc.14: " + w4 + " got a retry-after that isn't seconds: " + ra);
+        }
     }
 
     /**
@@ -140,20 +165,7 @@ final class Acs {
      */
     private void ans(Http.Rsp rs4) {
         this.cde = rs4.code;
-        String ra = rs4.hd("retry-after");
-        if (ra != null) {
-            try {
-                long s4 = Long.parseLong(ra.trim());
-                long e5 = System.currentTimeMillis() / 1000L + s4;
-                this.ctx.getSharedPreferences("rcsc", 0).edit().putLong(rky(this.rung, this.t.msis), e5).commit();
-                if (this.rung >= ATT && (RA.get() == null || RA.get() < e5)) {
-                    RA.set(e5);
-                }
-                RcsClient.p("rcc.14: rung " + this.rung + " got retry-after " + s4 + " s, it waits that long");
-            } catch (NumberFormatException e4) {
-                RcsClient.p("rcc.14: rung " + this.rung + " got a retry-after that isn't seconds: " + ra);
-            }
-        }
+        rat(rs4, SN[this.rung]);
         String dm = rs4.hd("x-acs-debug-message");
         if (rs4.code != 200) {
             String r5 = rsn(rs4.code, rs4.why);
@@ -182,16 +194,25 @@ final class Acs {
         SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
         this.rtk = sp.getString(pky("acs_tok"), "");
         this.rvr = sp.getString(pky("acs_ver"), "1");
+        if (wts("the unsecured probe")) {
+            return null;
+        }
         Http.Rsp rsp = this.h.get("http://" + this.host + "/", pe());
         RcsClient.blk("rcc.14 unsecured probe", rsp.head());
+        rat(rsp, "the unsecured probe");
         if (rsp.code == 511) {
             RcsClient.p("probe answered 511, section 2.5.2 case " + (rsp.hd("set-cookie") == null ? "b, no cookie" : "c, cookie set"));
+        }
+        if (wts("every step")) {
+            return null;
         }
         Cfg cfgSeen = rfr(str, z);
         if (cfgSeen != null && full(cfgSeen)) {
             return cfgSeen;
         }
-        boolean aw = false;
+        if (wts("the rung walk")) {
+            return cfgSeen;
+        }
         for (int n4 = 0; n4 < RUNG.length; n4++) {
             if (n4 < ATT && this.upi && z) {
                 RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + " isn't part of the upi flow, skipping it");
@@ -213,16 +234,8 @@ final class Acs {
                 RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4] + ": ts43 gave no temp token, skipping it");
                 continue;
             }
-            if (wts(n4)) {
-                aw |= n4 == ATT;
-                continue;
-            }
-            if (n4 == ATT && wts(UPI)) {
-                continue;
-            }
-            if (n4 == UPI && aw) {
-                RcsClient.p("rcc.14: rung " + UPI + " needs the attestation nonce, and the attestation rung waits, skipping it");
-                continue;
+            if (wts(SN[n4])) {
+                return cfgSeen;
             }
             this.rung = n4;
             RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4]);
@@ -269,13 +282,16 @@ final class Acs {
      * @throws IOException when the transport fails
      */
     Cfg rfr(String str, boolean z) throws IOException {
-        if (this.rtk.isEmpty() || wts(REFR)) {
+        if (this.rtk.isEmpty() || wts(SN[REFR])) {
             return null;
         }
-        if (z && this.upi && !wts(RFA)) {
+        if (z && this.upi) {
             this.rung = RFA;
             RcsClient.p("rcc.14: rung " + RFA + ", refresh attestation, advertising " + MREF);
             once(str, z);
+            if (wts(SN[REFR])) {
+                return null;
+            }
         }
         this.rung = REFR;
         RcsClient.p("rcc.14: rung " + REFR + ", refresh, vers " + this.rvr + ", token " + this.rtk.length() + " chars");
