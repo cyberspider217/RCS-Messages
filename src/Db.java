@@ -1054,14 +1054,14 @@ final class Db extends SQLiteOpenHelper {
     /**
      * Reads the latest direction per thread in a provider query.
      * When the latest row is a multimedia row with a text part, that text becomes the preview,
-     * because the provider snippet of a multimedia row is empty.
+     * because the provider snippet of a multimedia row is empty. An MMS that isn't downloaded yet shows its download state.
      * @param map provider thread ids and their merged display rows
      * @throws SecurityException when the provider denies the read
      */
     private void mdir(java.util.HashMap<Long, Object[]> map) {
         java.util.HashMap<Long, Object[]> mm = new java.util.HashMap<>();
         Cursor c4 = cx.getContentResolver().query(Uri.parse("content://mms-sms/conversations"),
-                new String[]{"thread_id", "date", "msg_box", "type", "_id"}, null, null, null);
+                new String[]{"thread_id", "date", "msg_box", "type", "_id", "m_type", "st"}, null, null, null);
         if (c4 == null) return;
         try {
             while (c4.moveToNext()) {
@@ -1077,7 +1077,14 @@ final class Db extends SQLiteOpenHelper {
                         : ty == Telephony.Sms.MESSAGE_TYPE_INBOX ? Integer.valueOf(0)
                         : ty == Telephony.Sms.MESSAGE_TYPE_SENT || ty == Telephony.Sms.MESSAGE_TYPE_OUTBOX
                         ? Integer.valueOf(1) : null;
-                if (ms && !((Boolean) row[10]).booleanValue()) mm.put(Long.valueOf(c4.getLong(4)), row);
+                if (ms && !((Boolean) row[10]).booleanValue()) {
+                    if (c4.getInt(5) == Mms.NTF) {
+                        row[8] = ntl(c4.getInt(6));
+                        RcsClient.p("thread " + c4.getLong(0) + " preview: MMS row " + c4.getLong(4) + " " + row[8]);
+                    } else {
+                        mm.put(Long.valueOf(c4.getLong(4)), row);
+                    }
+                }
             }
         } finally {
             c4.close();
@@ -1376,7 +1383,7 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
-     * Reads MMS rows into raw message rows.
+     * Reads MMS rows into raw message rows (a row that isn't downloaded yet gets its download state as the body).
      * @param pr the list to add to
      * @param sl the selection
      * @param so the sort order, or null for the provider default
@@ -1385,23 +1392,37 @@ final class Db extends SQLiteOpenHelper {
      */
     private void mmq(ArrayList<Object[]> pr, String sl, String so, String lm) {
         Cursor p4 = this.cx.getContentResolver().query(MM,
-                new String[]{"_id", "msg_box", "date", "read"}, sl, null, lm == null ? so : so + " LIMIT " + lm);
+                new String[]{"_id", "msg_box", "date", "read", "m_type", "st"}, sl, null, lm == null ? so : so + " LIMIT " + lm);
         if (p4 == null) return;
         try {
             while (p4.moveToNext()) {
                 long id = p4.getLong(0);
                 int bx = p4.getInt(1);
+                String nb = null;
+                if (p4.getInt(4) == Mms.NTF) {
+                    nb = ntl(p4.getInt(5));
+                    RcsClient.p("mms row " + id + " isn't downloaded, st 0x" + Integer.toHexString(p4.getInt(5)) + ", shows " + nb);
+                }
                 int dr = bx == Telephony.Mms.MESSAGE_BOX_INBOX ? 0 : 1;
                 int bs = bx == Telephony.Mms.MESSAGE_BOX_OUTBOX ? SSEND
                         : bx == Telephony.Mms.MESSAGE_BOX_FAILED ? SFAIL
                         : bx == Telephony.Mms.MESSAGE_BOX_SENT ? SSENT : SNONE;
-                pr.add(new Object[]{"n:" + id, Long.valueOf(id), Integer.valueOf(dr), null,
+                pr.add(new Object[]{"n:" + id, Long.valueOf(id), Integer.valueOf(dr), nb,
                         Long.valueOf(p4.getLong(2) * 1000L), Integer.valueOf(bs),
                         Boolean.valueOf(dr == 1 || p4.getInt(3) != 0), null, Integer.valueOf(1), Long.valueOf(id)});
             }
         } finally {
             p4.close();
         }
+    }
+
+    /**
+     * Names the download state of an MMS notification row.
+     * @param st the st column of the row
+     * @return "Message could not be downloaded" for st 0x87, else "Downloading MMS"
+     */
+    static String ntl(int st) {
+        return st == 0x87 ? "Message could not be downloaded" : "Downloading MMS";
     }
 
     /**
@@ -1466,7 +1487,7 @@ final class Db extends SQLiteOpenHelper {
                 row[9] = dr == 0 && !sd.isEmpty() ? sd : null;
             } else {
                 boolean mm = sr == 1;
-                row = mext(mrow(id, dr, mm ? Cid.nz(tx.get(id)) : (String) o4[3], ts, Cid.nz(kv.get(rk)),
+                row = mext(mrow(id, dr, mm && o4[3] == null ? Cid.nz(tx.get(id)) : (String) o4[3], ts, Cid.nz(kv.get(rk)),
                         mm ? WMMS : WSMS, Cid.nz(kv.get("w:" + rk)), bs), rk, rd, kv);
                 if (mm && row[6] == null) row[6] = pu.get(id);
                 if (mm && dr == 0 && gp) row[9] = mfrom(id, gi);
