@@ -91,7 +91,7 @@ final class Push {
      * and leaves :rx alive.
      * @param cx any context
      * @param m4 the method name: lines, open, item or bad
-     * @param a4 the msisdn, or null
+     * @param a4 the sub id of the line, or null
      * @param x4 the extra values, or null
      * @return the Bundle that Hub returned
      * @throws IOException when the provider is absent, its process died, or Hub threw. The
@@ -171,20 +171,21 @@ final class Push {
             EX.schedule(() -> sync(cx), RTRY, TimeUnit.MILLISECONDS);
             return;
         }
+        ArrayList<String> sb = b4.getStringArrayList("sb");
         ArrayList<String> ms = b4.getStringArrayList("ms");
         for (Iterator<Map.Entry<String, Line>> it = LN.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, Line> e4 = it.next();
-            if (!ms.contains(e4.getKey())) {
-                p(e4.getKey() + " left the line list, stream stops");
+            if (!sb.contains(e4.getKey())) {
+                p(e4.getValue().ms + " (line " + e4.getKey() + ") left the line list, stream stops");
                 e4.getValue().halt();
                 it.remove();
             }
         }
-        for (String s4 : ms) {
-            Line l4 = LN.get(s4);
+        for (int k4 = 0; k4 < sb.size(); k4++) {
+            Line l4 = LN.get(sb.get(k4));
             if (l4 == null) {
-                l4 = new Line(cx, s4);
-                LN.put(s4, l4);
+                l4 = new Line(cx, sb.get(k4), ms.get(k4));
+                LN.put(sb.get(k4), l4);
                 l4.start();
             } else {
                 l4.poke();
@@ -213,7 +214,8 @@ final class Push {
      */
     static final class Line extends Thread {
         final Context cx;
-        final String ms;
+        final String sb;
+        volatile String ms;
         volatile boolean on = true;
         volatile int n;
         boolean got;
@@ -226,11 +228,13 @@ final class Push {
         /**
          * Makes the stream thread of one line. Call start to run it.
          * @param cx the app context
-         * @param ms the msisdn of the line
+         * @param sb the sub id of the line
+         * @param ms the msisdn of the line, for the log
          */
-        Line(Context cx, String ms) {
-            super("push " + ms);
+        Line(Context cx, String sb, String ms) {
+            super("push " + sb);
             this.cx = cx;
+            this.sb = sb;
             this.ms = ms;
             setDaemon(true);
         }
@@ -240,13 +244,14 @@ final class Push {
         public void run() {
             while (on) {
                 try {
-                    Bundle o4 = hub(cx, "open", ms, null);
+                    Bundle o4 = hub(cx, "open", sb, null);
                     byte[] bd = o4.getByteArray("body");
                     if (bd == null) {
                         p(ms + " has no usable token or RCS is off, waiting for a keep pass");
                         park(0L);
                         continue;
                     }
+                    ms = o4.getString("ms");
                     String[] hk = o4.getStringArray("hk");
                     String[] hv = o4.getStringArray("hv");
                     LinkedHashMap<String, String> hd = new LinkedHashMap<>();
@@ -285,7 +290,7 @@ final class Push {
                         shut();
                         if (!bad) {
                             bad = true;
-                            hub(cx, "bad", ms, null);
+                            hub(cx, "bad", sb, null);
                         }
                         park(0L);
                         continue;
@@ -333,7 +338,7 @@ final class Push {
                         Bundle x4 = new Bundle();
                         x4.putByteArray("b", r5.blob());
                         try {
-                            hub(cx, "item", ms, x4);
+                            hub(cx, "item", sb, x4);
                         } catch (IOException e4) {
                             p(ms + " item left on the server w/o an ack, the stream stays open: " + e4.getMessage());
                         }
@@ -473,11 +478,11 @@ final class Push {
 
         /**
          * Builds the watchdog alarm target of this line.
-         * @return the broadcast that reaches Rx with the watch action and the msisdn
+         * @return the broadcast that reaches Rx with the watch action and the sub id
          */
         PendingIntent pin() {
             return PendingIntent.getBroadcast(cx, 0,
-                    new Intent(WATCH).setClass(cx, Rx.class).setData(Uri.fromParts("push", ms, null)),
+                    new Intent(WATCH).setClass(cx, Rx.class).setData(Uri.fromParts("push", sb, null)),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         }
 
@@ -562,6 +567,7 @@ final class Push {
                 "Sec-X-Google-Grpc", "te", "grpc-encoding", "grpc-accept-encoding", "grpc-timeout"};
         static final String[] HV = {RcsClient.TGKEY, Tgm.PKG, Tgm.ACERT, "android-app://" + Tgm.PKG,
                 "1", "trailers", "identity", "identity", "900S"};
+        static final Map<String, Tel> LB = new ConcurrentHashMap<>();
 
         /**
          * Accepts the provider start.
@@ -575,9 +581,9 @@ final class Push {
         /**
          * Runs one method for :rx.
          * @param m4 lines, open, item or bad
-         * @param a4 the msisdn, or null for lines
+         * @param a4 the sub id of the line, or null for lines
          * @param x4 for item, the InboxMessage bytes under key b
-         * @return for lines, key ms with the msisdns. For open, the stream request, or an empty
+         * @return for lines, keys ms and sb. For open, the stream request, or an empty
          *     Bundle when no stream may run. Null for item and bad
          * @throws IllegalStateException    when a token read, a store or an ack fails, with the
          *     cause text, which reaches :rx
@@ -596,7 +602,7 @@ final class Push {
                         item(cx, a4, x4.getByteArray("b"));
                         return null;
                     case "bad":
-                        RcsClient.p("push: " + a4 + " stream answered UNAUTHENTICATED, keep pass requested");
+                        RcsClient.p("push: line " + a4 + " stream answered UNAUTHENTICATED, keep pass requested");
                         RcsKeep.wake(cx);
                         return null;
                     default:
@@ -609,23 +615,25 @@ final class Push {
         }
 
         /**
-         * Lists the msisdn of each active line, or none while RCS is off, and the debug log
-         * switch.
+         * Lists the msisdn and the sub id of each active line, or none while RCS is off.
          * @param cx the app context
-         * @return key ms with the msisdns, key logs with the debug log switch
+         * @return key ms with the msisdns, key sb with their sub ids in the same order
          * @throws IllegalStateException when the platform carries no telephony service
          */
         static Bundle lines(Context cx) {
             ArrayList<String> o4 = new ArrayList<>();
+            ArrayList<String> s4 = new ArrayList<>();
             if (!RcsKeep.off(cx)) {
                 for (Tel t4 : RcsClient.lns(cx)) {
                     if (!t4.msis.isEmpty()) {
                         o4.add(t4.msis);
+                        s4.add(Integer.toString(t4.sid));
                     }
                 }
             }
             Bundle b4 = new Bundle();
             b4.putStringArrayList("ms", o4);
+            b4.putStringArrayList("sb", s4);
             return b4;
         }
 
@@ -635,14 +643,20 @@ final class Push {
          * used. The same gates as a keep pass apply: RCS on, SIM check access when the line needs it,
          * dynamic code loading allowed.
          * @param cx the app context
-         * @param ms the msisdn of the line
-         * @return keys host, path, body, hk and hv, or an empty Bundle when a gate stops the
+         * @param sb the sub id of the line, which gets bound to the msisdn it reads now (Bugle
+         *     binds each stream to its registration, bs6/dgzp.smali 474)
+         * @return keys ms, host, path, body, hk and hv, or an empty Bundle when a gate stops the
          *     stream / the line has no client yet / the line has no live stored token (a keep pass signs it in)
-         * @throws IOException when no active line answers to ms / the client build fails
+         * @throws IOException when no active line has that sub id / the client build fails
          */
-        static Bundle open(Context cx, String ms) throws IOException {
+        static Bundle open(Context cx, String sb) throws IOException {
             Bundle o4 = new Bundle();
-            if (RcsKeep.off(cx) || RcsKeep.blk(cx, ms) || Dcl.blocked(cx)) {
+            if (RcsKeep.off(cx) || Dcl.blocked(cx)) {
+                return o4;
+            }
+            Tel t4 = line(cx, sb);
+            String ms = t4.msis;
+            if (RcsKeep.blk(cx, ms)) {
                 return o4;
             }
             synchronized (RcsClient.class) {
@@ -653,11 +667,12 @@ final class Push {
                 String oa = Tgm.RAP;
                 String oi = Tgm.RIP;
                 try {
-                    Tgm g4 = cli(cx, line(cx, ms));
+                    Tgm g4 = cli(cx, t4);
                     byte[] tk = tok(cx, ms);
                     if (tk == null) {
                         return o4;
                     }
+                    o4.putString("ms", ms);
                     o4.putString("host", RcsClient.rhst(cx));
                     o4.putString("path", "/" + Tgm.MSG + "/ReceiveMessages");
                     o4.putByteArray("body", Tgm.fr5(g4.pullBody(tk)));
@@ -668,7 +683,8 @@ final class Push {
                     Tgm.RIP = oi;
                 }
             }
-            RcsClient.p("push: " + ms + " stream request ready");
+            LB.put(sb, t4);
+            RcsClient.p("push: line " + sb + " stream request ready, bound to " + ms);
             return o4;
         }
 
@@ -679,18 +695,18 @@ final class Push {
          * also gets no ack, the same as a pull. A message that won't store gets no ack either, so
          * the server keeps it and sends it again.
          * @param cx the app context
-         * @param ms the msisdn of the line
+         * @param sb the sub id of the line
          * @param b4 the InboxMessage bytes
-         * @throws IOException when the message does not decode, the line holds no token, or
-         *     the ack fails on the wire or answers a status other than 0
+         * @throws IOException when the message does not decode, no active line has that sub id,
+         *     the line holds no token, or the ack fails on the wire or answers a status other than 0
          */
-        static void item(Context cx, String ms, byte[] b4) throws IOException {
+        static void item(Context cx, String sb, byte[] b4) throws IOException {
             boolean ep = eph(b4);
             synchronized (RcsClient.class) {
                 String oa = Tgm.RAP;
                 String oi = Tgm.RIP;
                 try {
-                    item1(cx, ms, b4, ep);
+                    item1(cx, sb, b4, ep);
                 } finally {
                     Tgm.RAP = oa;
                     Tgm.RIP = oi;
@@ -699,15 +715,23 @@ final class Push {
         }
 
         /**
-         * Stores and acks an InboxMessage in app RCS. The caller holds the RcsClient monitor.
+         * Stores and acks an InboxMessage in app RCS on the line its stream got bound to. The
+         * caller holds the RcsClient monitor.
          * @param cx the app context
-         * @param ms the msisdn of the line
+         * @param sb the sub id of the line
          * @param b4 the InboxMessage bytes
          * @param ep true for an EPHEMERAL message
-         * @throws IOException when the line holds no token / the ack fails
+         * @throws IOException when no active line has that sub id / the line holds no token / the
+         *     ack fails
          */
-        static void item1(Context cx, String ms, byte[] b4, boolean ep) throws IOException {
-            Tel t4 = line(cx, ms);
+        static void item1(Context cx, String sb, byte[] b4, boolean ep) throws IOException {
+            Tel t4 = LB.get(sb);
+            if (t4 == null) {
+                t4 = line(cx, sb);
+                LB.put(sb, t4);
+                RcsClient.p("push: line " + sb + " had no bound number in this process, bound to " + t4.msis);
+            }
+            String ms = t4.msis;
             Tgm g4 = cli(cx, t4);
             byte[] tk = tok(cx, ms);
             if (tk == null) {
@@ -757,19 +781,19 @@ final class Push {
         }
 
         /**
-         * Finds the active line with one msisdn.
+         * Finds the active line with a sub id.
          * @param cx the app context
-         * @param ms the msisdn
+         * @param sb the sub id
          * @return the line
-         * @throws IOException when no active line carries that msisdn
+         * @throws IOException when no active line has that sub id
          */
-        static Tel line(Context cx, String ms) throws IOException {
+        static Tel line(Context cx, String sb) throws IOException {
             for (Tel t4 : RcsClient.lns(cx)) {
-                if (t4.msis.equals(ms)) {
+                if (Integer.toString(t4.sid).equals(sb)) {
                     return t4;
                 }
             }
-            throw new IOException("no active line answers to " + ms);
+            throw new IOException("no active line has sub id " + sb);
         }
 
         /**
