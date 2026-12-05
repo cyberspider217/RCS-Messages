@@ -1422,7 +1422,7 @@ public class RcsClient {
         boolean many = pe.length > 1 || db.grp(t4);
         Tel ln = asub(cx,db,t4);
         String xt = Tgm.xrt(rem,db.rmt(key),bd,tx);
-        String res = many ? MmsOut.send(cx,db,t4,ln,pe,xt,null) : sms(cx,ln,pe[0],xt);
+        String res = many ? MmsOut.send(cx,db,t4,ln,pe,xt,null) : sms(cx,ln,pe[0],xt,null,t4);
         if (!Later.sent(res)) return res;
         if (many) db.sv("rx:n:" + res.substring("MMS queued: ".length()),key);
         if (rem) db.clearReaction(key,"");
@@ -1739,10 +1739,16 @@ public class RcsClient {
             if (way != RcsAuto.Way.SMS || pe.length != 1 || ur != null) throw new IOException("No transport for this message.");
             long row = db.proxy(th,pe[0]);
             db.ssb(row,ln.sid);
-            String res = sms(cx,ln,pe[0],tx);
-            try { db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,0,null,null,null); }
-            catch (android.database.SQLException | IllegalArgumentException | IllegalStateException | SecurityException ex) { return res + ". History write failed: " + ex.getMessage(); }
-            return res;
+            String key = db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,Db.SSEND,null,null,null,android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX);
+            p("send: thread " + th + ", sms row " + key + " in the outbox");
+            boolean ok = false;
+            try {
+                String res = sms(cx,ln,pe[0],tx,key,th);
+                ok = true;
+                return res;
+            } finally {
+                if (!ok) db.sfin(key,false,-1);
+            }
         } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
             p("send: thread " + th + " failed: " + ex);
             return "Send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage()));
@@ -2039,23 +2045,148 @@ public class RcsClient {
     }
 
     /**
-     * Hands one text message to the radio over SMS.
-     * @param cx any context
-     * @param t4 the telephony identity, for the subscription id
-     * @param ad the destination address
-     * @param tx the text body
-     * @return one line naming the part count
+     * Hands a text message to the radio over SMS, w/ a sent result per part and a delivery report on the last part.
+     * @param cx  any context
+     * @param t4  the telephony identity, for the subscription id
+     * @param ad  the destination address
+     * @param tx  the text body
+     * @param key the row key that {@link Srx} writes the results to, or null for a send w/o a row (an SMS reaction)
+     * @param th  the system thread id, for the failed notification
+     * @return a line naming the part count
      * @throws IOException when no sms service exists
      */
-    static String sms(Context cx, Tel t4, String ad, String tx) throws IOException {
+    static String sms(Context cx, Tel t4, String ad, String tx, String key, long th) throws IOException {
         android.telephony.SmsManager sm = Tel.smgr(cx, t4.sid);
         java.util.ArrayList<String> pr = sm.divideMessage(tx);
-        if (pr.size() > 1) {
-            sm.sendMultipartTextMessage(ad, null, pr, null, null);
-        } else {
-            sm.sendTextMessage(ad, null, tx, null, null);
+        int n4 = pr.size();
+        String tag = key == null ? "r" + System.nanoTime() : key;
+        boolean dlv = key != null && Tgm.rcon(cx, 3, ad);
+        java.util.ArrayList<android.app.PendingIntent> si = new java.util.ArrayList<>();
+        java.util.ArrayList<android.app.PendingIntent> di = new java.util.ArrayList<>();
+        for (int p4 = 0; p4 < n4; p4++) {
+            si.add(Srx.spi(cx, Srx.SNT, tag, p4, th));
+            di.add(dlv && p4 == n4 - 1 ? Srx.spi(cx, Srx.DLV, tag, p4, th) : null);
         }
-        return "sms handed to the radio, " + pr.size() + " part(s)";
+        Db db = Db.one(cx);
+        db.sv("sp:" + tag, n4 + "," + android.app.Activity.RESULT_OK + ",-1");
+        p("sms: " + tag + " to " + ad + ", " + n4 + " part(s), delivery report " + (dlv ? "asked" : "off"));
+        boolean ok = false;
+        try {
+            if (n4 == 1) sm.sendTextMessage(ad, null, tx, si.get(0), di.get(0));
+            else sm.sendMultipartTextMessage(ad, null, pr, si, di);
+            ok = true;
+        } finally {
+            if (!ok) db.del("sp:" + tag);
+        }
+        return "sms handed to the radio, " + n4 + " part(s)";
+    }
+
+    /** Takes the sent results and delivery reports of SMS sends and writes them to the rows. */
+    public static final class Srx extends android.content.BroadcastReceiver {
+        static final String SNT = "dev.oddbyte.jivingjibe.SMS_SENT";
+        static final String DLV = "dev.oddbyte.jivingjibe.SMS_DELIVERED";
+
+        /**
+         * Builds the sent / delivered PendingIntent for an SMS part. It's mutable, so the errorCode, pdu, and format extras from the radio land.
+         * @param cx  any context
+         * @param act {@link #SNT} / {@link #DLV}
+         * @param tag the send tag, a row key / a reaction tag
+         * @param p4  the part index
+         * @param th  the system thread id
+         * @return the broadcast PendingIntent
+         */
+        static android.app.PendingIntent spi(Context cx, String act, String tag, int p4, long th) {
+            android.content.Intent in = new android.content.Intent(act,
+                    android.net.Uri.parse("jjsms:" + android.net.Uri.encode(tag) + "/" + p4), cx, Srx.class)
+                    .putExtra("tag", tag).putExtra("part", p4).putExtra("th", th);
+            return android.app.PendingIntent.getBroadcast(cx, p4, in, android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    | (android.os.Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0));
+        }
+
+        /**
+         * Hands a sent result to {@link #sres} / a delivery report to {@link #sdlv}.
+         * @param cx any context
+         * @param in the result intent
+         */
+        @Override
+        public void onReceive(Context cx, android.content.Intent in) {
+            String act = in.getAction();
+            String tag = in.getStringExtra("tag");
+            if (tag == null) {
+                p("sms result with action " + act + " names no send, ignored");
+                return;
+            }
+            try {
+                if (SNT.equals(act)) sres(cx, tag, in.getIntExtra("part", -1), in.getLongExtra("th", -1L), getResultCode(), in.getIntExtra("errorCode", -1));
+                else if (DLV.equals(act)) sdlv(cx, tag, in.getByteArrayExtra("pdu"), in.getStringExtra("format"));
+                else p("sms result with action " + act + " ignored");
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                err("writing the sms result for " + tag, ex);
+            }
+        }
+
+        /**
+         * Counts the sent result of an SMS part, then writes the row state and posts the failed notification once every part reports.
+         * @param cx  any context
+         * @param tag the send tag
+         * @param p4  the part index
+         * @param th  the system thread id
+         * @param rc  the result code, {@code Activity.RESULT_OK} / a {@code SmsManager} RESULT_ value
+         * @param ec  the radio error code, -1 when the radio gave none
+         * @throws NumberFormatException when the pending send entry has an invalid count
+         * @throws IllegalStateException when the provider updates no row
+         */
+        static void sres(Context cx, String tag, int p4, long th, int rc, int ec) {
+            Db db = Db.one(cx);
+            String[] sp = db.gv("sp:" + tag).split(",", 3);
+            if (sp.length < 3) {
+                p("sms: sent result " + rc + " for " + tag + " part " + p4 + ", no send waits on it");
+                return;
+            }
+            int left = Integer.parseInt(sp[0]) - 1;
+            int frc = Integer.parseInt(sp[1]);
+            int fec = Integer.parseInt(sp[2]);
+            if (rc != android.app.Activity.RESULT_OK && frc == android.app.Activity.RESULT_OK) {
+                frc = rc;
+                fec = ec;
+            }
+            p("sms: " + tag + " part " + p4 + " sent result " + rc + ", error code " + ec + ", " + left + " part(s) left");
+            if (left > 0) {
+                db.sv("sp:" + tag, left + "," + frc + "," + fec);
+                return;
+            }
+            db.del("sp:" + tag);
+            boolean ok = frc == android.app.Activity.RESULT_OK;
+            if (tag.startsWith("r")) p("sms: reaction " + tag + (ok ? " sent" : " not sent"));
+            else if (db.gv(tag).isEmpty()) p("sms: row " + tag + " is gone, result " + frc + " dropped");
+            else db.sfin(tag, ok, fec);
+            if (!ok) Notify.failed(cx, th, "error sending SMS: result code " + frc + ", error code " + fec);
+        }
+
+        /**
+         * Reads an SMS delivery report and writes its status to the row (the 3gpp2 delivered status maps to STATUS_COMPLETE, like Bugle).
+         * @param cx  any context
+         * @param tag the row key
+         * @param pdu the status report PDU, or null
+         * @param fmt the PDU format, 3gpp / 3gpp2
+         * @throws IllegalStateException when the provider updates no row
+         */
+        static void sdlv(Context cx, String tag, byte[] pdu, String fmt) {
+            android.telephony.SmsMessage sm = pdu == null ? null : android.telephony.SmsMessage.createFromPdu(pdu, fmt);
+            if (sm == null) {
+                p("sms: delivery report for " + tag + " holds no message, format " + fmt);
+                return;
+            }
+            int st = sm.getStatus();
+            if (st == 0x20000) st = android.provider.Telephony.Sms.STATUS_COMPLETE;
+            p("sms: delivery report for " + tag + ", format " + fmt + ", status " + st);
+            Db db = Db.one(cx);
+            if (db.gv(tag).isEmpty()) {
+                p("sms: row " + tag + " is gone, delivery report dropped");
+                return;
+            }
+            db.sdr(tag, st);
+        }
     }
 
     /**

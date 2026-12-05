@@ -131,6 +131,7 @@
 
         <receiver android:name="dev.oddbyte.jivingjibe.NotifyActions" android:exported="false" />
         <receiver android:name="dev.oddbyte.jivingjibe.MmsIn$Rx" android:exported="false" />
+        <receiver android:name="dev.oddbyte.jivingjibe.RcsClient$Srx" android:exported="false" />
 
         <receiver android:name="dev.oddbyte.jivingjibe.Later$Rx" android:exported="false">
             <intent-filter>

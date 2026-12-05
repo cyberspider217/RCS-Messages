@@ -14,8 +14,10 @@ import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.provider.Telephony;
+import android.telephony.SmsManager;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 
 /**
  * Provides MMS PDU reads for sends, PDU writes for downloads, and send-result handling (reads serve cache/mmsout/token.pdu, writes fill cache/mmsin/token.pdu).
@@ -24,6 +26,7 @@ public final class MmsPduProvider extends ContentProvider {
     static final String AUTH = "dev.oddbyte.jivingjibe.mmsout";
     static final String ACT = "dev.oddbyte.jivingjibe.MMS_SENT";
     static final String MID = "mms_row_id";
+    static final String THR = "mms_thread";
     static final String SCHEME = "jjmms";
 
     /**
@@ -206,9 +209,14 @@ public final class MmsPduProvider extends ContentProvider {
         throw new UnsupportedOperationException("MMS PDU provider accepts reads only");
     }
 
-    /** Receives the result tied to an immutable, explicit PendingIntent. */
+    /** Receives the send result from an explicit PendingIntent and writes it to the MMS row. */
     public static final class Rx extends BroadcastReceiver {
-        /** Handles one authenticated SmsManager result and deletes its URI grant and PDU file. */
+        /**
+         * Writes the send result, the M-Send.conf resp_st, and m_id to the MMS row, then drops the URI grant and the PDU file.
+         * @param cx receiver context
+         * @param in the result intent, w/ the M-Send.conf in {@code SmsManager.EXTRA_MMS_DATA}
+         * @throws IllegalStateException when the provider updates no row / more than one
+         */
         @Override
         public void onReceive(Context cx, Intent in) {
             if (in == null || !ACT.equals(in.getAction())) return;
@@ -216,22 +224,53 @@ public final class MmsPduProvider extends ContentProvider {
             try {
                 tk = token(in.getData(), SCHEME);
             } catch (IllegalArgumentException ex) {
+                RcsClient.p("mms sent result with uri " + in.getData() + " ignored: " + ex.getMessage());
                 return;
             }
             long mid = in.getLongExtra(MID, -1L);
-            if (mid <= 0L || !file(cx, tk).isFile()) return;
+            if (mid <= 0L || !file(cx, tk).isFile()) {
+                RcsClient.p("mms sent result for row " + mid + " ignored, no pending send");
+                return;
+            }
             Uri pu = uri(tk);
+            int rc = getResultCode();
+            int hs = in.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0);
+            byte[] cf = in.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA);
+            long th = in.getLongExtra(THR, -1L);
+            Mms.Pdu sc = null;
+            if (cf != null && cf.length > 0) {
+                try {
+                    sc = Mms.ind(cf);
+                } catch (IOException ex) {
+                    RcsClient.err("parsing the M-Send.conf of mms row " + mid, ex);
+                }
+            }
+            if (sc != null && sc.ty != 0x81) {
+                RcsClient.p("mms row " + mid + " got pdu type 0x" + Integer.toHexString(sc.ty) + " as its send response");
+                sc = null;
+            }
+            boolean ok = rc == Activity.RESULT_OK && sc != null && sc.rs == 0x80;
+            RcsClient.p("mms row " + mid + " sent result " + rc + ", http " + hs + ", "
+                    + (sc == null ? "no M-Send.conf" : "resp_st 0x" + Integer.toHexString(sc.rs) + ", m_id " + sc.mid)
+                    + (ok ? ", sent" : ", failed"));
             try {
                 ContentValues vals = new ContentValues();
-                vals.put("msg_box", Integer.valueOf(getResultCode() == Activity.RESULT_OK
-                        ? Telephony.Mms.MESSAGE_BOX_SENT : Telephony.Mms.MESSAGE_BOX_FAILED));
+                vals.put("msg_box", Integer.valueOf(ok ? Telephony.Mms.MESSAGE_BOX_SENT : Telephony.Mms.MESSAGE_BOX_FAILED));
                 vals.put("date_sent", Long.valueOf(System.currentTimeMillis() / 1000L));
+                if (sc != null) {
+                    vals.put("resp_st", Integer.valueOf(sc.rs));
+                    if (sc.mid != null && !sc.mid.isEmpty()) vals.put("m_id", sc.mid);
+                }
                 int changed = cx.getContentResolver().update(Telephony.Mms.CONTENT_URI, vals,
                         "_id=?", new String[]{Long.toString(mid)});
                 if (changed != 1) throw new IllegalStateException("MMS result row is missing: " + mid);
             } finally {
                 cx.revokeUriPermission(pu, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 drop(file(cx, tk));
+            }
+            if (!ok && th > 0L) {
+                Notify.failed(cx, th, "error sending MMS: result code " + rc + ", http status " + hs
+                        + (sc == null ? "" : ", resp_st 0x" + Integer.toHexString(sc.rs)));
             }
         }
     }

@@ -74,9 +74,11 @@ final class MmsOut {
             Intent ri = new Intent(cx, MmsPduProvider.Rx.class)
                     .setAction(MmsPduProvider.ACT)
                     .setData(MmsPduProvider.resultUri(tk))
-                    .putExtra(MmsPduProvider.MID, mid);
+                    .putExtra(MmsPduProvider.MID, mid)
+                    .putExtra(MmsPduProvider.THR, th);
             PendingIntent pi = PendingIntent.getBroadcast(cx, tk.hashCode(), ri,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                    | (android.os.Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
             sm.sendMultimediaMessage(cx, pu, null, null, pi);
             return "MMS queued: " + mid;
         } catch (IOException | RuntimeException ex) {

@@ -1191,6 +1191,9 @@ final class Mms {
                 case 0x9B:
                     m4.ss = tok(r);
                     break;
+                case 0x92:
+                    m4.rs = tok(r);
+                    break;
                 default:
                     skh(r, f4);
             }

@@ -704,7 +704,8 @@ final class RcsAuto {
             String[] pe;
             Tel ln;
             try {
-                String[] mv = db.gv(key).split(",",4);
+                String ov = db.gv(key);
+                String[] mv = ov.split(",",4);
                 if (mv.length < 2) throw new IOException("The message " + key + " is gone.");
                 if (mv.length > 3 && !mv[3].isEmpty() && Integer.parseInt(mv[3]) >= Db.RDLV) throw new IOException("The message " + key + " is already delivered.");
                 ur = mv.length > 2 && !mv[2].isEmpty() ? mv[2] : null;
@@ -713,7 +714,16 @@ final class RcsAuto {
                 if (pe.length != 1 || db.grp(th)) throw new IOException("Send as text works in direct chats.");
                 ln = RcsClient.asub(cx,db,th);
                 wi = db.gv("w:" + key);
-                res = ur == null ? RcsClient.sms(cx,ln,pe[0],tx) : MmsOut.send(cx,db,th,ln,pe,tx,ur);
+                if (ur == null) {
+                    db.sxs(key,Db.WSMS,Db.SSEND);
+                    boolean ok = false;
+                    try {
+                        res = RcsClient.sms(cx,ln,pe[0],tx,key,th);
+                        ok = true;
+                    } finally {
+                        if (!ok) db.sv(key,ov);
+                    }
+                } else res = MmsOut.send(cx,db,th,ln,pe,tx,ur);
             } catch (IOException | RuntimeException ex) {
                 return "Send failed: " + Tgm.fe(cx,txt(ex));
             }
@@ -726,7 +736,6 @@ final class RcsAuto {
                 db.del("rt:" + key);
                 db.del("nd:" + key);
                 if (ur == null) {
-                    db.sxs(key,Db.WSMS,Db.SSENT);
                     db.lnk(wi,key);
                 } else {
                     db.lnk(wi,"n:" + res.substring("MMS queued: ".length()));

@@ -1698,6 +1698,26 @@ final class Db extends SQLiteOpenHelper {
      * @throws IllegalStateException when the provider refuses the insert
      */
     String add(long t4, int dr, String bd, long ts, int x4, int st, String ur, String mt, String fr) {
+        return add(t4, dr, bd, ts, x4, st, ur, mt, fr, dr == 1
+                ? Telephony.Sms.MESSAGE_TYPE_SENT : Telephony.Sms.MESSAGE_TYPE_INBOX);
+    }
+
+    /**
+     * Stores a message in the system provider, w/ the SMS provider type picked by the caller.
+     * @param t4 the system thread id
+     * @param dr 1 for outbound, 0 for inbound
+     * @param bd the text body
+     * @param ts the message time in milliseconds
+     * @param x4 the wire transport, one of the W values
+     * @param st the per message status, 0 when none applies
+     * @param ur a readable uri for an attachment, or null
+     * @param mt the attachment mime type, or null
+     * @param fr the sender of an inbound RCS row in E.164, or null to use the thread address
+     * @param ty the {@code Telephony.Sms} type of an SMS row, for example OUTBOX for a send that waits on the radio
+     * @return the key value key of the row
+     * @throws IllegalStateException when the provider refuses the insert
+     */
+    String add(long t4, int dr, String bd, long ts, int x4, int st, String ur, String mt, String fr, int ty) {
         if (loc(t4)) {
             throw new IllegalStateException("local threads do not use the telephony provider");
         }
@@ -1740,8 +1760,7 @@ final class Db extends SQLiteOpenHelper {
         cv.put(Telephony.Sms.DATE_SENT, Long.valueOf(ts));
         cv.put(Telephony.Sms.READ, Integer.valueOf(dr == 1 ? 1 : 0));
         cv.put(Telephony.Sms.SEEN, Integer.valueOf(dr == 1 ? 1 : 0));
-        cv.put(Telephony.Sms.TYPE, Integer.valueOf(dr == 1
-                ? Telephony.Sms.MESSAGE_TYPE_SENT : Telephony.Sms.MESSAGE_TYPE_INBOX));
+        cv.put(Telephony.Sms.TYPE, Integer.valueOf(ty));
         int sb = sbi(t4);
         if (sb >= 0) {
             cv.put(Telephony.Sms.SUBSCRIPTION_ID, Integer.valueOf(sb));
@@ -1996,6 +2015,18 @@ final class Db extends SQLiteOpenHelper {
         if (k4.isEmpty()) {
             return false;
         }
+        urk(k4, r4);
+        return true;
+    }
+
+    /**
+     * Sets the receipt state of a row by its key. A lower state doesn't replace a higher one.
+     * @param k4 the row key
+     * @param r4 the receipt state, RDLV for delivered / RDSP for read
+     * @throws NumberFormatException when the stored receipt field isn't a number
+     * @throws IllegalStateException when the provider doesn't take the tag on an RCS row
+     */
+    void urk(String k4, int r4) {
         String[] mt = gv(k4).split(",", 4);
         String xp = mt.length > 0 ? mt[0] : "";
         String st = mt.length > 1 ? mt[1] : "";
@@ -2004,7 +2035,46 @@ final class Db extends SQLiteOpenHelper {
         sv(k4, xp + "," + st + "," + ur + "," + Math.max(rc, r4));
         mtag(k4);
         fire();
-        return true;
+    }
+
+    /**
+     * Writes the final send result of an SMS to its row: the provider type and error code (m: rows), and the send state.
+     * @param k4 the row key
+     * @param ok true when every part went out
+     * @param ec the radio error code, -1 when the radio gave none
+     * @throws IllegalStateException when the provider updates no row / the row has no entry
+     */
+    void sfin(String k4, boolean ok, int ec) {
+        if (k4.startsWith("m:")) {
+            ContentValues cv = new ContentValues();
+            cv.put(Telephony.Sms.TYPE, Integer.valueOf(ok ? Telephony.Sms.MESSAGE_TYPE_SENT : Telephony.Sms.MESSAGE_TYPE_FAILED));
+            if (!ok) cv.put(Telephony.Sms.ERROR_CODE, Integer.valueOf(ec));
+            long id = Long.parseLong(k4.substring(2));
+            int n4 = this.cx.getContentResolver().update(ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id), cv, null, null);
+            if (n4 != 1) throw new IllegalStateException("error updating sms row " + id + ": " + n4 + " rows updated");
+        }
+        sxs(k4, 0, ok ? SSENT : SFAIL);
+        RcsClient.p("store: " + k4 + (ok ? " sent" : " not sent, error code " + ec));
+    }
+
+    /**
+     * Writes an SMS delivery report status to a row: the provider status (m: rows), then delivered / failed on the row state.
+     * @param k4 the row key
+     * @param st the {@code Telephony.Sms} status, for example STATUS_COMPLETE
+     * @throws IllegalStateException when the provider updates no row / the row has no entry
+     */
+    void sdr(String k4, int st) {
+        if (k4.startsWith("m:")) {
+            ContentValues cv = new ContentValues();
+            cv.put(Telephony.Sms.STATUS, Integer.valueOf(st));
+            long id = Long.parseLong(k4.substring(2));
+            int n4 = this.cx.getContentResolver().update(ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id), cv, null, null);
+            if (n4 != 1) throw new IllegalStateException("error updating sms row " + id + ": " + n4 + " rows updated");
+        }
+        if (st == Telephony.Sms.STATUS_COMPLETE) urk(k4, RDLV);
+        else if (st == Telephony.Sms.STATUS_FAILED) sxs(k4, 0, SFAIL);
+        else fire();
+        RcsClient.p("store: " + k4 + " delivery status " + st);
     }
 
     /**
