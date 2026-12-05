@@ -21,6 +21,29 @@ import java.util.UUID;
  */
 final class Mtg {
     private static final int GINF = 10, TADD = 11, MADD = 13;
+    private static final long MBB = 300000L, MBC = 86400000L;
+
+    /** Says MLS can't work for a chat, so a send may go out w/o MLS. */
+    static final class NoMls extends IOException {
+        /**
+         * Builds the refusal.
+         * @param m4 the reason
+         */
+        NoMls(String m4) {
+            super(m4);
+        }
+    }
+
+    /** Says the server refused the 1:1 group id as in use, so the next try picks a new one. */
+    static final class Rgid extends IOException {
+        /**
+         * Builds the refusal.
+         * @param m4 the server text
+         */
+        Rgid(String m4) {
+            super(m4);
+        }
+    }
 
     /** Holds one new group: the state after the accept and the CreateMlsConversation fields. */
     static final class Plan {
@@ -72,12 +95,12 @@ final class Mtg {
      * @param era  the Era-ID
      * @param gtxt the group id, UUID text in UTF-8
      * @return the plan, with the state after the accept
-     * @throws IOException              when no package came, an output has the wrong framing, or the roster check fails
+     * @throws NoMls                    when a peer got no KeyPackage
+     * @throws IOException              when an output has the wrong framing / the roster check fails
      * @throws GeneralSecurityException when a roster certificate does not parse
      * @throws IllegalStateException    when the native engine refuses an input, with its text
      */
     static Plan make(MlsIn.Lin lin, byte[] stat, String[] peers, List<byte[]> kpms, long era, byte[] gtxt) throws IOException, GeneralSecurityException {
-        if (kpms.isEmpty()) throw new IOException("KDS gave no KeyPackage for " + String.join(", ", peers));
         byte[][] grp = MlsNative.exe(MlsNative.GRP, inpt(lin, stat, Mls.u32b(era), gtxt));
         if (grp.length != 4) throw new IOException("MLS create output framing is invalid");
         byte[] gpid = grp[1];
@@ -155,13 +178,13 @@ final class Mtg {
      * @param dbh   app database
      * @param peers the peer numbers in E.164
      * @return the hint of each peer, in the order of {@code peers}
-     * @throws IOException when a peer has no cached hint / a hint that isn't a number
+     * @throws NoMls when a peer has no cached hint / a hint that isn't a number
      */
-    static int[] khs(Db dbh, String[] peers) throws IOException {
+    static int[] khs(Db dbh, String[] peers) throws NoMls {
         int[] o4 = new int[peers.length];
         for (int n4 = 0; n4 < peers.length; n4++) {
             String h4 = dbh.gv("kh:" + Db.ckey(peers[n4]));
-            if (!h4.matches("[0-9]{1,9}")) throw new IOException(peers[n4] + " has an invalid mls-kds tag: '" + h4 + "'");
+            if (!h4.matches("[0-9]{1,9}")) throw new NoMls(peers[n4] + " has an invalid mls-kds tag: '" + h4 + "'");
             o4[n4] = Integer.parseInt(h4);
         }
         return o4;
@@ -176,6 +199,8 @@ final class Mtg {
      * @param peer the peer number in E.164
      * @param host the Tachyon host of the line
      * @return the plan of the new group
+     * @throws NoMls                    when a peer has no mls-kds hint / KDS gives fewer KeyPackages than peers / CreateMlsConversation gets an MlsError Bugle doesn't retry
+     * @throws Rgid                     when the server refuses the 1:1 group id as in use
      * @throws IOException              when a call fails, a check fails, or the store write fails
      * @throws GeneralSecurityException when a certificate or the store fails
      * @throws IllegalStateException    when the native engine refuses an input
@@ -192,12 +217,43 @@ final class Mtg {
             era = Tgm.gera(gres) + 1;
             gtxt = gtid(gres);
         }
+        boolean one = peers.length == 1 && to.equals(peers[0]);
+        String nkey = "mn:" + lin.line + ":" + to, ogid = new String(gtxt, StandardCharsets.UTF_8);
+        String[] rg = dbh.gv(nkey).split(" ", 2);
+        if (one && rg.length == 2 && rg[0].equals(ogid)) {
+            RcsClient.p("mls: server refused 1:1 group " + ogid + " as in use, using replacement " + rg[1]);
+            gtxt = rg[1].getBytes(StandardCharsets.UTF_8);
+        }
+        RcsClient.p("mls: " + lin.line + " sets up " + to + " at era " + era + ", group " + new String(gtxt, StandardCharsets.UTF_8));
         List<byte[]> kpms = Tgm.ckps(kdsc.krpc("ClaimKeyPackages", kdsc.ckp(tokn, khs(dbh, peers), peers)));
+        RcsClient.p("mls: KDS gave " + kpms.size() + " KeyPackage(s) for " + peers.length + " peer(s) of " + to);
+        if (kpms.size() < peers.length) throw new NoMls("KDS gave " + kpms.size() + " KeyPackage(s) for " + peers.length + " peer(s)");
         String msid = RcsMls.mxid(UUID.randomUUID());
         synchronized (MlsIn.lk(lin.line)) {
             MlsChatStore.Snapshot snap = lin.stor.load(lin.line, MlsIn.CHAT);
             Plan plan = make(lin, snap.state(), peers, kpms, era, gtxt);
-            Tgm.pay(Tgm.hpost(host, Tgm.MLS, "CreateMlsConversation", body(kdsc, tokn, to, msid, plan)), "CreateMlsConversation");
+            Http.Rsp cmr = Tgm.hpost(host, Tgm.MLS, "CreateMlsConversation", body(kdsc, tokn, to, msid, plan));
+            try {
+                Tgm.pay(cmr, "CreateMlsConversation");
+            } catch (RcsClient.RegFail ex) {
+                int me, rsn;
+                try {
+                    me = Tgm.mle(cmr);
+                    rsn = Tgm.mlr(cmr);
+                } catch (IOException e4) {
+                    RcsClient.p("mls: CreateMlsConversation for " + to + " has an invalid mlserror-bin trailer: " + e4);
+                    throw ex;
+                }
+                RcsClient.p("mls: CreateMlsConversation for " + to + " got MlsError " + me + ", reason " + rsn + ": " + ex.getMessage());
+                if (one && me == 13 && rsn == 28) {
+                    String nw = new String(ngid(), StandardCharsets.UTF_8);
+                    dbh.sv(nkey, ogid + " " + nw);
+                    RcsClient.p("mls: server refused 1:1 group " + new String(gtxt, StandardCharsets.UTF_8) + " as in use, next try uses " + nw);
+                    throw new Rgid(ex.getMessage());
+                }
+                if (dead(me)) throw new NoMls(ex.getMessage() + " (" + Tgm.mln(me) + ")");
+                throw ex;
+            }
             lin.stor.advance(lin.line, MlsIn.CHAT, snap.revision(), plan.stat);
             dbh.sv("mx:" + lin.line + ":c:" + msid, "1");
             return plan;
@@ -305,10 +361,23 @@ final class Mtg {
         try {
             boolean had = !dbh.gv("mg:" + line + ":" + peer).isEmpty();
             String gtxt = grp(cntx, dbh, kdsc, tokn, line, peer, new String[]{peer});
+            if (gtxt.isEmpty()) return "No MLS for " + peer + ", nothing sent. The log has the reason";
             String made = had ? "" : "Made MLS group " + gtxt + ". ";
             return made + "Sent message/mls " + send(MlsIn.open(cntx, line), tokn, peer, gtxt.getBytes(StandardCharsets.UTF_8), "69616D6E657264");
         } finally {
             dbh.close();
+        }
+    }
+
+    /**
+     * Tells if an MlsError from CreateMlsConversation means MLS can't work for the chat (Bugle bs10/ddhj.smali a(), minus UNKNOWN).
+     * @param me the wire MlsError, or a value below zero when the answer has none
+     * @return true for UNPARSABLE_COMMIT, MISMATCHED_CONFIRMATION_TAG, ENCRYPTION_NOT_AVAILABLE, INVALID_COMMIT, INVALID_INPUT, MLS_GROUP_HAS_END_MLS, MISSING_MLS_CONTROL_MESSAGE, MLS_GROUP_NOT_FOUND, and ERA_ADVANCEMENT_QUOTA_REACHED
+     */
+    static boolean dead(int me) {
+        switch (me) {
+            case 6: case 7: case 10: case 11: case 13: case 14: case 15: case 16: case 17: return true;
+            default: return false;
         }
     }
 
@@ -320,8 +389,8 @@ final class Mtg {
      * @param tokn the RCS-scope token
      * @param line the line in E.164
      * @param peer the peer number in E.164
-     * @return the group id text
-     * @throws IOException              when the line has no MLS cert, a call fails, or a check fails
+     * @return the group id text, or an empty string when MLS can't work for the chat
+     * @throws IOException              when the line has no MLS cert, a call fails, a check fails, or an earlier setup error still backs off
      * @throws GeneralSecurityException when a key or the store fails
      * @throws IllegalStateException    when the native engine refuses an input
      */
@@ -329,9 +398,38 @@ final class Mtg {
         String gkey = "mg:" + line + ":" + to;
         String gtxt = dbh.gv(gkey);
         if (!gtxt.isEmpty()) return gtxt;
+        String bkey = "mb:" + line + ":" + to;
+        String[] bk = dbh.gv(bkey).split(",", 3);
+        long now = System.currentTimeMillis();
+        int nf = bk.length == 3 ? Integer.parseInt(bk[0]) : 0;
+        if (nf > 0 && now < Long.parseLong(bk[1])) {
+            RcsClient.p("mls: setup for " + to + " backs off until " + java.time.Instant.ofEpochMilli(Long.parseLong(bk[1])) + " after " + nf + " failure(s): " + bk[2]);
+            throw new IOException("MLS setup backs off until " + java.time.Instant.ofEpochMilli(Long.parseLong(bk[1])) + ": " + bk[2]);
+        }
         String host = Tgm.bare(cntx.getSharedPreferences(Cid.PRF, 0).getString("acs_imh_" + line, RcsClient.RGD));
-        gtxt = new String(start(MlsIn.open(cntx, line), dbh, kdsc, tokn, to, peers, host).gpid, StandardCharsets.UTF_8);
+        MlsIn.Lin lin = MlsIn.open(cntx, line);
+        try {
+            Plan pl;
+            try {
+                pl = start(lin, dbh, kdsc, tokn, to, peers, host);
+            } catch (Rgid ex) {
+                RcsClient.p("mls: setup for " + to + " runs again with the replacement group id");
+                pl = start(lin, dbh, kdsc, tokn, to, peers, host);
+            }
+            gtxt = new String(pl.gpid, StandardCharsets.UTF_8);
+        } catch (NoMls ex) {
+            RcsClient.p("mls: no MLS for " + to + ", the send goes w/o MLS: " + ex.getMessage());
+            dbh.del(bkey);
+            return "";
+        } catch (IOException | GeneralSecurityException | IllegalStateException ex) {
+            long nx = now + Math.min(MBB << Math.min(nf, 20), MBC);
+            dbh.sv(bkey, (nf + 1) + "," + nx + "," + ex.getMessage());
+            RcsClient.p("mls: setup for " + to + " failed (" + (nf + 1) + " in a row), backing off until " + java.time.Instant.ofEpochMilli(nx) + ": " + ex);
+            throw ex;
+        }
         dbh.sv(gkey, gtxt);
+        dbh.del(bkey);
+        dbh.del("mn:" + line + ":" + to);
         return gtxt;
     }
 
@@ -342,6 +440,7 @@ final class Mtg {
      * @param rost the packed roster from op 4
      * @param peer the peer number in E.164
      * @param devs the count of added KeyPackages
+     * @throws NoMls       when a peer got no KeyPackage
      * @throws IOException when the count, the framing, a key or a number differs
      * @throws GeneralSecurityException when a certificate does not parse
      */
@@ -368,7 +467,7 @@ final class Mtg {
             hits[at]++;
         }
         if (self != 1) throw new IOException("MLS group holds this line " + self + " times");
-        for (int n4 = 0; n4 < peers.length; n4++) if (hits[n4] == 0) throw new IOException("KDS gave no KeyPackage for " + peers[n4]);
+        for (int n4 = 0; n4 < peers.length; n4++) if (hits[n4] == 0) throw new NoMls("KDS gave no KeyPackage for " + peers[n4]);
     }
 
     /**

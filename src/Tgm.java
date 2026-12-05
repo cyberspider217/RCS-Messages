@@ -602,6 +602,32 @@ final class Tgm {
     }
 
     /**
+     * Reads the Lgqdi reason from field 1003 of the mlserror-bin trailer (Bugle bs2/dbyl.smali L1506).
+     * @param r4 the answer
+     * @return the reason, or a value below zero when the trailer carries none
+     * @throws IOException when the trailer doesn't decode
+     */
+    static int mlr(Http.Rsp r4) throws IOException {
+        String v4 = Cid.nz(r4.hd(VB + "mlserror-bin")).trim();
+        if (v4.isEmpty()) return -1;
+        Pbr p5 = new Pbr(android.util.Base64.decode(v4, android.util.Base64.NO_WRAP));
+        while (p5.more()) {
+            p5.next();
+            if (p5.fld != 1003 || p5.wt != 2) {
+                p5.skip();
+                continue;
+            }
+            Pbr q5 = new Pbr(p5.blob());
+            while (q5.more()) {
+                q5.next();
+                if (q5.fld == 1 && q5.wt == 0) return (int) q5.vi();
+                q5.skip();
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Adds a gRPC frame to a message.
      * @param b4 the message
      * @return the framed bytes
