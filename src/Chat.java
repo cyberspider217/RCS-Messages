@@ -128,9 +128,10 @@ final class Chat {
          * @param tid  the thread id
          * @param text the text, or empty
          * @param uri  the attachment uri, or null
+         * @param wi   the wire id for an RCS row, or an empty string for a fresh one
          * @return the raw send result
          */
-        String send(long tid, String text, String uri);
+        String send(long tid, String text, String uri, String wi);
 
         /**
          * Sends a failed RCS message again under its saved wire id, in the same row. Blocking, worker thread.
@@ -3155,7 +3156,7 @@ final class Chat {
      * and puts the text, attachment, and reply target back in the draft (scheduled items stay in Later).
      * @param tx  the text, or empty
      * @param ur  the attachment uri, or null
-     * @param lid the scheduled item to delete after a send that worked, or -1
+     * @param lid the scheduled item to delete after a send that worked / got queued for a retry, or -1
      */
     private void send(String tx, String ur, long lid) {
         String rk = reply;
@@ -3169,12 +3170,11 @@ final class Chat {
         job(() -> {
             String res = null;
             try {
-                res = host.send(tid, tx, ur);
+                res = host.send(tid, tx, ur, lid >= 0 ? Later.wid(ac, lid) : "");
                 return res;
             } finally {
-                boolean ok = Later.sent(res);
                 if (rq && !lost(res) && rk.equals(host.replyDraft(tid))) host.replyDraft(tid, "");
-                if (lid >= 0 && ok) Later.cancel(ac, lid);
+                if (lid >= 0 && Later.held(res)) Later.cancel(ac, lid);
                 else if (lid >= 0) Later.free(ac, lid);
             }
         }, res -> {
@@ -3215,7 +3215,7 @@ final class Chat {
                 String rs = host.resend(tid, mg.key);
                 return Later.sent(rs) && !rs.contains(RcsAuto.ESAV) ? null : rs;
             }
-            String res = host.send(tid, mg.body, mg.uri);
+            String res = host.send(tid, mg.body, mg.uri, "");
             if (!Later.sent(res)) return res == null ? "Send failed. The app gave no result." : res;
             return host.delete(mg.key) == 0 ? "Sent. The failed copy stays, no row has the key " + mg.key + "." : null;
         }, res -> {

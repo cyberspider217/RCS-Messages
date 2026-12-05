@@ -355,13 +355,14 @@ final class RcsAuto {
      * @param mt  the attachment type, or null
      * @param xp  the transport, Db.WRCS or Db.WETF
      * @param rq  the row key this one answers, or an empty string
+     * @param wi  the wire id, or an empty string for a fresh one
      * @return the row key
      * @throws IllegalStateException when the provider refuses the row
      */
-    private static String keep(Db db, long th, long row, String tx, String ur, String mt, int xp, String rq) {
+    private static String keep(Db db, long th, long row, String tx, String ur, String mt, int xp, String rq, String wi) {
         long now = System.currentTimeMillis();
         String key = db.add(row,1,tx,now,xp,Db.SSEND,ur,mt,null);
-        db.lnk(UUID.randomUUID().toString(),key);
+        db.lnk(wi.isEmpty() ? UUID.randomUUID().toString() : wi,key);
         if (!rq.isEmpty()) db.setReplyTo(key,rq);
         db.sv("rt:" + key,th + "," + now + ",0," + now);
         return key;
@@ -407,12 +408,13 @@ final class RcsAuto {
      * @param ad   the recipient number
      * @param tx   the text
      * @param tk   the registration token
+     * @param wi   the wire id, or an empty string for a fresh one
      * @return the service result line, a retry line, or "Send failed: " w/ the error
      * @throws IOException when the recipient has no session
      */
-    static String etf(Context cx, Db db, long th, long row, Tel line, String ad, String tx, byte[] tk) throws IOException {
+    static String etf(Context cx, Db db, long th, long row, Tel line, String ad, String tx, byte[] tk, String wi) throws IOException {
         if (!RcsClient.etf(cx,db).has(ad)) throw new IOException("No legacy encrypted session for this recipient.");
-        String key = keep(db,th,row,tx,null,null,Db.WETF,"");
+        String key = keep(db,th,row,tx,null,null,Db.WETF,"",wi);
         try {
             return eship(cx,db,th,key,line,ad,tx,tk);
         } catch (IOException | RuntimeException ex) {
@@ -457,13 +459,14 @@ final class RcsAuto {
      * @param ur   the attachment uri, or null
      * @param tk   the registration token
      * @param rq   the row key this one answers, or an empty string
+     * @param wi   the wire id, or an empty string for a fresh one
      * @return the service result line, a retry line, or "Send failed: " w/ the error
      * @throws IOException when the answered row has no wire id
      */
-    static String send(Context cx, Db db, long th, long row, Tel line, String ad, boolean grp, String tx, String ur, byte[] tk, String rq) throws IOException {
+    static String send(Context cx, Db db, long th, long row, Tel line, String ad, boolean grp, String tx, String ur, byte[] tk, String rq, String wi) throws IOException {
         String wq = rq.isEmpty() ? "" : db.gv("w:" + rq);
         if (!rq.isEmpty() && wq.isEmpty()) throw new IOException("message " + rq + " has an invalid reply target");
-        String key = keep(db,th,row,tx,ur,type(cx,ur),Db.WRCS,rq);
+        String key = keep(db,th,row,tx,ur,type(cx,ur),Db.WRCS,rq,wi);
         try {
             return rship(cx,db,th,key,line,ad,grp,tx,ur,wq,tk);
         } catch (IOException | RuntimeException ex) {
@@ -659,6 +662,30 @@ final class RcsAuto {
                 return miss(cx,db,th,key,kind(ex),txt(ex));
             }
         }
+    }
+
+    /**
+     * Handles a send whose wire id already has a row, so a scheduled item never makes a second row.
+     * @param cx  any context
+     * @param db  the store
+     * @param th  the chat thread
+     * @param key the row key the wire id points at
+     * @param wi  the wire id
+     * @return a retry line when the row waits for a retry, {@link Later#ASNT} w/ the key when it went out, else the result of {@link #again}
+     */
+    static String dupe(Context cx, Db db, long th, String key, String wi) {
+        String[] mv = db.gv(key).split(",",4);
+        int st = RcsClient.pi(mv.length < 2 ? "" : mv[1],Db.SNONE);
+        if (!db.gv("rt:" + key).isEmpty()) {
+            RcsClient.p("send: wire id " + wi + " has row " + key + " w/ a retry queued, no new row");
+            return RTRY + "row " + key + " waits for its next try";
+        }
+        if (st == Db.SSENT || st == Db.SDLV || st == Db.SREAD) {
+            RcsClient.p("send: wire id " + wi + " went out as row " + key + ", no new row");
+            return Later.ASNT + key;
+        }
+        RcsClient.p("send: wire id " + wi + " sends row " + key + " again (status " + st + ")");
+        return again(cx,db,th,key,true);
     }
 
     /**

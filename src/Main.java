@@ -3450,11 +3450,12 @@ public final class Main extends Activity implements Chat.Host {
      * @param t    the thread id
      * @param text the text, or empty
      * @param uri  the attachment uri, or null
+     * @param wi   the wire id for an RCS row, or an empty string for a fresh one
      * @return the raw send result
      */
     @Override
-    public String send(long t, String text, String uri) {
-        return RcsClient.send(getApplicationContext(), db, t, text, uri);
+    public String send(long t, String text, String uri, String wi) {
+        return RcsClient.send(getApplicationContext(), db, t, text, uri, wi);
     }
 
     /**

@@ -1625,7 +1625,26 @@ public class RcsClient {
      * @return the result text, a raw error on failure
      */
     static String send(Context cx, Db db, long th, String tx, String ur) {
-        synchronized (RcsAuto.gate(th)) { return asend(cx,db,th,tx,ur); }
+        return send(cx,db,th,tx,ur,"");
+    }
+
+    /**
+     * Selects a transport once, and reuses the row that already carries {@code wi}.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @param tx the text
+     * @param ur the attachment uri, or null
+     * @param wi the wire id for an RCS row, or an empty string for a fresh one
+     * @return the result text, a raw error on failure
+     */
+    static String send(Context cx, Db db, long th, String tx, String ur, String wi) {
+        synchronized (RcsAuto.gate(th)) {
+            String key = wi.isEmpty() ? "" : db.gv("x:" + wi);
+            if (!key.isEmpty() && !db.gv(key).isEmpty()) return RcsAuto.dupe(cx,db,th,key,wi);
+            if (!key.isEmpty()) p("send: wire id " + wi + " names row " + key + ", which is gone, sending a new row");
+            return asend(cx,db,th,tx,ur,wi);
+        }
     }
 
     /**
@@ -1635,9 +1654,10 @@ public class RcsClient {
      * @param th the thread id
      * @param tx the text
      * @param ur the attachment uri, or null
+     * @param wi the wire id for an RCS row, or an empty string for a fresh one
      * @return the result text, a raw error on failure
      */
-    private static String asend(Context cx, Db db, long th, String tx, String ur) {
+    private static String asend(Context cx, Db db, long th, String tx, String ur, String wi) {
         try {
             android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
             int fp = db.fp(th);
@@ -1696,14 +1716,14 @@ public class RcsClient {
             if (way == RcsAuto.Way.ETF) {
                 if (id || many || ur != null || pe.length != 1) return "Legacy encryption supports direct text only. Nothing sent.";
                 String to = RcsAuto.nums(cx,ln,pe)[0];
-                return RcsAuto.etf(cx,db,th,db.proxy(th,pe[0]),ln,to,tx,tk);
+                return RcsAuto.etf(cx,db,th,db.proxy(th,pe[0]),ln,to,tx,tk,wi);
             }
             if (way == RcsAuto.Way.RCS) {
                 if (!id && np == null) np = RcsAuto.nums(cx,ln,pe);
                 String to = id ? ad : many ? RcsAuto.group(db,th,ln,np,tk,md == Db.RCS ? -1 : cp) : np[0];
                 long row = db.loc(th) ? db.proxy(th,many ? to : pe[0]) : th;
                 db.ssb(row,ln.sid);
-                String res = RcsAuto.send(cx,db,th,row,ln,to,many || id,tx,ur,tk,db.replyDraft(th));
+                String res = RcsAuto.send(cx,db,th,row,ln,to,many || id,tx,ur,tk,db.replyDraft(th),wi);
                 db.setReplyDraft(th,"");
                 return res;
             }

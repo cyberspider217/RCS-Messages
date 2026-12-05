@@ -26,8 +26,9 @@ final class Later {
     static final String FIRE = "dev.oddbyte.jivingjibe.action.LATER";
     static final int JOBL = 0x4c410000;
     static final int JOBS = 100000;
+    static final String ASNT = "Already sent as row ";
     private static final String[] OK = {"MLS sent: ", "sms handed to the radio, ", "MMS queued:",
-            "rcs grpc-status 0,", "etouffee grpc-status 0,", "mls grpc-status 0,"};
+            "rcs grpc-status 0,", "etouffee grpc-status 0,", "mls grpc-status 0,", ASNT};
 
     /**
      * Not instantiable.
@@ -76,6 +77,34 @@ final class Later {
         if (res == null) return false;
         for (String ok : OK) if (res.startsWith(ok)) return true;
         return false;
+    }
+
+    /**
+     * Tells if a send result means the message went out / waits in a retry entry of its row.
+     * @param res the raw result of a send
+     * @return true when the item can go, since its row carries the rest
+     */
+    static boolean held(String res) {
+        return sent(res) || res != null && res.startsWith(RcsAuto.RTRY);
+    }
+
+    /**
+     * Gets the wire id of an item, and saves a fresh one on the first call.
+     * @param cx any context
+     * @param id the item id
+     * @return the wire id
+     * @throws IllegalStateException when the wire id doesn't save
+     */
+    static String wid(Context cx, long id) {
+        SharedPreferences sp = prefs(cx);
+        String wi = sp.getString("w" + id, null);
+        if (wi != null) return wi;
+        wi = java.util.UUID.randomUUID().toString();
+        if (!sp.edit().putString("w" + id, wi).commit()) {
+            throw new IllegalStateException("error saving the wire id of scheduled message " + id + ": commit failed");
+        }
+        RcsClient.p("later: item " + id + " gets wire id " + wi);
+        return wi;
     }
 
     /**
@@ -135,7 +164,7 @@ final class Later {
      */
     static void cancel(Context cx, long id) {
         cx.getSystemService(AlarmManager.class).cancel(pending(cx, id));
-        if (!prefs(cx).edit().remove("i" + id).remove("f" + id).commit()) {
+        if (!prefs(cx).edit().remove("i" + id).remove("f" + id).remove("w" + id).commit()) {
             throw new IllegalStateException("error deleting scheduled message " + id + ": commit failed");
         }
     }
@@ -245,7 +274,7 @@ final class Later {
     /** Sends a due item, and keeps it when the send fails. */
     public static final class Job extends JobService {
         /**
-         * Sends the item on {@code Chat.WORK}, and deletes it after a send that worked.
+         * Sends the item on {@code Chat.WORK} under its wire id, and deletes it after a send that worked / got queued for a retry.
          * @param pr the job parameters, w/ the item id in the extras
          * @return true when a send runs, false when the item is gone
          */
@@ -260,13 +289,11 @@ final class Later {
             }
             Chat.WORK.execute(() -> {
                 try {
-                    String res = RcsClient.send(ap, Db.one(ap), it.thread, it.text, it.uri);
-                    if (sent(res)) {
-                        cancel(ap, it.id);
-                    } else {
-                        free(ap, it.id);
-                        Notify.failed(ap, it.thread, res);
-                    }
+                    String res = RcsClient.send(ap, Db.one(ap), it.thread, it.text, it.uri, wid(ap, it.id));
+                    RcsClient.p("later: item " + it.id + (held(res) ? " leaves the list after " : " stays in the list after ") + res);
+                    if (held(res)) cancel(ap, it.id);
+                    else free(ap, it.id);
+                    if (!held(res)) Notify.failed(ap, it.thread, res);
                 } catch (RuntimeException e4) {
                     free(ap, it.id);
                     Notify.failed(ap, it.thread, e4.toString());
