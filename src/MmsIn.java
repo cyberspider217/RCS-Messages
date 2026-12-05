@@ -254,7 +254,19 @@ final class MmsIn {
                         ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, row), null, null);
                 RcsClient.p("mms row " + id + " stored, notification row " + row + " deleted, " + n4 + " row(s)");
             }
-            Notify.message(cx, th, m4.fr, body(m4), m4.dt * 1000L, "n:" + id);
+            String bd = body(m4);
+            String[] rx = Tgm.smsReaction(bd);
+            if (rx != null) {
+                try {
+                    String tg = Db.one(cx).reactText(th, "n:" + id, m4.fr, rx[0], rx[1], "1".equals(rx[2]),
+                            m4.dt * 1000L);
+                    RcsClient.p("mms row " + id + " is a reaction " + rx[0] + ("1".equals(rx[2]) ? " removal" : "")
+                            + ", target " + (tg.isEmpty() ? "none, row stays visible" : tg));
+                } catch (SecurityException | IllegalStateException | android.database.SQLException ex) {
+                    RcsClient.err("error applying the reaction of mms row " + id + ", row stays visible", ex);
+                }
+            }
+            Notify.message(cx, th, m4.fr, bd, m4.dt * 1000L, "n:" + id);
             MmsPduProvider.drop(indFile(cx, tk));
         } catch (IOException | IllegalArgumentException | IllegalStateException | SecurityException
                 | android.database.SQLException ex) {
