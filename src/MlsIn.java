@@ -214,14 +214,13 @@ final class MlsIn {
     }
 
     /**
-     * Handles one type 47 control message for the line of g4. A set drop reason gets an ack, as
-     * Bugle drops it. A kind other than 2 stays on the server. A failure logs and stays on the server.
+     * Handles one type 47 control message for the line of g4, and acks it whatever the result, like Bugle (bs2/ddjn.smali L5874, bs6/ddjk.smali L242).
      * @param cx app context
      * @param db app database
      * @param g4 the Tachyon client of the line
      * @param smsg the parsed control message
      * @param sb   the subscription that got the message, or a value below zero when none is known
-     * @return the inbox id to ack, or null to leave the message on the server
+     * @return the inbox id to ack
      */
     static String ctl(Context cx, Db db, Tgm g4, Smc smsg, int sb) {
         synchronized (lk(g4.msis())) {
@@ -236,7 +235,7 @@ final class MlsIn {
      * @param g4 the Tachyon client of the line
      * @param smsg the parsed control message
      * @param sb   the subscription that got the message, or a value below zero when none is known
-     * @return the inbox id to ack, or null to leave the message on the server
+     * @return the inbox id to ack
      */
     private static String ctl0(Context cx, Db db, Tgm g4, Smc smsg, int sb) {
         try {
@@ -250,13 +249,13 @@ final class MlsIn {
                 return smsg.id;
             }
             if (srvm.kind != MlsControl.SERVER_COMMIT) {
-                RcsClient.p("mls in: control " + smsg.id + " kind " + srvm.kind + ", " + smsg.srv.length + " bytes, held");
-                return null;
+                RcsClient.p("mls in: control " + smsg.id + " kind " + srvm.kind + ", " + smsg.srv.length + " bytes, not applied, acked like Bugle");
+                return smsg.id;
             }
             return ctl(open(cx, g4.msis()), new Dbs(cx, db, sb), smsg, srvm);
         } catch (IOException | GeneralSecurityException | RuntimeException ex) {
-            RcsClient.err("mls in: control " + smsg.id + " failed, held", ex);
-            return null;
+            RcsClient.err("mls in: control " + smsg.id + " failed, acked like Bugle", ex);
+            return smsg.id;
         }
     }
 
