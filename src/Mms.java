@@ -21,12 +21,13 @@ import java.util.Set;
 
 /**
  * MMS PDU codec per OMA-WAP-MMS-ENC-v1.3 and writer for the Telephony MMS provider.
- * Encodes M-Send.req, decodes M-Send.req and M-Retrieve.conf, and inserts messages into content://mms.
+ * Encodes M-Send.req and M-NotifyResp.ind, decodes M-Send.req and M-Retrieve.conf, and inserts messages into content://mms.
  * Provider writes need the default SMS role. No method here opens a network connection.
  */
 final class Mms {
     static final int SEND = 0x80;
     static final int NTF = 0x82;
+    static final int NRI = 0x83;
     static final int RETR = 0x84;
     static final int DLV = 0x86;
     static final int RRC = 0x87;
@@ -998,6 +999,7 @@ final class Mms {
      * Decodes an M-Send.req or M-Retrieve.conf PDU. Use ind for a WAP push PDU.
      * The method reads headers up to Content-Type, then the multipart body, and skips unknown headers.
      * From loses its address type suffix. The insert-address token leaves fr null.
+     * A failed M-Retrieve.conf comes back w/o parts.
      *
      * @param pdu the PDU bytes
      * @return the header fields and the decoded parts
@@ -1007,7 +1009,7 @@ final class Mms {
         Rd r = new Rd(pdu, 0, pdu.length);
         Pdu m4 = new Pdu();
         boolean go = true;
-        while (go) {
+        while (go && r.more()) {
             int f4 = r.u();
             switch (f4) {
                 case 0x8C:
@@ -1068,6 +1070,13 @@ final class Mms {
         }
         if (m4.ty != SEND && m4.ty != RETR) {
             throw new IOException("message type 0x" + Integer.toHexString(m4.ty) + " is not M-Send.req or M-Retrieve.conf");
+        }
+        if (m4.ty == RETR && m4.rs != 0 && m4.rs != 0x80) {
+            RcsClient.p("  mms dec M-Retrieve.conf retr_st=0x" + Integer.toHexString(m4.rs) + ", body skipped");
+            return m4;
+        }
+        if (m4.ct == null) {
+            throw new IOException("PDU has an invalid Content-Type: none");
         }
         if (!m4.ct.startsWith("multipart/") && !m4.ct.startsWith("application/vnd.wap.multipart.")) {
             throw new IOException("Content-Type " + m4.ct + " is not multipart");
@@ -1207,6 +1216,28 @@ final class Mms {
         RcsClient.p("  mms ind type=0x" + Integer.toHexString(m4.ty) + " tid=" + m4.tid + " size=" + m4.sz
                 + " of " + pdu.length + " bytes");
         return m4;
+    }
+
+    /**
+     * Encodes an M-NotifyResp.ind PDU.
+     *
+     * @param tid the transaction id from the M-Notification.ind
+     * @param ss  the X-Mms-Status octet, for example 0x81 (retrieved) / 0x83 (deferred)
+     * @return the PDU bytes
+     * @throws IOException when {@code tid} holds a NUL character
+     */
+    static byte[] nri(String tid, int ss) throws IOException {
+        ByteArrayOutputStream ou = new ByteArrayOutputStream();
+        ou.write(0x8C);
+        ou.write(NRI);
+        ou.write(0x98);
+        tsw(ou, tid);
+        ou.write(0x8D);
+        shw(ou, V12);
+        ou.write(0x95);
+        ou.write(ss);
+        RcsClient.p("  mms enc M-NotifyResp.ind tid=" + tid + " status=0x" + Integer.toHexString(ss) + ", " + ou.size() + " bytes");
+        return ou.toByteArray();
     }
 
     /**
@@ -1350,12 +1381,16 @@ final class Mms {
         v4.put("read", rd);
         v4.put("m_type", m4.ty);
         v4.put("v", m4.ver);
-        v4.put("ct_t", m4.ct != null ? m4.ct : "application/vnd.wap.multipart.related");
+        if (m4.ty != NTF) {
+            v4.put("ct_t", m4.ct != null ? m4.ct : "application/vnd.wap.multipart.related");
+        }
         v4.put("sub_cs", m4.sub != null ? 106 : 0);
         if (m4.sbi >= 0) {
             v4.put("sub_id", m4.sbi);
         }
-        v4.put("text_only", txo ? 1 : 0);
+        if (m4.ty != NTF) {
+            v4.put("text_only", txo ? 1 : 0);
+        }
         if (m4.mid != null) {
             v4.put("m_id", m4.mid);
         }
@@ -1364,6 +1399,15 @@ final class Mms {
         }
         if (m4.sub != null) {
             v4.put("sub", m4.sub);
+        }
+        if (m4.cl != null) {
+            v4.put("ct_l", m4.cl);
+        }
+        if (m4.sz != 0) {
+            v4.put("m_size", m4.sz);
+        }
+        if (m4.exp != 0) {
+            v4.put("exp", m4.exa ? m4.exp : System.currentTimeMillis() / 1000L + m4.exp);
         }
         Uri mu = cr.insert(Telephony.Mms.CONTENT_URI, v4);
         if (mu == null) {

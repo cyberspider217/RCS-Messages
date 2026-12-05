@@ -212,7 +212,7 @@ public final class MmsPduProvider extends ContentProvider {
     /** Receives the send result from an explicit PendingIntent and writes it to the MMS row. */
     public static final class Rx extends BroadcastReceiver {
         /**
-         * Writes the send result, the M-Send.conf resp_st, and m_id to the MMS row, then drops the URI grant and the PDU file.
+         * Writes the send result, the M-Send.conf resp_st, and m_id to the MMS row, then drops the URI grant and the PDU file (an M-NotifyResp.ind result just gets logged).
          * @param cx receiver context
          * @param in the result intent, w/ the M-Send.conf in {@code SmsManager.EXTRA_MMS_DATA}
          * @throws IllegalStateException when the provider updates no row / more than one
@@ -228,13 +228,19 @@ public final class MmsPduProvider extends ContentProvider {
                 return;
             }
             long mid = in.getLongExtra(MID, -1L);
-            if (mid <= 0L || !file(cx, tk).isFile()) {
+            if (!file(cx, tk).isFile()) {
                 RcsClient.p("mms sent result for row " + mid + " ignored, no pending send");
                 return;
             }
             Uri pu = uri(tk);
             int rc = getResultCode();
             int hs = in.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0);
+            if (mid <= 0L) {
+                RcsClient.p("mms M-NotifyResp.ind sent result " + rc + ", http " + hs);
+                cx.revokeUriPermission(pu, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                drop(file(cx, tk));
+                return;
+            }
             byte[] cf = in.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA);
             long th = in.getLongExtra(THR, -1L);
             Mms.Pdu sc = null;
