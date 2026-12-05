@@ -2164,8 +2164,8 @@ public class RcsClient {
 
     /**
      * Pulls the queued inbound RCS messages of one line and stores each one.
-     * It reads the stored RCS-scope token and renews no registration. A message that keeps failing
-     * gets stored as failed and acked.
+     * It reads the stored RCS-scope token and renews no registration. A message that won't store
+     * gets no ack, so the server keeps it.
      * It holds the RcsClient monitor, because Push.Hub stores stream messages through the same
      * static scope, line and wire fields.
      * @param cx any context

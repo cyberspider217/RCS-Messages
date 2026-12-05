@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -43,7 +44,6 @@ final class Push {
     static final String WATCH = "dev.oddbyte.jivingjibe.WATCH";
     static final String WTAG = "messages:push";
     static final long GAP = 40000L;
-    static final long TOP = 300000L;
     static final long HOLD = 15000L;
     static final long WAKE = 30000L;
     static final long RTRY = 30000L;
@@ -207,8 +207,9 @@ final class Push {
      * Holds the ReceiveMessages stream of one line on a separate thread.
      * Status 0 or 4 after a live stream reopens on the same connection. Status 16 asks the main
      * process for a keep pass once, then waits for the next POKE. Any other end closes the
-     * connection and waits 1, 2, 4 seconds and up to 300 seconds. An exact alarm 40 seconds
-     * past the last frame reopens a stream that went silent while the phone slept.
+     * connection and waits 1, 2, 4, then 8 seconds, each cut by a random amount up to half
+     * (Bugle's bind retry). An exact alarm 40 seconds past the last frame reopens a stream that
+     * went silent while the phone slept.
      */
     static final class Line extends Thread {
         final Context cx;
@@ -299,9 +300,10 @@ final class Push {
                         p(ms + " reopens now: " + e4.getMessage());
                         continue;
                     }
-                    long w4 = Math.min(TOP, 1000L << Math.min(n, 9));
+                    int w4 = 1000 << Math.min(n, 3);
+                    w4 -= ThreadLocalRandom.current().nextInt(w4 / 2);
                     n++;
-                    p(ms + " stream failed, next try in " + w4 / 1000L + " s: " + e4);
+                    p(ms + " stream failed, try " + n + ", next try in " + w4 + " ms: " + e4);
                     park(w4);
                 }
             }
@@ -310,12 +312,11 @@ final class Push {
 
         /**
          * Handles one gRPC message of the stream under a short wake lock.
-         * Field 2 holds an InboxMessage, which goes to Hub for the store and the ack. Every
-         * other field (start of batch, end of batch, pong) just moves the watchdog. The retry
-         * backoff resets once every item of the message got stored.
+         * Field 2 holds an InboxMessage, which goes to Hub for the store and the ack. An item
+         * that errors out gets logged and stays on the server w/o an ack, and the stream stays
+         * open. Every other field (start of batch, end of batch, pong) just moves the watchdog.
          * @param m4 the ReceiveMessagesResponse bytes
-         * @throws IOException when the message does not decode, or Hub fails to store a
-         *     message. The stream then closes and the server sends the message again
+         * @throws IOException when the message doesn't decode
          */
         void msg(byte[] m4) throws IOException {
             PowerManager.WakeLock wl = cx.getSystemService(PowerManager.class)
@@ -331,12 +332,15 @@ final class Push {
                     if (r5.fld == 2 && r5.wt == 2) {
                         Bundle x4 = new Bundle();
                         x4.putByteArray("b", r5.blob());
-                        hub(cx, "item", ms, x4);
+                        try {
+                            hub(cx, "item", ms, x4);
+                        } catch (IOException e4) {
+                            p(ms + " item left on the server w/o an ack, the stream stays open: " + e4.getMessage());
+                        }
                     } else {
                         r5.skip();
                     }
                 }
-                n = 0;
             } finally {
                 wl.release();
             }
@@ -672,7 +676,8 @@ final class Push {
          * Stores one InboxMessage of the stream and acks it.
          * It skips the ack of an EPHEMERAL message (field 5 equal to 2), because Bugle never
          * acks one. inb returns null for a message held for framing or authentication, which
-         * also gets no ack, the same as a pull. A message that keeps failing gets stored as failed and acked.
+         * also gets no ack, the same as a pull. A message that won't store gets no ack either, so
+         * the server keeps it and sends it again.
          * @param cx the app context
          * @param ms the msisdn of the line
          * @param b4 the InboxMessage bytes
