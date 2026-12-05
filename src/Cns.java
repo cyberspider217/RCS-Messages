@@ -4,6 +4,7 @@ package dev.oddbyte.jivingjibe;
 
 import android.content.Context;
 import android.os.Build;
+import android.telephony.PhoneNumberUtils;
 import android.telephony.SmsManager;
 import android.util.Base64;
 import android.telephony.SubscriptionManager;
@@ -36,6 +37,10 @@ final class Cns {
     static final java.util.Set<String> FRC = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     /** Run locks, keyed by msisdn. */
     private static final java.util.concurrent.ConcurrentHashMap<String, Object> LCK = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Cap in seconds on the wait for an MT challenge SMS (the GMS mt_verification_timeout_secs default). */
+    static final long MTW = 1800L;
+    /** Runs that take inbound SMS parts for an MT challenge. */
+    private static final java.util.Set<Cns> MTQ = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Cache time in seconds for a token w/o an exp claim. */
     static final long TTL = 3600L;
     static final String SVC = "google.internal.communications.phonedeviceverification.v1.PhoneDeviceVerification";
@@ -56,6 +61,10 @@ final class Cns {
     private String sid = UUID.randomUUID().toString();
     private final Srv sv;
     private final Tel t;
+    /** Inbound SMS parts (sender, body) that came in during this run. */
+    private final java.util.concurrent.LinkedBlockingQueue<String[]> mq = new java.util.concurrent.LinkedBlockingQueue<>();
+    /** Inbound SMS parts this run pulled from {@code mq}. */
+    private final List<String[]> ml = new ArrayList<>();
 
     /**
      * Builds a client for a line.
@@ -74,7 +83,7 @@ final class Cns {
     /**
      * Runs the verification, reusing a stored verification that matches the SIM.
      * @return the token for the verified number
-     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / a wait gets interrupted
+     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
      */
     String run() throws IOException {
         return run(false);
@@ -84,7 +93,7 @@ final class Cns {
      * Runs the verification w/ the fresh flag from the caller, a run per line at a time.
      * @param fr true to seed a new verification even when the stored one matches the SIM
      * @return the token for the verified number
-     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / a wait gets interrupted
+     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
      */
     String run(boolean fr) throws IOException {
         synchronized (LCK.computeIfAbsent(this.t.msis, m4 -> new Object())) {
@@ -99,6 +108,7 @@ final class Cns {
                 throw new IOException("constellation waits " + (wt - nw) + " s on " + this.t.msis + " after a run with no token");
             }
             this.ra = 0L;
+            MTQ.add(this);
             try {
                 String r4 = rn(fr);
                 this.c.put(ck("cns_wt"), r4 == null || r4.isEmpty() ? Long.toString(Math.max(nw + WAIT, this.ra)) : "0");
@@ -106,6 +116,8 @@ final class Cns {
             } catch (IOException | RuntimeException e4) {
                 this.c.put(ck("cns_wt"), Long.toString(Math.max(nw + WAIT, this.ra)));
                 throw e4;
+            } finally {
+                MTQ.remove(this);
             }
         }
     }
@@ -114,7 +126,7 @@ final class Cns {
      * Runs a Constellation verification pass.
      * @param fr true to seed a new verification even when the stored one matches the SIM
      * @return the token for the verified number
-     * @throws IOException when a call fails / the server issues no challenge / verification doesn't finish / a wait gets interrupted
+     * @throws IOException when a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
      */
     private String rn(boolean fr) throws IOException {
         this.c.ready(this.h);
@@ -148,6 +160,7 @@ final class Cns {
         int iIx = 0;
         boolean zSnd = false;
         boolean zOnce = false;
+        boolean zInb = false;
         Pbw pbwFrag = null;
         String strLast = null;
         while (iRnd < ROUNDS) {
@@ -174,15 +187,13 @@ final class Cns {
             if (!strCid.equals(strLast)) {
                 int iVtype = vtype(bArrInstr);
                 RcsClient.p("constellation: challenge " + strCid + ", verifier type " + iVtype);
+                zInb = iVtype == VMT;
                 if (iVtype == VMO) {
                     pbwFrag = mos(mo(bArrInstr), 0L, 0L);
                     zSnd = true;
                     zOnce = false;
                 } else if (iVtype == VMT) {
-                    RcsClient.p("constellation: waiting on an inbound message");
-                    pbwFrag = null;
-                    zSnd = false;
-                    zOnce = false;
+                    RcsClient.p("constellation: MT challenge, answering w/ the inbound sms that carries its signature");
                 } else if (iVtype == VTS) {
                     pbwFrag = ts43(bArrInstr);
                     zSnd = true;
@@ -195,11 +206,15 @@ final class Cns {
                 iIx = 0;
                 strLast = strCid;
             }
-            if (!(zOnce && pbwFrag != null)) {
-                sleep(iIx < jArrIvs.length ? jArrIvs[iIx] : 3000L);
-                iIx++;
+            if (zInb) {
+                bArrRec = mtrn(bArrRec, bArrInstr, strCid);
+            } else {
+                if (!(zOnce && pbwFrag != null)) {
+                    sleep(iIx < jArrIvs.length ? jArrIvs[iIx] : 3000L);
+                    iIx++;
+                }
+                bArrRec = proceed(bArrRec, zSnd ? pbwFrag : null);
             }
-            bArrRec = proceed(bArrRec, zSnd ? pbwFrag : null);
             if (bArrRec == null) {
                 throw new IOException("proceed answered with no record");
             }
@@ -320,6 +335,96 @@ final class Cns {
             }
         }
         return bArrBlob;
+    }
+
+    /**
+     * Answers an MT challenge w/ the inbound SMS that carries its signature, or w/ an empty answer once the wait runs out (GMS's btce).
+     * @param rec the current record
+     * @param ins the instruction
+     * @param cid the challenge ID
+     * @return the next record, or null
+     * @throws IOException            when a Proceed call fails / the instruction doesn't parse
+     * @throws InterruptedIOException when the wait gets interrupted
+     */
+    byte[] mtrn(byte[] rec, byte[] ins, String cid) throws IOException {
+        byte[] sg = desc(ins, 6);
+        byte[] s1 = sg == null ? null : desc(sg, 1);
+        String sig = s1 == null ? "" : new String(s1, StandardCharsets.UTF_8);
+        byte[] tk = desc(ins, 5);
+        long wt = Math.min(MTW, tk == null ? 0L : sec(tk, 1) - sec(tk, 2));
+        RcsClient.p("constellation: MT challenge " + cid + " wants an sms w/ the signature \"" + sig + "\", waiting up to " + wt + " s");
+        long dl = System.currentTimeMillis() + wt * 1000L;
+        int n4 = 0;
+        while (true) {
+            String[] s4;
+            if (n4 < this.ml.size()) {
+                s4 = this.ml.get(n4);
+            } else {
+                long lf = dl - System.currentTimeMillis();
+                try {
+                    s4 = lf > 0 ? this.mq.poll(lf, java.util.concurrent.TimeUnit.MILLISECONDS) : null;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    InterruptedIOException x4 = new InterruptedIOException("error waiting on the MT challenge sms: interrupted");
+                    x4.initCause(e);
+                    throw x4;
+                }
+                if (s4 == null) {
+                    break;
+                }
+                this.ml.add(s4);
+            }
+            n4++;
+            if (!s4[1].contains(sig)) {
+                RcsClient.p("constellation: sms part from " + s4[0] + " doesn't carry the signature, skipping it");
+                continue;
+            }
+            RcsClient.p("constellation: sms part from " + s4[0] + " carries the signature, sending its body and sender as the MT answer");
+            byte[] r4 = proceed(rec, mta(s4[0], s4[1]));
+            if (r4 != null && state(r4) == SPEND && cid.equals(cid(r4))) {
+                RcsClient.p("constellation: the record still waits on challenge " + cid + ", waiting on another sms");
+                continue;
+            }
+            return r4;
+        }
+        RcsClient.p("constellation: no sms w/ the signature came within " + wt + " s, sending the empty MT answer like GMS");
+        return proceed(rec, mta(null, ""));
+    }
+
+    /**
+     * Builds an MT challenge answer from an inbound SMS (empty values get skipped).
+     * @param ad the sender, or null
+     * @param bd the body
+     * @return the answer
+     */
+    static Pbw mta(String ad, String bd) {
+        Pbw pbw = new Pbw();
+        if (!bd.isEmpty()) {
+            pbw.str(1, bd);
+        }
+        if (ad != null && !ad.isEmpty()) {
+            pbw.str(2, ad);
+        }
+        Pbw pbw2 = new Pbw();
+        pbw2.sub(1, pbw);
+        return pbw2;
+    }
+
+    /**
+     * Hands an inbound SMS part to the runs that take parts from its subscription.
+     * @param sb the subscription id the part came in on, -1 when it isn't known
+     * @param ad the sender, or null
+     * @param bd the body
+     */
+    static void mtin(int sb, String ad, String bd) {
+        for (Cns cn : MTQ) {
+            if (cn.t.sid != SubscriptionManager.INVALID_SUBSCRIPTION_ID && cn.t.sid != sb) {
+                RcsClient.p("constellation: sms part from " + ad + " came in on sub " + sb + ", the run for " + cn.t.msis + " takes sub " + cn.t.sid + ", skipping it");
+                continue;
+            }
+            RcsClient.p("constellation: sms part from " + ad + " on sub " + sb + " queued for the MT check on " + cn.t.msis);
+            cn.mq.add(new String[]{ad, bd});
+        }
     }
 
     /**
@@ -729,9 +834,32 @@ final class Cns {
     }
 
     /**
+     * Reads the seconds from a timestamp field.
+     * @param bArr the message
+     * @param fd   the timestamp field number
+     * @return the seconds, or 0 when absent
+     * @throws IOException when the message doesn't parse
+     */
+    static long sec(byte[] bArr, int fd) throws IOException {
+        byte[] b4 = desc(bArr, fd);
+        if (b4 == null) {
+            return 0L;
+        }
+        Pbr pbr = new Pbr(b4);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 1 && pbr.wt == 0) {
+                return pbr.vi();
+            }
+            pbr.skip();
+        }
+        return 0L;
+    }
+
+    /**
      * Gets the token for the verified number.
-     * @return the token, or null when the server has no verified number
-     * @throws IOException when the call fails
+     * @return the token, or null when the server has no verified number / no token for it
+     * @throws IOException when the call fails / the answer lists more than 1 number / the number doesn't match the line
      */
     String tok() throws IOException {
         long jCurrentTimeMillis = System.currentTimeMillis();
@@ -755,14 +883,12 @@ final class Cns {
         byte[] bArrCall = call(SVN, "GetVerifiedPhoneNumbers", pbw4.out());
         RcsClient.blk("verified numbers, hex", Sip.hex(bArrCall));
         Pbr pbr = new Pbr(bArrCall);
-        while (true) {
-            String str = null;
-            if (!pbr.more()) {
-                return null;
-            }
+        List<String[]> nums = new ArrayList<>();
+        while (pbr.more()) {
             pbr.next();
             if (pbr.fld == 2 && pbr.wt == 2) {
                 Pbr pbr2 = new Pbr(pbr.blob());
+                String str = null;
                 String str2 = null;
                 while (pbr2.more()) {
                     pbr2.next();
@@ -775,14 +901,31 @@ final class Cns {
                     }
                 }
                 RcsClient.p("constellation: number " + str + ", token " + (str2 == null ? 0 : str2.length()) + " chars");
-                if (str2 != null && !str2.isEmpty()) {
-                    stk(str2);
-                    return str2;
-                }
+                nums.add(new String[]{str, str2});
             } else {
                 pbr.skip();
             }
         }
+        if (nums.isEmpty()) {
+            return null;
+        }
+        if (nums.size() != 1) {
+            RcsClient.p("constellation: GetVerifiedPhoneNumbers listed " + nums.size() + " numbers for " + this.t.msis + ", refusing the answer (Bugle's elqt expects 1 verification)");
+            throw new IOException("the GetVerifiedPhoneNumbers answer has an invalid number list");
+        }
+        String str = nums.get(0)[0];
+        String str2 = nums.get(0)[1];
+        if (this.t.msis.isEmpty()) {
+            RcsClient.p("constellation: the line number is unknown, so the verified number " + str + " has nothing to match");
+        } else if (str == null || !PhoneNumberUtils.compare(this.ctx, str, this.t.msis)) {
+            RcsClient.p("constellation: the verified number " + str + " doesn't match the line " + this.t.msis + ", refusing the answer");
+            throw new IOException("the GetVerifiedPhoneNumbers answer has an invalid number");
+        }
+        if (str2 == null || str2.isEmpty()) {
+            return null;
+        }
+        stk(str2);
+        return str2;
     }
 
     /**
@@ -920,7 +1063,6 @@ final class Cns {
         return str == null || !str.equals(this.t.imsi) || str2 == null || !str2.equals(this.t.msis);
     }
 
-    /** Stores the line's IMSI, number, and session as verified. */
     /**
      * Reads the session id that minted the cached token.
      * @return the stored session id, or null when the store has none
@@ -929,6 +1071,7 @@ final class Cns {
         return this.c.get(ck("vsid"));
     }
 
+    /** Stores the line's IMSI, number, and session as verified. */
     void mark() {
         this.c.put(ck("vimsi"), this.t.imsi);
         this.c.put(ck("vmsis"), this.t.msis);

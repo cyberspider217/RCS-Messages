@@ -68,11 +68,11 @@ final class SmsIn {
     }
 
     /**
-     * Logs every SMS_RECEIVED and DATA_SMS_RECEIVED broadcast (any port), and hands SMS_RECEIVED text to the RCS keeper.
+     * Logs every SMS_RECEIVED and DATA_SMS_RECEIVED broadcast (any port), and hands SMS_RECEIVED text to the RCS keeper and to a Constellation MT check.
      */
     public static final class Raw extends android.content.BroadcastReceiver {
         /**
-         * Writes the action, the port, the sender, and the text / data of each part to the app log, then passes SMS_RECEIVED text to {@code RcsKeep.onSms}.
+         * Writes the action, the port, the sender, and the text / data of each part to the app log, then passes SMS_RECEIVED text to {@code Cns.mtin} (per part) and {@code RcsKeep.onSms}.
          * @param cx the context
          * @param it the broadcast intent
          */
@@ -85,6 +85,9 @@ final class SmsIn {
             if (m4 == null) {
                 return;
             }
+            boolean rcv = Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(it.getAction());
+            int sn4 = it.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+            if (sn4 == SubscriptionManager.INVALID_SUBSCRIPTION_ID) sn4 = it.getIntExtra("subscription", sn4);
             StringBuilder sb = new StringBuilder();
             String ad = null;
             for (SmsMessage s4 : m4) {
@@ -94,6 +97,9 @@ final class SmsIn {
                 }
                 RcsClient.p("sms raw: from " + s4.getOriginatingAddress() + " at " + s4.getTimestampMillis()
                         + " body " + s4.getMessageBody() + " data " + (s4.getUserData() == null ? "none" : Sip.hex(s4.getUserData())));
+                if (rcv && s4.getMessageBody() != null) {
+                    Cns.mtin(sn4, s4.getOriginatingAddress(), s4.getMessageBody());
+                }
                 if (s4.getMessageBody() != null) {
                     sb.append(s4.getMessageBody());
                 }
@@ -101,7 +107,7 @@ final class SmsIn {
                     ad = s4.getOriginatingAddress();
                 }
             }
-            if (Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(it.getAction())) {
+            if (rcv) {
                 RcsKeep.onSms(cx, ad, sb.toString(), it.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
                         SubscriptionManager.INVALID_SUBSCRIPTION_ID));
             }
