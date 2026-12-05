@@ -10,7 +10,7 @@ import java.util.Locale;
 /** Maps RCS MLS content and CPIM headers to the message transport. */
 final class MlsWire {
     static final String MT = "message/mls", NS = "http://www.gsma.com/rcs/mls", IM = "urn:ietf:params:imdn";
-    String mime, id, era, auth;
+    String mime, id, era, auth, orig;
     byte[] body;
     private int parts;
 
@@ -128,7 +128,7 @@ final class MlsWire {
         if (NS.equals(sp) && "Era-ID".equalsIgnoreCase(nm)) era = once(era, vl);
         if (NS.equals(sp) && "Epoch-Authenticator".equalsIgnoreCase(nm)) auth = once(auth, vl);
         if (IM.equals(sp) && "Message-ID".equalsIgnoreCase(nm)) id = once(id, vl);
-        if (MT.equals(mime) && (NS.equals(sp) || IM.equals(sp)) && "Original-Message-ID".equalsIgnoreCase(nm)) throw new IOException("Application message has Original-Message-ID");
+        if (MT.equals(mime) && (NS.equals(sp) || IM.equals(sp)) && "Original-Message-ID".equalsIgnoreCase(nm)) orig = once(orig, vl);
     }
 
     /** Returns an incoming header value when no earlier header set it. */

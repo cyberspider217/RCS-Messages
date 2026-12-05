@@ -16,8 +16,12 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * Receives the MLS traffic of Google Messages for one line. A type 47 control message of kind 2
@@ -27,6 +31,8 @@ import java.util.concurrent.ConcurrentHashMap;
 final class MlsIn {
     static final String CHAT = "tachyon";
     static final String GONE = "MLS package reference is not stored for this line";
+    static final int RMAX = 5;
+    static final long RBAS = 2000L;
     private static final ConcurrentHashMap<String, Object> LK = new ConcurrentHashMap<>();
 
     /**
@@ -365,7 +371,7 @@ final class MlsIn {
     }
 
     /**
-     * Handles one message/mls part for the line of g4. A failure logs and stays on the server.
+     * Handles a message/mls part for the line of {@code g4}, and stores it for a local retry when it doesn't decrypt, like Bugle (bs6/dkhh.smali L549, L618).
      * @param cx app context
      * @param db app database
      * @param g4 the Tachyon client of the line
@@ -375,7 +381,7 @@ final class MlsIn {
      * @param grid the group id from inbox field 10, or an empty string
      * @param wire the parsed part
      * @param sb the subscription that got the message, or a value below zero when none is known
-     * @return the inbox id to ack, or null to leave the message on the server
+     * @return the inbox id to ack, or null when the retry store fails and the message stays on the server
      */
     static String app(Context cx, Db db, Tgm g4, byte[] tk, String inid, String addr, String grid, MlsWire wire, int sb) {
         synchronized (lk(g4.msis())) {
@@ -384,7 +390,7 @@ final class MlsIn {
     }
 
     /**
-     * Handles a message/mls part while the caller holds the line lock.
+     * Handles a message/mls part while the caller holds the line lock. A part w/ no Era-ID / Epoch-Authenticator gets dropped like Bugle (bs6/ddlh.smali L347, L419).
      * @param cx app context
      * @param db app database
      * @param g4 the Tachyon client of the line
@@ -394,29 +400,248 @@ final class MlsIn {
      * @param grid the group id from inbox field 10, or an empty string
      * @param wire the parsed part
      * @param sb the subscription that got the message, or a value below zero when none is known
-     * @return the inbox id to ack, or null to leave the message on the server
+     * @return the inbox id to ack, or null when the retry store fails and the message stays on the server
      */
     private static String app0(Context cx, Db db, Tgm g4, byte[] tk, String inid, String addr, String grid, MlsWire wire, int sb) {
+        if (wire.era == null || wire.auth == null) {
+            RcsClient.p("mls in: message " + inid + " from " + addr + " has no " + (wire.era == null ? "Era-ID" : "Epoch-Authenticator") + " header, dropped like Bugle");
+            return inid;
+        }
+        String msid = wire.id != null ? wire.id : inid;
         try {
             Lin lctx = open(cx, g4.msis());
-            Dbs sink = new Dbs(cx, db, sb);
-            String msid = wire.id != null ? wire.id : inid;
-            String ack = app(lctx, sink, inid, addr, grid, wire);
+            String ack = app(lctx, new Dbs(cx, db, sb), inid, addr, grid, wire);
+            clr(db, g4.msis(), msid, wire.orig);
             String rto = grid.isEmpty() ? addr : grid;
             if (!Tgm.rcon(cx, Db.RDLV, rto)) RcsClient.p("receipt: delivered is off for " + rto);
             else dlv(g4, tk, lctx, rto, msid, wire);
             return ack;
-        } catch (IllegalStateException ex) {
-            if (String.valueOf(ex.getMessage()).contains("epoch history is unavailable")) {
-                RcsClient.err("mls in: message " + inid + " from " + addr + " names an epoch this line holds no keys for, era " + era(wire) + ", group " + (grid.isEmpty() ? "1:1" : grid) + ", held", ex);
-            } else {
-                RcsClient.err("mls in: message " + inid + " from " + addr + " failed, held", ex);
-            }
-            return null;
         } catch (IOException | GeneralSecurityException | RuntimeException ex) {
-            RcsClient.err("mls in: message " + inid + " from " + addr + " failed, held", ex);
+            flog(inid, addr, grid, wire, "stored for local retry", ex);
+            return stow(cx, db, g4.msis(), inid, addr, grid, wire, sb);
+        }
+    }
+
+    /**
+     * Logs a decrypt failure, w/ the era and the group when the message names an epoch the line has no keys for.
+     * @param msid the message id
+     * @param addr the sender in E.164
+     * @param grid the group id, or an empty string for a one to one thread
+     * @param wire the parsed part
+     * @param tail what happens next, for the end of the line
+     * @param ex   the failure
+     */
+    private static void flog(String msid, String addr, String grid, MlsWire wire, String tail, Exception ex) {
+        if (ex instanceof IllegalStateException && String.valueOf(ex.getMessage()).contains("epoch history is unavailable")) {
+            RcsClient.err("mls in: message " + msid + " from " + addr + " names an epoch this line holds no keys for, era " + era(wire) + ", group " + (grid.isEmpty() ? "1:1" : grid) + ", " + tail, ex);
+        } else {
+            RcsClient.err("mls in: message " + msid + " from " + addr + " failed, " + tail, ex);
+        }
+    }
+
+    /**
+     * Stores a part that didn't decrypt under {@code "mr:" + line + ":" + msid} for a local retry, like Bugle FAIL_RETRY (bs3/dkgn.smali L58-91).
+     * @param cx   app context
+     * @param db   app database
+     * @param line the line in E.164
+     * @param inid the inbox id
+     * @param addr the sender in E.164
+     * @param grid the group id, or an empty string
+     * @param wire the parsed part
+     * @param sb   the subscription that got the message, or a value below zero when none is known
+     * @return the inbox id to ack, or null when the store fails
+     */
+    private static String stow(Context cx, Db db, String line, String inid, String addr, String grid, MlsWire wire, int sb) {
+        String msid = wire.id != null ? wire.id : inid;
+        String key = "mr:" + line + ":" + msid;
+        try {
+            if (!db.gv(key).isEmpty()) {
+                RcsClient.p("mls in: message " + msid + " already waits for a local retry under " + key + ", entry kept");
+                return inid;
+            }
+            JSONObject jo = new JSONObject().put("n", 1).put("t", System.currentTimeMillis() + RBAS)
+                    .put("a", addr).put("g", grid).put("s", sb).put("i", inid).put("d", wire.id)
+                    .put("e", wire.era).put("u", wire.auth).put("o", wire.orig)
+                    .put("b", Base64.getEncoder().encodeToString(wire.body));
+            db.sv(key, jo.toString());
+        } catch (JSONException | RuntimeException ex) {
+            RcsClient.err("storing message " + msid + " for a local retry, held on the server: ", ex);
             return null;
         }
+        RcsClient.p("mls in: message " + msid + " from " + addr + " stored as " + key + ", local try 2 of " + RMAX + " in " + RBAS + " ms");
+        try {
+            RcsAuto.plan(cx, db);
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            RcsClient.err("scheduling the local retry of " + msid + ": ", ex);
+        }
+        return inid;
+    }
+
+    /**
+     * Runs a due local retry of a stored part. A part that lands gets its delivered receipt, and a part that fails its last try gets a failed-to-decrypt report.
+     * @param cx   app context
+     * @param db   app database
+     * @param line the line in E.164
+     * @param g4   the Tachyon client of the line, or null when the line is gone
+     * @param tk   the verified auth token, or null when the line has none
+     * @param key  the {@code "mr:"} entry key
+     */
+    static void rtry(Context cx, Db db, String line, Tgm g4, byte[] tk, String key) {
+        synchronized (lk(line)) {
+            String val = db.gv(key);
+            if (val.isEmpty()) return;
+            long now = System.currentTimeMillis();
+            JSONObject jo;
+            MlsWire wire = new MlsWire();
+            String inid;
+            String addr;
+            String grid;
+            int sb;
+            int n4;
+            try {
+                jo = new JSONObject(val);
+                if (jo.getLong("t") > now) return;
+                n4 = jo.getInt("n") + 1;
+                inid = jo.getString("i");
+                addr = jo.getString("a");
+                grid = jo.getString("g");
+                sb = jo.getInt("s");
+                wire.mime = MlsWire.MT;
+                wire.id = jo.optString("d", null);
+                wire.era = jo.getString("e");
+                wire.auth = jo.getString("u");
+                wire.orig = jo.optString("o", null);
+                wire.body = Base64.getDecoder().decode(jo.getString("b"));
+            } catch (JSONException | IllegalArgumentException ex) {
+                RcsClient.err(key + " has an invalid entry, dropped", ex);
+                db.del(key);
+                return;
+            }
+            String msid = wire.id != null ? wire.id : inid;
+            String rto = grid.isEmpty() ? addr : grid;
+            try {
+                Lin lctx = open(cx, line);
+                app(lctx, new Dbs(cx, db, sb), inid, addr, grid, wire);
+                clr(db, line, msid, wire.orig);
+                RcsClient.p("mls in: message " + msid + " from " + addr + " landed on local try " + n4 + " of " + RMAX);
+                if (g4 == null || tk == null) RcsClient.p("receipt: line " + line + " has no client / token, no delivered receipt for " + msid);
+                else if (!Tgm.rcon(cx, Db.RDLV, rto)) RcsClient.p("receipt: delivered is off for " + rto);
+                else dlv(g4, tk, lctx, rto, msid, wire);
+                return;
+            } catch (IOException | GeneralSecurityException | RuntimeException ex) {
+                flog(msid, addr, grid, wire, "local try " + n4 + " of " + RMAX, ex);
+            }
+            if (n4 >= RMAX) {
+                db.del(key);
+                nrep(cx, line, g4, tk, rto, msid, wire);
+                return;
+            }
+            long wait = RBAS << (n4 - 1);
+            try {
+                db.sv(key, jo.put("n", n4).put("t", now + wait).toString());
+            } catch (JSONException ex) {
+                RcsClient.err("updating " + key + ", entry dropped: ", ex);
+                db.del(key);
+                return;
+            }
+            RcsClient.p("mls in: message " + msid + " gets local try " + (n4 + 1) + " of " + RMAX + " in " + wait + " ms");
+        }
+    }
+
+    /**
+     * Gets the time of the next due local retry.
+     * @param db app database
+     * @return the due time in ms since the epoch, 0 for an invalid entry, or {@code Long.MAX_VALUE} when nothing waits
+     */
+    static long due(Db db) {
+        long nx = Long.MAX_VALUE;
+        for (Map.Entry<String, String> en : db.kvm("mr:").entrySet()) {
+            try {
+                nx = Math.min(nx, new JSONObject(en.getValue()).getLong("t"));
+            } catch (JSONException ex) {
+                RcsClient.err(en.getKey() + " has an invalid entry, due now", ex);
+                nx = 0L;
+            }
+        }
+        return nx;
+    }
+
+    /**
+     * Drops the local retry entries of a landed part and of the message it resends.
+     * @param db   app database
+     * @param line the line in E.164
+     * @param msid the id of the landed part
+     * @param orig the Original-Message-ID of the part, or null
+     */
+    private static void clr(Db db, String line, String msid, String orig) {
+        db.del("mr:" + line + ":" + msid);
+        if (orig == null) return;
+        String k4 = "mr:" + line + ":" + orig;
+        if (db.gv(k4).isEmpty()) return;
+        db.del(k4);
+        RcsClient.p("mls in: resend " + msid + " landed, local retry of " + orig + " dropped");
+    }
+
+    /**
+     * Sends a failed-to-decrypt report for a part that failed every local try, like Bugle (bs2/dcjs.smali L1385, bs2/dchd.smali L266). The signed form goes first, and the unencrypted DELIVERY_FAILED form goes when the signed one fails.
+     * @param cx   app context
+     * @param line the line in E.164
+     * @param g4   the Tachyon client of the line, or null when the line is gone
+     * @param tk   the verified auth token, or null when the line has none
+     * @param rto  the sender in E.164, or the group id for a group message
+     * @param msid the id of the failed message
+     * @param wire the parsed part
+     */
+    private static void nrep(Context cx, String line, Tgm g4, byte[] tk, String rto, String msid, MlsWire wire) {
+        if (g4 == null || tk == null) {
+            RcsClient.p("receipt: line " + line + " has no client / token, no failed-to-decrypt report for " + msid);
+            return;
+        }
+        if (!Tgm.rcon(cx, Db.RDLV, rto)) {
+            RcsClient.p("receipt: delivered is off for " + rto + ", no failed-to-decrypt report for " + msid);
+            return;
+        }
+        RcsClient.p("mls in: message " + msid + " failed " + RMAX + " local tries, a negative delivery receipt goes to " + rto + ", go/mls-client-failure-reason=4");
+        try {
+            fsig(open(cx, line), g4, tk, rto, msid, wire);
+            return;
+        } catch (IOException | GeneralSecurityException | RuntimeException ex) {
+            RcsClient.err("sending signed failed receipt for " + msid + ", the unencrypted form goes next: ", ex);
+        }
+        try {
+            Http.Rsp rsp = g4.rcpt(rto, 3, msid, Tgm.rfmt(System.currentTimeMillis()), tk, "");
+            RcsClient.p("receipt: unencrypted failed for " + msid + " grpc-status " + Tgm.gst(rsp));
+        } catch (IOException ex) {
+            RcsClient.err("sending unencrypted failed receipt for " + msid + ": ", ex);
+        }
+    }
+
+    /**
+     * Signs and sends a failed-to-decrypt receipt in the current epoch of the group, like Bugle (bs3/ddpk.smali c() L2138).
+     * @param lctx the line inputs
+     * @param g4   the Tachyon client of the line
+     * @param tk   the verified auth token
+     * @param rto  the sender in E.164, or the group id for a group message
+     * @param msid the id of the failed message
+     * @param wire the parsed part, for its group id
+     * @throws IOException              when the group id doesn't parse, the sign fails / the server answers a grpc-status other than 0
+     * @throws GeneralSecurityException when the store fails
+     * @throws IllegalStateException    when the native engine refuses an input, as it does for a group the line doesn't hold
+     */
+    private static void fsig(Lin lctx, Tgm g4, byte[] tk, String rto, String msid, MlsWire wire) throws IOException, GeneralSecurityException {
+        String rid = RcsMls.mxid(UUID.randomUUID());
+        Mls.Rd rdr = new Mls.Rd(wire.body);
+        rdr.u16();
+        rdr.u16();
+        byte[] gpid = rdr.v();
+        byte[] stat = lctx.stor.load(lctx.line, CHAT).state();
+        long erid = gera(lctx, stat, gpid);
+        byte[][] outs = MlsNative.exe(MlsNative.SGN, comn(lctx, stat, gpid,
+                new byte[]{(byte) 0xF0, 2}, new byte[0], RcsMls.encodeDlv(rid, erid, msid, 2, 4)));
+        if (outs.length != 4) throw new IOException("MLS sign has an invalid output");
+        int gst = Tgm.gst(g4.mrcpt(rto, rid, msid, outs[1], null, erid, true, tk));
+        if (gst != 0) throw new IOException("error sending signed failed receipt " + rid + ": grpc-status " + gst);
+        RcsClient.p("receipt: signed failed-to-decrypt " + rid + " for " + msid + ", era " + erid + ", grpc-status 0");
     }
 
     /**
@@ -437,7 +662,8 @@ final class MlsIn {
      * state commits: an application message, the CPIM epoch authenticator, a sender certificate
      * that names tel:addr, the group Era-ID, the AuthenticatedData and the generation.
      * A part with no CPIM Message-ID takes the inbox id, as Bugle sends it. The AuthenticatedData
-     * check then binds that id to the ciphertext.
+     * check then binds that id to the ciphertext. A resend (Original-Message-ID) of a message that
+     * already landed gets skipped, like Bugle (bs6/ddpx.smali L717).
      * @param lctx the line inputs
      * @param sink the database sink
      * @param inid the inbox id
@@ -455,6 +681,13 @@ final class MlsIn {
         String rpid = "a:" + msid;
         flush(lctx, sink);
         if (!sink.gv(kvid("mx:", lctx, rpid)).isEmpty()) return inid;
+        if (wire.orig != null) {
+            RcsClient.p("mls in: message " + msid + " resends " + wire.orig);
+            if (!sink.gv(kvid("mx:", lctx, "a:" + wire.orig)).isEmpty()) {
+                RcsClient.p("mls in: " + wire.orig + " already landed, resend " + msid + " not stored");
+                return inid;
+            }
+        }
         if (!addr.startsWith("+")) throw new IOException("message/mls sender " + addr + " is not an E.164 number");
         long erid = wire.era();
         byte[] auth = wire.auth();
@@ -470,6 +703,7 @@ final class MlsIn {
         sink.sv(kvid("mt:", lctx, rpid), Long.toString(grid.isEmpty() ? sink.tid(addr, 0) : sink.tid(grid, 1)));
         lctx.stor.receive(lctx.line, CHAT, snap.revision(), outs[0], utf8(rpid), appm.text.getBytes(StandardCharsets.UTF_8), addr);
         flush(lctx, sink);
+        if (wire.orig != null) sink.sv(kvid("mx:", lctx, "a:" + wire.orig), "1");
         return inid;
     }
 
@@ -491,9 +725,9 @@ final class MlsIn {
             rdr.u16();
             byte[] gpid = rdr.v();
             byte[][] outs = MlsNative.exe(MlsNative.SGN, comn(lctx, lctx.stor.load(lctx.line, CHAT).state(), gpid,
-                    new byte[]{(byte) 0xF0, 2}, new byte[0], RcsMls.encodeDlv(rid, erid, msid)));
+                    new byte[]{(byte) 0xF0, 2}, new byte[0], RcsMls.encodeDlv(rid, erid, msid, 1, 0)));
             if (outs.length != 4) throw new IOException("MLS sign has an invalid output");
-            Http.Rsp rsp = g4.mrcpt(addr, rid, msid, outs[1], outs[3], erid, tk);
+            Http.Rsp rsp = g4.mrcpt(addr, rid, msid, outs[1], outs[3], erid, false, tk);
             RcsClient.p("receipt: signed delivered " + rid + " for " + msid + " grpc-status " + Tgm.gst(rsp));
         } catch (IOException | GeneralSecurityException | RuntimeException ex) {
             RcsClient.err("error sending signed delivered receipt for " + msid + ": ", ex);

@@ -2439,8 +2439,8 @@ final class Db extends SQLiteOpenHelper {
             n4 = getWritableDatabase().delete("local_msg", "rowid=?", new String[]{Long.toString(id)});
         }
         SQLiteDatabase d4 = getWritableDatabase();
-        d4.delete("kv", "k IN (?,?,?,?,?,?) OR (k LIKE 'x:%' AND v=?)", new String[]{key,
-                "w:" + key, "rp:" + key, "rpw:" + key, "rx:" + key,
+        d4.delete("kv", "k IN (?,?,?,?,?,?,?) OR (k LIKE 'x:%' AND v=?)", new String[]{key,
+                "w:" + key, "rp:" + key, "rpw:" + key, "rx:" + key, "mo:" + key,
                 key.startsWith("m:") ? "t:" + id : key.startsWith("n:") ? "t:n" + id : key, key});
         d4.delete("react", "rk=?", new String[]{key});
         fire();

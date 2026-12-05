@@ -439,7 +439,7 @@ final class RcsAuto {
      */
     static String mls(Context cx, Db db, long th, Tel line, String pe, String to, String gp, String tx, byte[] tk)
             throws IOException, java.security.GeneralSecurityException {
-        String id = Mtg.send(MlsIn.open(cx,line.msis),tk,to,gp.getBytes(StandardCharsets.UTF_8),tx);
+        String id = Mtg.send(MlsIn.open(cx,line.msis),tk,to,gp.getBytes(StandardCharsets.UTF_8),tx,null);
         long row = db.proxy(th,pe);
         db.ssb(row,line.sid);
         String[] rc = db.rec(th);
@@ -819,9 +819,10 @@ final class RcsAuto {
     }
 
     /**
-     * Resends every due retry entry, and posts the failure of a row that fails for good.
+     * Resends every due retry entry, posts the failure of a row that fails for good, and runs the due MLS decrypt retries.
      * @param cx any context
      * @param db the store
+     * @throws IllegalStateException when the platform carries no telephony service
      */
     private static void redo(Context cx, Db db) {
         long now = System.currentTimeMillis();
@@ -833,6 +834,7 @@ final class RcsAuto {
             String res = again(cx,db,th,en.getKey().substring(3),false);
             if (res.startsWith("Send failed: ")) Notify.failed(cx,th,res);
         }
+        RcsClient.mrty(cx,db);
     }
 
     /**
@@ -917,7 +919,7 @@ final class RcsAuto {
     }
 
     /**
-     * Schedules the retry job and the tracker job for their next due entries, unless a pass runs.
+     * Schedules the retry job (send retries / MLS decrypt retries) and the tracker job for their next due entries, unless a pass runs.
      * @param cx any context
      * @param db the store
      * @throws IllegalStateException    when the scheduler refuses a job
@@ -930,6 +932,7 @@ final class RcsAuto {
             long[] f4 = fx(en.getKey(),en.getValue().split(","),4,3);
             if (f4 != null) rd = Math.min(rd,f4[0]);
         }
+        if (RcsKeep.role(cx)) rd = Math.min(rd,MlsIn.due(db));
         boolean afb = cx.getSharedPreferences(Cid.PRF,0).getBoolean(AFB,false);
         long td = Long.MAX_VALUE;
         for (java.util.Map.Entry<String,String> en : db.kvm("nd:").entrySet()) {

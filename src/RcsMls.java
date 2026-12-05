@@ -54,18 +54,20 @@ final class RcsMls {
     }
 
     /**
-     * Encodes the AuthenticatedData of a signed delivered receipt (RCC.16 7.6.3).
+     * Encodes the AuthenticatedData of a signed delivery receipt (RCC.16 7.6.3).
      * @param rid the receipt id, which is also its Tachyon message id
      * @param era the Era-ID
      * @param mx  the id of the message the receipt answers
+     * @param st  the status, 1 for delivered and 2 for failed
+     * @param rsn the client failure reason, 0 for a delivered receipt and 4 for failed-to-decrypt
      * @return encoded AuthenticatedData bytes
      * @throws IOException when an id / the era is invalid
      */
-    static byte[] encodeDlv(String rid, long era, String mx) throws IOException {
+    static byte[] encodeDlv(String rid, long era, String mx, int st, int rsn) throws IOException {
         id(rid, "receipt ID");
         id(mx, "message ID");
         u32(era, "era ID");
-        return new Wr().u16(1).vec(utf8(rid)).u32(era).u8(1).u16(1).u16(1).vec(utf8(mx)).vec(new byte[0]).u16(0).out();
+        return new Wr().u16(1).vec(utf8(rid)).u32(era).u8(1).u16(1).u16(st).vec(utf8(mx)).vec(new byte[0]).u16(rsn).out();
     }
 
     /**

@@ -1161,14 +1161,14 @@ final class Tgm {
      * whose body is the RFC 5438 report. bs7/gcfp.smali writes entry field 12 as a plain Lgrcd,
      * and no class in Bugle's dex carries the 101 or 104 report wrapper, so the server builds
      * that wrapper from this part. A payload with no part answers grpc 3.
-     * @param knd 1 for delivered and 2 for read
+     * @param knd 1 for delivered, 2 for read, and 3 for failed
      * @param tgt the client message id of the message the receipt answers
      * @param ts the time of that message, in RFC3339 form with milliseconds and a Z
      * @return the serialized payload for entry field 12
      */
     static byte[] rcpay(int knd, String tgt, String ts) {
         String nt = knd == 2 ? "display-notification" : "delivery-notification";
-        String st = knd == 2 ? "displayed" : "delivered";
+        String st = knd == 2 ? "displayed" : knd == 3 ? "failed" : "delivered";
         String xm = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                 + "<imdn xmlns=\"urn:ietf:params:xml:ns:imdn\">\n"
                 + "<message-id>" + tgt + "</message-id>\n"
@@ -1185,7 +1185,7 @@ final class Tgm {
      * A group receipt goes to the sender w/ the group Id at entry field 10, like Bugle
      * (bs3/drkp$a.smali sets the recipient to the sender, bs7/gcfp.smali writes the group to Lgqpz field 10).
      * @param to  the destination msisdn or 32 hex character group id
-     * @param knd 1 for delivered and 2 for read
+     * @param knd 1 for delivered, 2 for read, and 3 for failed
      * @param tgt the client message id the receipt answers
      * @param ts  the time of that message, in RFC3339 form
      * @param tok the verified auth token
@@ -1195,7 +1195,7 @@ final class Tgm {
     byte[] rcptb(String to, int knd, String tgt, String ts, byte[] tok, String gi) {
         Pbw p4 = new Pbw();
         p4.raw(1, did(to));
-        byte[] e4 = destWrap(idp(this.msis), rcpay(knd, tgt, ts), knd);
+        byte[] e4 = destWrap(idp(this.msis), rcpay(knd, tgt, ts), knd == 3 ? 1 : knd);
         if (!gi.isEmpty()) {
             Pbw g5 = new Pbw();
             g5.raw(10, gidp(gi));
@@ -1210,7 +1210,7 @@ final class Tgm {
     /**
      * Sends one delivery or read receipt.
      * @param to  the destination msisdn or 32 hex character group id
-     * @param knd 1 for delivered and 2 for read
+     * @param knd 1 for delivered, 2 for read, and 3 for failed
      * @param tgt the client message id the receipt answers
      * @param ts  the time of that message, in RFC3339 form
      * @param tok the verified auth token
@@ -1224,26 +1224,28 @@ final class Tgm {
     }
 
     /**
-     * Builds the SendMessage body of a signed MLS delivered receipt (RCC.16 7.6).
+     * Builds the SendMessage body of a signed MLS delivery receipt (RCC.16 7.6).
      * @param to  the peer msisdn
      * @param rid the receipt id, also the AAD message id
      * @param mx  the id of the message the receipt answers
      * @param sig the signed PublicMessage
-     * @param ea  the epoch authenticator
+     * @param ea  the epoch authenticator, or null to leave out its header (a failed receipt, like bs3/ddpk.smali c())
      * @param era the Era-ID
+     * @param fl  true for a failed-to-decrypt receipt, false for delivered
      * @param dt  the receipt time, in {@code Instant.toString()} form
      * @param tok the verified auth token
      * @return the serialized Lgqqb
      */
-    byte[] mrcb(String to, String rid, String mx, byte[] sig, byte[] ea, long era, String dt, byte[] tok) {
+    byte[] mrcb(String to, String rid, String mx, byte[] sig, byte[] ea, long era, boolean fl, String dt, byte[] tok) {
+        String st = fl ? "<failed><mls-client-failure-reason><failed-to-decrypt /></mls-client-failure-reason></failed>" : "<delivered />";
         String xm = "<?xml version='1.0' encoding='UTF-8' ?><imdn xmlns=\"urn:ietf:params:xml:ns:imdn\""
                 + " xmlns:cpm=\"urn:oma:xml:cpm:imdn-extensions:1.0\"><message-id>" + mx + "</message-id><datetime>" + dt
-                + "</datetime><delivery-notification><status><delivered /></status></delivery-notification></imdn>";
+                + "</datetime><delivery-notification><status>" + st + "</status></delivery-notification></imdn>";
         java.util.Base64.Encoder b4 = java.util.Base64.getEncoder();
-        byte[] ct = grch(grcc(IMD, xm.getBytes(StandardCharsets.UTF_8)),
-                grca(MlsWire.NS, "Epoch-Authenticator", b4.encodeToString(ea)),
-                grca(MlsWire.NS, "Era-ID", Long.toString(era)),
-                grca(MlsWire.NS, "MLS-Derived-Content-Signature", b4.encodeToString(sig)));
+        byte[] pt = grcc(IMD, xm.getBytes(StandardCharsets.UTF_8));
+        byte[] eh = grca(MlsWire.NS, "Era-ID", Long.toString(era));
+        byte[] sh = grca(MlsWire.NS, "MLS-Derived-Content-Signature", b4.encodeToString(sig));
+        byte[] ct = ea == null ? grch(pt, eh, sh) : grch(pt, grca(MlsWire.NS, "Epoch-Authenticator", b4.encodeToString(ea)), eh, sh);
         Pbw p4 = new Pbw();
         p4.raw(1, did(to));
         p4.raw(2, mwrap(idp(this.msis), ct, 1, rid));
@@ -1253,20 +1255,21 @@ final class Tgm {
     }
 
     /**
-     * Sends a signed MLS delivered receipt.
+     * Sends a signed MLS delivery receipt.
      * @param to  the peer msisdn, or the group id for a group message
      * @param rid the receipt id, also the AAD message id
      * @param mx  the id of the message the receipt answers
      * @param sig the signed PublicMessage
-     * @param ea  the epoch authenticator
+     * @param ea  the epoch authenticator, or null to leave out its header
      * @param era the Era-ID
+     * @param fl  true for a failed-to-decrypt receipt, false for delivered
      * @param tok the verified auth token
      * @return the raw response
      * @throws IOException when the call fails on the wire
      */
-    Http.Rsp mrcpt(String to, String rid, String mx, byte[] sig, byte[] ea, long era, byte[] tok) throws IOException {
+    Http.Rsp mrcpt(String to, String rid, String mx, byte[] sig, byte[] ea, long era, boolean fl, byte[] tok) throws IOException {
         String dt = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString();
-        return rpc(MSG, "SendMessage", mrcb(to, rid, mx, sig, ea, era, dt, tok));
+        return rpc(MSG, "SendMessage", mrcb(to, rid, mx, sig, ea, era, fl, dt, tok));
     }
 
     /**

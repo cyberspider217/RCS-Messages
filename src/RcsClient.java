@@ -2380,6 +2380,115 @@ public class RcsClient {
     }
 
     /**
+     * Runs the due local retries of MLS parts that didn't decrypt, for every line.
+     * It holds the RcsClient monitor, because a receipt goes out through the same static scope and wire fields as pul1.
+     * @param cx any context
+     * @param db the local store
+     * @throws IllegalStateException when the platform carries no telephony service
+     */
+    static synchronized void mrty(Context cx, Db db) {
+        if (!RcsKeep.role(cx)) {
+            p("mls: local retries skipped, this app isn't the default SMS app");
+            return;
+        }
+        if (MlsIn.due(db) > System.currentTimeMillis()) return;
+        String oa = Tgm.RAP;
+        String oi = Tgm.RIP;
+        mrc();
+        try {
+            java.util.HashMap<String, Tel> ls = new java.util.HashMap<>();
+            for (Tel t4 : lns(cx)) ls.put(t4.msis, t4);
+            java.util.HashMap<String, Tgm> gm = new java.util.HashMap<>();
+            java.util.HashMap<String, byte[]> tm = new java.util.HashMap<>();
+            for (String k4 : db.kvm("mr:").keySet()) {
+                int c4 = k4.indexOf(':', 3);
+                String ln = c4 < 0 ? "" : k4.substring(3, c4);
+                if (!gm.containsKey(ln)) {
+                    Tel t4 = ls.get(ln);
+                    Tgm g4 = null;
+                    byte[] tk = null;
+                    if (t4 == null) {
+                        p("mls: line " + ln + " of " + k4 + " isn't active, its local retries send no receipt");
+                    } else {
+                        try {
+                            g4 = tg(cx, t4);
+                            tk = areg(cx.getSharedPreferences(Cid.PRF, 0), ln);
+                        } catch (IOException | RuntimeException e4) {
+                            err("building the client of line " + ln + ", its local retries send no receipt: ", e4);
+                        }
+                    }
+                    gm.put(ln, g4);
+                    tm.put(ln, tk);
+                }
+                Tgm.WIRE = 2;
+                MlsIn.rtry(cx, db, ln, gm.get(ln), tm.get(ln), k4);
+            }
+        } finally {
+            Tgm.RAP = oa;
+            Tgm.RIP = oi;
+        }
+    }
+
+    /**
+     * Handles a failed delivery report for a message this line sent, like Bugle (bs2/ddkl.smali L6427). An MLS message the peer failed to decrypt gets resent once in the current epoch, like Bugle (bs10/ddpq.smali L575, L767, bs6/ddpx.smali L836).
+     * @param cx any context
+     * @param db the local store
+     * @param g4 the transport
+     * @param tk the auth token
+     * @param id the inbox id of the report
+     * @param ad the report sender in E.164
+     * @param gi the group id, or an empty string
+     * @param rm the message id the report names, or null
+     * @param xm the report XML
+     * @return the inbox id, which the caller acks
+     */
+    private static String nack(Context cx, Db db, Tgm g4, byte[] tk, String id, String ad, String gi, String rm, String xm) {
+        String cr = frsn(xm, "mls-client-failure-reason");
+        String sr = frsn(xm, "mls-server-failure-reason");
+        p("mls: processing a negative delivery receipt " + id + " from " + ad + " for " + rm + ", client_failure_reason=" + cr + ", server_failure_reason=" + sr);
+        String key = rm == null ? "" : db.gv("x:" + rm);
+        String[] mv = key.isEmpty() ? new String[0] : db.gv(key).split(",", 4);
+        if (mv.length < 2 || !rm.equals(db.gv("w:" + key)) || Integer.toString(Db.SNONE).equals(mv[1])) {
+            p("mls: negative delivery receipt for " + rm + " names no current outgoing row, skipped");
+            return id;
+        }
+        db.sxs(key, 0, Db.SFAIL);
+        String old = db.gv("mo:" + key);
+        if (!"failed-to-decrypt".equals(cr) || !Integer.toString(Db.WMLS).equals(mv[0]) || !old.isEmpty()) {
+            RcsAuto.got(cx, db, rm);
+            p("mls: message " + rm + " marked failed" + (old.isEmpty() ? "" : ", it resends " + old + " already, no second resend"));
+            return id;
+        }
+        String to = gi.isEmpty() ? ad : gi;
+        String gp = db.gv("mg:" + g4.msis() + ":" + to);
+        try {
+            if (gp.isEmpty()) throw new IOException("line " + g4.msis() + " holds no MLS group for " + to);
+            String nid = Mtg.send(MlsIn.open(cx, g4.msis()), tk, to, gp.getBytes(StandardCharsets.UTF_8),
+                    db.mtx(Long.parseLong(key.substring(2))), rm);
+            db.lnk(nid, key);
+            db.sv("mo:" + key, rm);
+            db.sxs(key, 0, Db.SSENT);
+            p("mls: FTD message marked for resending: original_message_id=" + rm + ", resent as " + nid);
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+            RcsAuto.got(cx, db, rm);
+            err("resending " + rm + ", marked failed: ", ex);
+        }
+        return id;
+    }
+
+    /**
+     * Reads a failure reason out of a failed delivery report.
+     * @param xm the report XML
+     * @param nm the reason element, mls-client-failure-reason / mls-server-failure-reason
+     * @return the name of its first child element, or "none" when the report has no such element
+     */
+    private static String frsn(String xm, String nm) {
+        java.util.regex.Matcher m4 = java.util.regex.Pattern
+                .compile("<(?:[\\w.-]+:)?" + nm + "\\s*>\\s*<(?:[\\w.-]+:)?([\\w.-]+)").matcher(xm);
+        return m4.find() ? m4.group(1) : "none";
+    }
+
+    /**
      * Logs a failed store of an inbound message w/ its try count, and leaves it on the server.
      * @param db the local store
      * @param b4 the InboxMessage bytes
@@ -2446,7 +2555,7 @@ public class RcsClient {
      * A sender that is neither an E.164 number nor a 32 hex group id takes no receipt, because
      * a service sender such as prekey_manager answers grpc 3 to one.
      * A live receipt from Bugle can also arrive as a bare message/imdn+xml part with no type
-     * field. That part updates the receipt state of the row it names and lands no row.
+     * field. That part updates the receipt state of the row it names and lands no row (a failed one goes to nack).
      * @param cx any context
      * @param db the local store
      * @param g4 the transport
@@ -2532,8 +2641,10 @@ public class RcsClient {
             String xm = new String(im, StandardCharsets.UTF_8);
             String rm = Tgm.xtag(xm, "message-id");
             java.util.regex.Matcher m4 = java.util.regex.Pattern
-                    .compile("<(?:[\\w.-]+:)?(delivered|displayed)\\s*/?>").matcher(xm);
-            int rk = !m4.find() ? Db.RNONE : "displayed".equals(m4.group(1)) ? Db.RDSP : Db.RDLV;
+                    .compile("<(?:[\\w.-]+:)?(delivered|displayed|failed)\\s*/?>").matcher(xm);
+            boolean fnd = m4.find();
+            if (fnd && "failed".equals(m4.group(1))) return nack(cx, db, g4, tk, id, ad, gi, rm, xm);
+            int rk = !fnd ? Db.RNONE : "displayed".equals(m4.group(1)) ? Db.RDSP : Db.RDLV;
             boolean off = rk == Db.RDLV && !Tgm.rcon(cx, 3, ad);
             boolean hit = rm != null && rk != Db.RNONE && !off && db.ust(rm, rk);
             if (hit) RcsAuto.got(cx, db, rm);

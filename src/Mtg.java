@@ -160,17 +160,18 @@ final class Mtg {
     }
 
     /**
-     * Builds the content part of a message/mls entry in the order Bugle sends it: the part, then
-     * the Epoch-Authenticator header, then the Era-ID header. It carries no IMDN header.
+     * Builds the content part of a message/mls entry in the order Bugle sends it (bs6/dclw.smali a()). It carries no IMDN header.
      * @param ctxt the PrivateMessage MLSMessage
-     * @param era the Era-ID
+     * @param era  the Era-ID
      * @param eaut the epoch authenticator of the epoch that encrypts
+     * @param orig the id of the message this one resends, or null
      * @return the Lgrcd bytes for entry field 12
      */
-    static byte[] part(byte[] ctxt, long era, byte[] eaut) {
-        return Tgm.grch(Tgm.grcc(MlsWire.MT, ctxt),
-                Tgm.grca(MlsWire.NS, "Epoch-Authenticator", Base64.getEncoder().encodeToString(eaut)),
-                Tgm.grca(MlsWire.NS, "Era-ID", Long.toString(era)));
+    static byte[] part(byte[] ctxt, long era, byte[] eaut, String orig) {
+        byte[] pt = Tgm.grcc(MlsWire.MT, ctxt);
+        byte[] ea = Tgm.grca(MlsWire.NS, "Epoch-Authenticator", Base64.getEncoder().encodeToString(eaut));
+        byte[] eh = Tgm.grca(MlsWire.NS, "Era-ID", Long.toString(era));
+        return orig == null ? Tgm.grch(pt, ea, eh) : Tgm.grch(pt, ea, eh, Tgm.grca(MlsWire.NS, "Original-Message-ID", orig));
     }
 
     /**
@@ -268,12 +269,13 @@ final class Mtg {
      * @param peer the peer number in E.164
      * @param gpid the group id
      * @param text the text
+     * @param orig the id of the message this one resends, or null
      * @return the sealed send
      * @throws IOException when an output has the wrong framing, the group has no Era-ID, or the store write fails
      * @throws GeneralSecurityException when the store fails
      * @throws IllegalStateException when the native engine refuses an input
      */
-    static Snd seal(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text) throws IOException, GeneralSecurityException {
+    static Snd seal(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text, String orig) throws IOException, GeneralSecurityException {
         String msid = RcsMls.mxid(UUID.randomUUID());
         synchronized (MlsIn.lk(lin.line)) {
             MlsChatStore.Snapshot snap = lin.stor.load(lin.line, MlsIn.CHAT);
@@ -285,7 +287,7 @@ final class Mtg {
             byte[][] encs = MlsNative.exe(MlsNative.ENC, inpt(lin, ctls[0], gpid, RcsMls.encodeAad(msid, era),
                     RcsMls.encodeApp(rdu32(stas[3]), text)));
             if (encs.length != 6 || !Arrays.equals(encs[3], stas[3])) throw new IOException("MLS key generation differs from the status");
-            byte[] part = part(encs[1], era, encs[5]);
+            byte[] part = part(encs[1], era, encs[5], orig);
             byte[] body = new Tgm(Tgm.jms(lin.line), "", lin.line, true).mbody(peer, msid, part, tokn);
             lin.stor.send(lin.line, MlsIn.CHAT, snap.revision(), encs[0], msid.getBytes(StandardCharsets.UTF_8), part);
             return new Snd(msid, part, body);
@@ -330,13 +332,14 @@ final class Mtg {
      * @param peer the peer number in E.164
      * @param gpid the group id
      * @param text the text
+     * @param orig the id of the message this one resends, or null
      * @return the entry id
      * @throws IOException when the seal, the post or the ack fails, with the server text
      * @throws GeneralSecurityException when the store fails
      * @throws IllegalStateException when the native engine refuses an input
      */
-    static String send(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text) throws IOException, GeneralSecurityException {
-        Snd snd = seal(lin, tokn, peer, gpid, text);
+    static String send(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text, String orig) throws IOException, GeneralSecurityException {
+        Snd snd = seal(lin, tokn, peer, gpid, text, orig);
         Tgm.pay(Tgm.jpost(lin.line, Tgm.MSG, "SendMessage", snd.body), "SendMessage");
         done(lin, snd.msid);
         return snd.msid;
@@ -363,7 +366,7 @@ final class Mtg {
             String gtxt = grp(cntx, dbh, kdsc, tokn, line, peer, new String[]{peer});
             if (gtxt.isEmpty()) return "No MLS for " + peer + ", nothing sent. The log has the reason";
             String made = had ? "" : "Made MLS group " + gtxt + ". ";
-            return made + "Sent message/mls " + send(MlsIn.open(cntx, line), tokn, peer, gtxt.getBytes(StandardCharsets.UTF_8), "69616D6E657264");
+            return made + "Sent message/mls " + send(MlsIn.open(cntx, line), tokn, peer, gtxt.getBytes(StandardCharsets.UTF_8), "69616D6E657264", null);
         } finally {
             dbh.close();
         }
