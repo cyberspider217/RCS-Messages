@@ -101,7 +101,7 @@ public final class NotifyActions extends BroadcastReceiver {
             try {
                 String r4;
                 try {
-                    r4 = RcsClient.send(cx, Db.one(cx), th, tx, null);
+                    r4 = RcsClient.send(cx, Db.one(cx), th, tx, null, "", "");
                 } catch (RuntimeException e4) {
                     Notify.failed(cx, th, e4.toString());
                     throw e4;

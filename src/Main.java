@@ -3450,12 +3450,13 @@ public final class Main extends Activity implements Chat.Host {
      * @param t    the thread id
      * @param text the text, or empty
      * @param uri  the attachment uri, or null
+     * @param rq   the row key this one answers, or an empty string
      * @param wi   the wire id for an RCS row, or an empty string for a fresh one
      * @return the raw send result
      */
     @Override
-    public String send(long t, String text, String uri, String wi) {
-        return RcsClient.send(getApplicationContext(), db, t, text, uri, wi);
+    public String send(long t, String text, String uri, String rq, String wi) {
+        return RcsClient.send(getApplicationContext(), db, t, text, uri, rq, wi);
     }
 
     /**
@@ -3923,7 +3924,7 @@ public final class Main extends Activity implements Chat.Host {
                 Db db = Db.one(cx);
                 try {
                     long t = db.lnew(String.join(", ", ns), ns.toArray(new String[0]), false);
-                    String r = RcsClient.send(cx, db, t, tx, null);
+                    String r = RcsClient.send(cx, db, t, tx, null, "", "");
                     if (!Later.sent(r)) Notify.failed(cx, t, r);
                 } finally {
                     stopSelf(id);

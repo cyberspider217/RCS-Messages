@@ -128,10 +128,11 @@ final class Chat {
          * @param tid  the thread id
          * @param text the text, or empty
          * @param uri  the attachment uri, or null
+         * @param rq   the row key this one answers, or an empty string
          * @param wi   the wire id for an RCS row, or an empty string for a fresh one
          * @return the raw send result
          */
-        String send(long tid, String text, String uri, String wi);
+        String send(long tid, String text, String uri, String rq, String wi);
 
         /**
          * Sends a failed RCS message again under its saved wire id, in the same row. Blocking, worker thread.
@@ -3151,8 +3152,8 @@ final class Chat {
     }
 
     /**
-     * Sends a message on a worker. The reply target stays in the reply draft until the
-     * send returns, so the app reads it during the send. A failed send shows its raw result
+     * Sends a message on a worker, as a reply when the strip holds a target. The reply draft
+     * stays until the send returns. A failed send shows its raw result
      * and puts the text, attachment, and reply target back in the draft (scheduled items stay in Later).
      * @param tx  the text, or empty
      * @param ur  the attachment uri, or null
@@ -3170,7 +3171,7 @@ final class Chat {
         job(() -> {
             String res = null;
             try {
-                res = host.send(tid, tx, ur, lid >= 0 ? Later.wid(ac, lid) : "");
+                res = host.send(tid, tx, ur, rk, lid >= 0 ? Later.wid(ac, lid) : "");
                 return res;
             } finally {
                 if (rq && !lost(res) && rk.equals(host.replyDraft(tid))) host.replyDraft(tid, "");
@@ -3215,7 +3216,7 @@ final class Chat {
                 String rs = host.resend(tid, mg.key);
                 return Later.sent(rs) && !rs.contains(RcsAuto.ESAV) ? null : rs;
             }
-            String res = host.send(tid, mg.body, mg.uri, "");
+            String res = host.send(tid, mg.body, mg.uri, "", "");
             if (!Later.sent(res)) return res == null ? "Send failed. The app gave no result." : res;
             return host.delete(mg.key) == 0 ? "Sent. The failed copy stays, no row has the key " + mg.key + "." : null;
         }, res -> {
