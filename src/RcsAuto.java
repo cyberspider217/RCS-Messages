@@ -18,6 +18,7 @@ final class RcsAuto {
     enum Way { MLS, ETF, WAIT, RCS, SMS, MMS, LOOK }
     static final String AFB = "afb";
     static final String ESAV = ", error saving the send state: ";
+    static final String RTRY = "Not sent, trying again: ";
     private static final long CAP = 3600000L;
     private static final long DAY = 86400000L;
     private static final long FB = 300000L;
@@ -595,7 +596,7 @@ final class RcsAuto {
         }
         db.sv("rt:" + key,th + "," + fst + "," + (n + 1) + "," + (now + Math.min(1000L << Math.min(n,12),CAP)));
         plan(cx,db);
-        return "Not sent, trying again: " + Tgm.fe(cx,msg);
+        return RTRY + Tgm.fe(cx,msg);
     }
 
     /**

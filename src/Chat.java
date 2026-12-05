@@ -1491,6 +1491,15 @@ final class Chat {
     }
 
     /**
+     * Tells if a send result failed w/o a queued retry.
+     * @param res the raw send result, or null
+     * @return true when the draft should come back
+     */
+    private static boolean lost(String res) {
+        return !Later.sent(res) && (res == null || !res.startsWith(RcsAuto.RTRY));
+    }
+
+    /**
      * Runs a blocking job on a worker, then hands its result to the main thread. A runtime
      * error becomes the result text.
      * @param work the job
@@ -3142,7 +3151,8 @@ final class Chat {
 
     /**
      * Sends a message on a worker. The reply target stays in the reply draft until the
-     * send returns, so the app reads it during the send. A failed send shows its raw result.
+     * send returns, so the app reads it during the send. A failed send shows its raw result
+     * and puts the text, attachment, and reply target back in the draft (scheduled items stay in Later).
      * @param tx  the text, or empty
      * @param ur  the attachment uri, or null
      * @param lid the scheduled item to delete after a send that worked, or -1
@@ -3163,18 +3173,26 @@ final class Chat {
                 return res;
             } finally {
                 boolean ok = Later.sent(res);
-                if (rq && !RcsClient.NORP.equals(res) && rk.equals(host.replyDraft(tid))) host.replyDraft(tid, "");
+                if (rq && !lost(res) && rk.equals(host.replyDraft(tid))) host.replyDraft(tid, "");
                 if (lid >= 0 && ok) Later.cancel(ac, lid);
                 else if (lid >= 0) Later.free(ac, lid);
             }
         }, res -> {
-            if (!on) return;
+            boolean kp = lost(res);
+            if (kp) RcsClient.p("send: thread " + tid + " keeps the draft" + (rq ? " and reply " + rk : "") + " after " + res);
+            if (!on) {
+                if (kp && lid < 0) {
+                    String[] d4 = host.draft(tid);
+                    host.draft(tid, d4[0].isEmpty() ? tx : d4[0], d4[1] == null ? ur : d4[1]);
+                }
+                return;
+            }
             sending--;
             if (lid >= 0) gone.remove("later" + lid);
-            if (RcsClient.NORP.equals(res) && lid < 0) {
-                if (field.getText().length() == 0) field.setText(tx);
-                if (attach == null) attach = ur;
-                if (rq) reply(rk);
+            if (kp) {
+                if (lid < 0 && field.getText().length() == 0) field.setText(tx);
+                if (lid < 0 && attach == null) attach = ur;
+                if (rq && reply.isEmpty()) reply(rk);
                 else strips();
                 save();
             }

@@ -1485,7 +1485,7 @@ public class RcsClient {
     static String msend(Context cx, Db db, long th, String tx, String ur) {
         try {
             MlsLink link = mlink(cx,db,th);
-            if (ur != null) return "No encrypted file-transfer channel. The attachment stays in the draft.";
+            if (ur != null) return "No encrypted file-transfer channel. Nothing sent.";
             return link.send(cx,db,tx);
         } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
             return "MLS send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage()));
@@ -1670,7 +1670,7 @@ public class RcsClient {
                 if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk,cp),gp);
             }
             if (!mg.isEmpty()) {
-                if (ur != null) return "No encrypted file-transfer channel. The attachment stays in the draft.";
+                if (ur != null) return "No encrypted file-transfer channel. Nothing sent.";
                 String gi = gidt(db,th);
                 if (!gi.isEmpty()) return RcsAuto.mls(cx,db,th,ln,gi,gi,mg,tx,tk);
                 return RcsAuto.mls(cx,db,th,ln,pe[0],RcsAuto.nums(cx,ln,pe)[0],mg,tx,tk);
