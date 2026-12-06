@@ -197,7 +197,7 @@ final class Acs {
         }
         boolean up = (n4 == 0 && c4 == 511) || (n4 == 1 && c4 == 403)
                 || ((n4 == ATT || n4 == RFA) && c4 == 500) || (n4 == REFR && (c4 == 403 || c4 == 511));
-        RcsClient.p("rcc.14: " + SN[n4] + " answered " + c4 + (up
+        RcsClient.p("rcc.14: " + SN[n4] + (c4 < 0 ? " sent no request" : " answered " + c4) + (up
                 ? ", Bugle moves on to the next step for this code, climbing"
                 : ", stopping the pass, the back-off runs next"));
         this.hlt = !up;
@@ -402,9 +402,7 @@ final class Acs {
      * @throws IOException when the transport fails / the server asks for an unsupported auth method
      */
     Cfg once(String str, boolean z) throws IOException {
-        if (this.iid2 == null) {
-            this.iid2 = RcsClient.NOIID ? "" : new Cid(this.ctx).aiid(this.h);
-        }
+        String ii = iit(false);
         LinkedHashMap<String, String> hd4 = pe();
         hd4.put("rcs_engine_session_id", this.sid);
         String strTok = RcsClient.MTK.isEmpty() ? this.mtk : RcsClient.MTK;
@@ -412,11 +410,30 @@ final class Acs {
             hd4.put("rcs_msisdn_token", strTok);
             RcsClient.p("rcc.14: rcs_msisdn_token header attached, " + strTok.length() + " chars");
         }
-        String strGid = RcsClient.NOIID ? null : new Cid(this.ctx).get("iid");
-        if (strGid != null && !strGid.isEmpty()) {
+        boolean gs4 = this.rung != 0 && this.rung != TTK && "0".equals(this.st);
+        if (!gs4 || !this.mc.tos || RcsClient.NOIID) {
+            RcsClient.p("rcc.14: gmscore_instance_id_token left out, show_google_tos (field 9) " + this.mc.tos
+                    + (RcsClient.NOIID ? ", noiid=1" : "") + (gs4 ? "" : "0".equals(this.st)
+                    ? ", Bugle doesn't send it on the " + SN[this.rung] : ", Bugle doesn't send it w/ rcs_state " + this.st));
+        } else {
+            String strGid = Cid.nz(new Cid(this.ctx).get("iid"));
+            if (strGid.isEmpty()) {
+                RcsClient.p("rcc.14: show_google_tos (field 9) true and no gmscore iid token stored, Bugle logs \"Failed to find GMSCore IID token when constructing HTTP request.\" and sends no request, the "
+                        + SN[this.rung] + " sends none either");
+                this.cde = -1;
+                STP.get().add(SN[this.rung] + " sent no request, no gmscore iid token");
+                WHY.set("the " + SN[this.rung] + " sent no request, show_google_tos (field 9) is true and there's no gmscore iid token");
+                return null;
+            }
             hd4.put("gmscore_instance_id_token", strGid);
-            RcsClient.p("rcc.14: gmscore_instance_id_token header attached, " + strGid.length() + " chars");
+            RcsClient.p("rcc.14: gmscore_instance_id_token header attached, " + strGid.length() + " chars, show_google_tos (field 9) true");
         }
+        boolean cv4 = (this.rung == 1 || this.rung == 2) && this.mc.tos;
+        if (cv4) {
+            hd4.put("consent_version", "RCS_DEFAULT_ON_LEGAL_FYI_IN_SETTINGS");
+        }
+        RcsClient.p("rcc.14: consent_version " + (cv4 ? "RCS_DEFAULT_ON_LEGAL_FYI_IN_SETTINGS" : "left out") + ", show_google_tos (field 9) " + this.mc.tos
+                + (this.rung == 1 || this.rung == 2 ? "" : ", Bugle sends it on the SIM and number steps"));
         if (this.rung != TTK && "0".equals(this.st)) {
             String sp4 = this.mc.spt == null ? RcsClient.SPT : this.mc.spt;
             opt(hd4, "supported_provisioning_types", sp4);
@@ -442,7 +459,7 @@ final class Acs {
         LinkedHashMap<String, String> hh4 = hd4;
         boolean zUpi = (this.rung == UPI || this.rung == REFR) && !this.non.isEmpty() && strTok != null && !strTok.isEmpty();
         String base = rurl() + "?"
-                + Http.qs(pars(str, false)) + (zUpi ? mpar(this.non) : "");
+                + Http.qs(pars(str, false, ii)) + (zUpi ? mpar(this.non) : "");
         String str3 = base;
         byte[] bod4 = new byte[0];
         String strCty = null;
@@ -498,7 +515,7 @@ final class Acs {
                 throw new IOException("server demands a client authenticity method and the droidguard route is switched off");
             }
             RcsClient.p("426 upgrade required, advertising " + RcsClient.AMETH);
-            base = rurl() + "?" + Http.qs(pars(str, true));
+            base = rurl() + "?" + Http.qs(pars(str, true, iit(true)));
             str3 = base;
             rs4 = pst ? this.h.post(str3, hh4, bod4, strCty) : this.h.get(str3, hh4);
             RcsClient.blk("rcc.14 advertised request", str3);
@@ -989,17 +1006,37 @@ final class Acs {
     }
 
     /**
+     * Picks the {@code instance_id_token} for the current request.
+     * @param z true for the droidguard attestation request (the 426 retry)
+     * @return the token, or an empty string when the request leaves it out
+     * @throws IOException when minting the token fails
+     */
+    private String iit(boolean z) throws IOException {
+        boolean st4 = z || this.rung == 1 || this.rung == ATT || this.rung == RFA || this.rung == TTK;
+        if (!st4 || !this.mc.iid || RcsClient.NOIID) {
+            RcsClient.p("rcc.14: instance_id_token left out, enable_instance_id_in_provisioning (field 12) " + this.mc.iid
+                    + (RcsClient.NOIID ? ", noiid=1" : "") + (st4 ? "" : ", Bugle doesn't send it on the " + SN[this.rung]));
+            return "";
+        }
+        if (this.iid2 == null) {
+            this.iid2 = new Cid(this.ctx).aiid(this.h);
+        }
+        RcsClient.p("rcc.14: instance_id_token sent, " + this.iid2.length() + " chars, enable_instance_id_in_provisioning (field 12) true");
+        return this.iid2;
+    }
+
+    /**
      * Builds the query params for the current rung.
      * @param str the as_temp_token, or null
      * @param z   true to advertise the droidguard method
+     * @param ii  the {@code instance_id_token}, or an empty string to leave it out
      * @return the ordered params
      */
-    LinkedHashMap<String, String> pars(String str, boolean z) {
+    LinkedHashMap<String, String> pars(String str, boolean z, String ii) {
         LinkedHashMap<String, String> m4 = new LinkedHashMap<>();
         m4.put("vers", this.rung == REFR && !this.rvr.startsWith("-") ? this.rvr : "0");
         m4.put("rcs_state", this.st);
-        RcsClient.p("rcc.14: acs iid read " + (this.iid2 == null ? "null" : this.iid2.length() + " chars"));
-        opt(m4, "instance_id_token", this.iid2);
+        opt(m4, "instance_id_token", ii);
         if (this.rung >= 1 && !this.t.imsi.isEmpty()) {
             m4.put("IMSI", this.t.imsi);
         }
