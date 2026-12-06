@@ -2524,7 +2524,7 @@ final class Db extends SQLiteOpenHelper {
      */
     int cpb(String[] np, long rc, long nr) {
         if (np.length == 0) return -1;
-        int all = 7;
+        int all = 15;
         long now = System.currentTimeMillis();
         for (String n4 : np) {
             String[] v4 = gv("cp:" + ckey(n4)).split(",");

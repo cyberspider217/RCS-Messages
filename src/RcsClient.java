@@ -1199,12 +1199,13 @@ public class RcsClient {
     /**
      * Reads a feature tag.
      * @param b4 the tag bytes
-     * @return 1 for an rcs chat / file transfer iari tag, 4 for an mls tag, else 0
+     * @return 1 for an rcs chat / file transfer iari tag, 4 for our MLS launch iteration, 8 for MLS group support, else 0
      * @throws IOException when the body does not decode
      */
     static int umb(byte[] b4) throws IOException {
         String[] t4 = utag(b4);
-        int o4 = t4[0].contains("mls") ? 4 : 0;
+        int o4 = t4[0].equals(Tgm.MTAG[1][0]) && t4[1].matches("[+-]?[0-9]+") && new java.math.BigInteger(t4[1]).equals(new java.math.BigInteger(Tgm.MTAG[1][1])) ? 4
+                : t4[0].equals(Tgm.MTAG[2][0]) && Boolean.parseBoolean(t4[1]) ? 8 : 0;
         if (t4[0].equals("+g.3gpp.iari-ref") && (t4[1].contains("iari.rcse.im") || t4[1].contains("iari.rcs.fthttp"))) o4 |= 1;
         return o4;
     }
@@ -1661,7 +1662,7 @@ public class RcsClient {
             if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
                 cp = RcsAuto.capc(db,ln.msis,new String[]{to},tk);
-                if ((cp & 4) != 0) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
+                if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
             }
             if (!end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String gi = gidt(db,th);
@@ -1669,7 +1670,7 @@ public class RcsClient {
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
                 if (!gi.isEmpty()) db.gadd(gi,false,gp);
                 cp = RcsAuto.capc(db,ln.msis,gp,tk);
-                if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk,cp),gp);
+                if ((cp & 13) == 13) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk,cp),gp);
             }
             if (!mg.isEmpty()) {
                 if (ur != null) return "No encrypted file-transfer channel. Nothing sent.";
@@ -1833,7 +1834,7 @@ public class RcsClient {
      * Looks up the RCS caps of a number from a line that's already registered.
      * @param cx any context
      * @param n  the number
-     * @return    the caps bits (1 RCS, 4 MLS), or -1 when no line holds a token
+     * @return    the caps bits (1 RCS, 4 MLS, 8 MLS groups), or -1 when no line holds a token
      * @throws IOException when the lookup fails on every line that tried
      */
     static int rcap(Context cx, String n) throws IOException {

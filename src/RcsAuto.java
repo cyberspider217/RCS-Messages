@@ -145,7 +145,7 @@ final class RcsAuto {
     static int caps(String ms, String[] pe, byte[] tk) throws IOException {
         if (pe.length == 0) return 0;
         byte[] r = look(ms,pe,tk);
-        int all = 7;
+        int all = 15;
         for (String n : pe) all &= RcsClient.cbits(r,n);
         return all;
     }
@@ -162,7 +162,7 @@ final class RcsAuto {
     static int caps(Db db, String ms, String[] pe, byte[] tk) throws IOException {
         if (pe.length == 0) return 0;
         byte[] r = look(ms,pe,tk);
-        int all = 7;
+        int all = 15;
         for (String n : pe) {
             int b = RcsClient.cbits(r,n); db.cps(n,b); all &= b;
             db.sv("kh:" + Db.ckey(n),RcsClient.tagv(r,n,Tgm.MTAG[0][0]));
