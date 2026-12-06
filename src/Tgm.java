@@ -22,7 +22,7 @@ final class Tgm {
     static final String BAP = "Bugle";
     static String RAP = BAP;
     static String RIP = BAP;
-    static final String VN = "messages.android_20261007_04_rc00.phone_dynamic";
+    static final String VN = "messages.android_20261013_00_rc00.phone_dynamic";
     static final String KDS = "google.internal.communications.mls.KeyDelivery";
     static final String KDSC = "google.internal.communications.mls.KdsCertificate";
     static final String KDSH = "prod-rcs-us-keydelivery-pa.googleapis.com";
@@ -244,9 +244,7 @@ final class Tgm {
      */
     static byte[] ver() {
         Pbw p4 = new Pbw();
-        p4.num(3, 20261007L);
-        p4.num(4, 4L);
-        p4.num(5, 0L);
+        p4.num(3, 20261013L);
         p4.num(7, 4L);
         p4.num(9, 1L);
         p4.str(10, VN);
@@ -760,9 +758,7 @@ final class Tgm {
             p4.raw(6, authTok);
         }
         Pbw ci = new Pbw();
-        ci.num(3, 20261007L);
-        ci.num(4, 4L);
-        ci.num(5, 0L);
+        ci.num(3, 20261013L);
         ci.num(7, 4L);
         ci.num(9, 1L);
         ci.str(10, VN);

@@ -177,9 +177,9 @@ final class Mcfg {
         sim.num(5, cid);
         sim.bit(6, false);
         Pbw dev = new Pbw();
-        dev.str(1, Build.DEVICE);
-        dev.str(2, Build.MANUFACTURER);
-        dev.num(3, 3);
+        dev.str(1, t4.bf("DEVICE", Build.DEVICE));
+        dev.str(2, t4.bf("MANUFACTURER", Build.MANUFACTURER));
+        dev.num(3, 1);
         Pbw app = new Pbw();
         app.str(1, Tgm.PKG);
         app.num(2, BVER);

@@ -34,6 +34,7 @@ final class Tel {
     Tel(Context cx, int sb) {
         this.pkg = cx.getPackageName(); this.sid = sb;
         this.sp4 = cx.getSharedPreferences("rcsc",0);
+        mig(this.sp4);
         this.tm = cx.getSystemService(TelephonyManager.class).createForSubscriptionId(sb);
         this.msis = line(cx, cx.getSystemService(SubscriptionManager.class), tm, sb);
         this.gid = ""; this.imei = ""; this.imsi = ""; this.mnc = "";
@@ -52,6 +53,7 @@ final class Tel {
         String strGid;
         this.pkg = context.getPackageName();
         this.sp4 = context.getSharedPreferences("rcsc", 0);
+        mig(this.sp4);
         TelephonyManager telephonyManager = (TelephonyManager) context.getSystemService(TelephonyManager.class);
         if (telephonyManager == null) {
             throw new IllegalStateException("no telephony service");
@@ -229,45 +231,40 @@ final class Tel {
         }
     }
 
-    private static final Fam[] FAM = {
-        new Fam("35161058",
-            "BOARD", "panther", "BOOTLOADER", "cloudripper-14.0-10825040", "BRAND", "google",
-            "CPU_ABI", "arm64-v8a", "CPU_ABI2", "", "DEVICE", "panther", "DISPLAY", "UQ1A.231205.015",
-            "FINGERPRINT", "google/panther/panther:14/UQ1A.231205.015/11084887:user/release-keys",
-            "HARDWARE", "gs201", "HOST", "", "ID", "UQ1A.231205.015", "MANUFACTURER", "Google",
-            "MODEL", "Pixel 7", "PRODUCT", "panther", "RADIO", "g5300q-230927-231102-B-11040898",
-            "SUPPORTED_ABIS", "arm64-v8a", "TAGS", "release-keys", "TYPE", "user", "USER", "",
-            "VERSION.CODENAME", "REL", "VERSION.INCREMENTAL", "11084887", "VERSION.RELEASE", "14",
-            "VERSION.SDK", "34", "VERSION.SDK_INT", "34", "TIME", "1701734400"),
-        new Fam("35621458",
-            "BOARD", "oriole", "BOOTLOADER", "slider-1.2-9152140", "BRAND", "google",
-            "CPU_ABI", "arm64-v8a", "CPU_ABI2", "armeabi-v7a", "DEVICE", "oriole",
-            "DISPLAY", "TQ1A.221205.011",
-            "FINGERPRINT", "google/oriole/oriole:13/TQ1A.221205.011/9244662:user/release-keys",
-            "HARDWARE", "gs101", "HOST", "", "ID", "TQ1A.221205.011", "MANUFACTURER", "Google",
-            "MODEL", "Pixel 6", "PRODUCT", "oriole", "RADIO", "g5123b-107485-221101-B-9242015",
-            "SUPPORTED_ABIS", "arm64-v8a,armeabi-v7a,armeabi", "TAGS", "release-keys", "TYPE", "user",
-            "USER", "", "VERSION.CODENAME", "REL", "VERSION.INCREMENTAL", "9244662",
-            "VERSION.RELEASE", "13", "VERSION.SDK", "33", "VERSION.SDK_INT", "33", "TIME", "1670198400"),
-        new Fam("35607976",
-            "BOARD", "exynos2100", "BOOTLOADER", "", "BRAND", "samsung",
-            "CPU_ABI", "arm64-v8a", "CPU_ABI2", "armeabi-v7a", "DEVICE", "o1s",
-            "DISPLAY", "RP1A.200720.012",
-            "FINGERPRINT", "samsung/o1sxxx/o1s:11/RP1A.200720.012/G991BXXU1AUA4:user/release-keys",
-            "HARDWARE", "universal2100_r", "HOST", "", "ID", "RP1A.200720.012", "MANUFACTURER", "samsung",
-            "MODEL", "SM-G991B", "PRODUCT", "o1sxxx", "RADIO", "",
-            "SUPPORTED_ABIS", "arm64-v8a,armeabi-v7a,armeabi", "TAGS", "release-keys", "TYPE", "user",
-            "USER", "", "VERSION.CODENAME", "REL", "VERSION.INCREMENTAL", "G991BXXU1AUA4",
-            "VERSION.RELEASE", "11", "VERSION.SDK", "30", "VERSION.SDK_INT", "30", "TIME", "1595203200")
-    };
+    private static final Fam FAM = new Fam("35389494",
+        "BOARD", "sun", "BOOTLOADER", "S936USQU1AYA1", "BRAND", "samsung",
+        "CPU_ABI", "arm64-v8a", "CPU_ABI2", "", "DEVICE", "pa2q",
+        "DISPLAY", "AP3A.240905.015.A2.S936USQU1AYA1",
+        "FINGERPRINT", "samsung/pa2qsqw/pa2q:15/AP3A.240905.015.A2/S936USQU1AYA1:user/release-keys",
+        "HARDWARE", "qcom", "HOST", "21DKGB14", "ID", "AP3A.240905.015.A2", "MANUFACTURER", "samsung",
+        "MODEL", "SM-S936U", "PRODUCT", "pa2qsqw", "RADIO", "S936USQU1AYA1",
+        "SUPPORTED_ABIS", "arm64-v8a", "TAGS", "release-keys", "TYPE", "user", "USER", "dpi",
+        "VERSION.CODENAME", "REL", "VERSION.INCREMENTAL", "S936USQU1AYA1", "VERSION.RELEASE", "15",
+        "VERSION.SDK", "35", "VERSION.SDK_INT", "35", "TIME", "1735718015");
 
     /**
-     * Picks the device family of this msisdn (stable per msisdn).
-     * @param ms the msisdn
-     * @return the device family
+     * Drops stored device values left over from the old spoof profiles, once per install.
+     *
+     * @param sp the "rcsc" preferences
      */
-    private static Fam fam(String ms) {
-        return FAM[Math.floorMod(ms.hashCode(), FAM.length)];
+    private static synchronized void mig(SharedPreferences sp) {
+        if (sp.getBoolean("spf36", false)) {
+            return;
+        }
+        SharedPreferences.Editor ed = sp.edit();
+        int n4 = 0;
+        for (String k4 : sp.getAll().keySet()) {
+            int c4 = k4.indexOf(':');
+            String hd = c4 < 0 ? k4 : k4.substring(0, c4);
+            boolean dk = "imei".equals(hd) || (c4 > 0 && ("vend".equals(hd) || "modl".equals(hd)
+                    || "swv".equals(hd) || FAM.m.containsKey(hd)));
+            if (dk) {
+                ed.remove(k4);
+                n4++;
+            }
+        }
+        ed.putBoolean("spf36", true).commit();
+        RcsClient.p("spoof: dropped " + n4 + " stored device values from the old profile");
     }
 
     /**
@@ -299,9 +296,9 @@ final class Tel {
      */
     static Map<String, String> profile(Context cx, String ms) {
         SharedPreferences sp = cx.getSharedPreferences("rcsc", 0);
-        Fam f = fam(ms);
+        mig(sp);
         LinkedHashMap<String, String> out = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : f.m.entrySet()) {
+        for (Map.Entry<String, String> e : FAM.m.entrySet()) {
             String ky = e.getKey() + ":" + ms;
             String ov = sp.getString(ky, null);
             if (ov == null) {
@@ -310,7 +307,7 @@ final class Tel {
             }
             out.put(e.getKey(), ov);
         }
-        out.put("IMEI", imeiGen(sp, f.tac, ms));
+        out.put("IMEI", imeiGen(sp, FAM.tac, ms));
         out.put("SERIAL", seriGen(sp, ms));
         return out;
     }
@@ -346,7 +343,7 @@ final class Tel {
         if (ov != null) {
             return ov;
         }
-        String pv = fam(this.msis).m.get(nm);
+        String pv = FAM.m.get(nm);
         if (pv == null) {
             return rv;
         }
@@ -429,7 +426,7 @@ final class Tel {
     }
 
     /**
-     * Returns the IMEI this subscription reports, the real one / a stored spoof (the Type Allocation Code of the msisdn's device family, six random digits, and a Luhn check digit).
+     * Returns the IMEI this subscription reports, the real one / a stored spoof (the Type Allocation Code from the spoof device, six random digits, and a Luhn check digit).
      *
      * @param cx any context
      * @param r4 the real IMEI / an empty string when the platform refuses it
@@ -441,7 +438,7 @@ final class Tel {
         if (!cloak(sp, ms)) {
             return r4;
         }
-        return imeiGen(sp, fam(ms).tac, ms);
+        return imeiGen(sp, FAM.tac, ms);
     }
 
     /**
@@ -487,11 +484,11 @@ final class Tel {
     }
 
     /**
-     * Returns a device id that isn't the IMEI, the stored override / a value from the msisdn's device family.
+     * Returns a device id that isn't the IMEI, the stored override / a value from the spoof device.
      *
      * @param nm the id name, one of "modl", "vend", / "swv"
      * @param rv the real value from the platform
-     * @param pv the chosen family's value for this id
+     * @param pv the spoof device's value for this id
      * @param ln the longest value the server accepts
      * @return the stored value cut to ln characters, real when the spoof is off
      */
@@ -582,7 +579,7 @@ final class Tel {
         if (str == null) {
             str = "goog";
         }
-        return dev("vend", str, fam(this.msis).m.get("MANUFACTURER"), 4);
+        return dev("vend", str, FAM.m.get("MANUFACTURER"), 4);
     }
 
     /**
@@ -594,7 +591,7 @@ final class Tel {
         if (str == null) {
             str = "unknown";
         }
-        return dev("modl", str, fam(this.msis).m.get("MODEL"), 10);
+        return dev("modl", str, FAM.m.get("MODEL"), 10);
     }
 
     /**
@@ -606,6 +603,6 @@ final class Tel {
         if (str == null) {
             str = "0";
         }
-        return dev("swv", str, fam(this.msis).m.get("VERSION.RELEASE"), 20);
+        return dev("swv", str, FAM.m.get("VERSION.RELEASE"), 20);
     }
 }

@@ -266,7 +266,7 @@ public class RcsClient {
         DTYP = arg(strArr, "device_type", "phone");
         RPRO = arg(strArr, "rcs_profile", "");
         RVER = arg(strArr, "rcs_version", "");
-        CVRS = arg(strArr, "client_version", "20261007-04.00");
+        CVRS = arg(strArr, "client_version", "20261013-00.00");
         DGH = arg(strArr, "dgh", "");
         Ts43.APPID = arg(strArr, "tsapp", "ap2014");
         CAPS = arg(strArr, "caps", "");
