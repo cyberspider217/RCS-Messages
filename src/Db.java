@@ -2518,10 +2518,11 @@ final class Db extends SQLiteOpenHelper {
     /**
      * Reads the cached RCS caps a set of numbers share.
      * @param np the numbers
-     * @param ag the max entry age in ms
-     * @return the caps bits all numbers share, or -1 when a number has no entry / an entry older than {@code ag}
+     * @param rc the max entry age in ms for an RCS number
+     * @param nr the max entry age in ms for a non-RCS number
+     * @return the caps bits all numbers share, or -1 when a number has no entry / an entry past its max age
      */
-    int cpb(String[] np, long ag) {
+    int cpb(String[] np, long rc, long nr) {
         if (np.length == 0) return -1;
         int all = 7;
         long now = System.currentTimeMillis();
@@ -2530,7 +2531,7 @@ final class Db extends SQLiteOpenHelper {
             if (v4.length != 2) return -1;
             int b4 = pint(v4[0], -1, "cp:" + n4);
             long t4 = RcsClient.pl(v4[1], -1L);
-            if (b4 < 0 || t4 < 0 || now - t4 > ag) return -1;
+            if (b4 < 0 || t4 < 0 || now - t4 > ((b4 & 1) != 0 ? rc : nr)) return -1;
             all &= b4;
         }
         return all;

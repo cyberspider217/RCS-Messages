@@ -171,6 +171,26 @@ final class RcsAuto {
     }
 
     /**
+     * Gets the RCS caps the members share, like Bugle's cached caps provider (bs2/bmpb.smali, bs2/bmox.smali).
+     * @param db the app database
+     * @param ms the line number
+     * @param pe the phone numbers
+     * @param tk the registration token
+     * @return the capability bits all members share (the stale cache bits / 0 when the lookup fails)
+     */
+    static int capc(Db db, String ms, String[] pe, byte[] tk) {
+        int cp = db.cpb(pe,RcsClient.CPT,RcsClient.CPN);
+        if (cp >= 0) return cp;
+        try {
+            return caps(db,ms,pe,tk);
+        } catch (IOException ex) {
+            int od = db.cpb(pe,Long.MAX_VALUE,Long.MAX_VALUE);
+            RcsClient.err("looking up caps, using " + (od < 0 ? "no caps" : "stale caps " + od),ex);
+            return Math.max(od,0);
+        }
+    }
+
+    /**
      * Sends a LookupRegistered call for the members.
      * @param ms the line number
      * @param pe the phone numbers
@@ -647,7 +667,7 @@ final class RcsAuto {
                 np = id ? pe : nums(cx,ln,pe);
                 tk = RcsClient.areg(sp,ln.msis);
                 boolean auto = RcsClient.amod(db.mode(th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO)) == Db.AUTO;
-                cp = !id && auto && (!many || db.rgid(th).isEmpty()) ? db.cpb(np,Long.MAX_VALUE) : -1;
+                cp = !id && auto && (!many || db.rgid(th).isEmpty()) ? db.cpb(np,Long.MAX_VALUE,Long.MAX_VALUE) : -1;
             } catch (IOException | RuntimeException ex) {
                 return miss(cx,db,th,key,0,txt(ex));
             }

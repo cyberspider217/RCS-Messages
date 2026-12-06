@@ -93,6 +93,7 @@ public class RcsClient {
     static final long AGAP = 900L;
     static final long ATOP = 86400L;
     static final long CPT = 3600000L;
+    static final long CPN = 600000L;
     static final String NORP = "Trouble with RCS chats. Try sending without a reply.";
     static final int RMAX = 7;
     static final long MRF = 864000L;
@@ -1385,7 +1386,7 @@ public class RcsClient {
         int md = amod(db.mode(t4),fp,seen,sp.getInt("defmode",Db.AUTO));
         Tel ln = asub(cx,db,t4);
         byte[] tk = areg(sp,ln.msis);
-        int cp = !db.rgid(t4).isEmpty() || !db.loc(t4) && db.addr(t4).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(t4),Long.MAX_VALUE);
+        int cp = !db.rgid(t4).isEmpty() || !db.loc(t4) && db.addr(t4).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(t4),Long.MAX_VALUE,Long.MAX_VALUE);
         RcsAuto.Way w4 = RcsAuto.pick(md,fp,seen,alive(db,t4,ln.msis,tk,sp),tk != null,db.grp(t4) || db.rec(t4).length > 1,false,cp);
         return w4 == RcsAuto.Way.SMS || w4 == RcsAuto.Way.MMS;
     }
@@ -1569,7 +1570,7 @@ public class RcsClient {
             String mg = mgok(md,fp,tk) ? mgid(cx,db,th,line,sp) : "";
             if (!mg.isEmpty() && !ended(cx,line,mg))
                 return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
-            int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE);
+            int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE,Long.MAX_VALUE);
             switch (RcsAuto.pick(md,fp,seen,alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
@@ -1586,7 +1587,7 @@ public class RcsClient {
     }
 
     /**
-     * Refreshes the cached RCS caps of the members of a thread when the cache is older than {@code CPT}.
+     * Refreshes the cached RCS caps of the members of a thread once the cache goes stale.
      * @param cx any context
      * @param db the app database
      * @param th the thread id
@@ -1602,8 +1603,8 @@ public class RcsClient {
         byte[] tk = areg(sp,ln.msis);
         if (tk == null) return false;
         String[] np = RcsAuto.nums(cx,ln,pe);
-        if (db.cpb(np,CPT) >= 0) return false;
-        int od = db.cpb(np,Long.MAX_VALUE);
+        if (db.cpb(np,CPT,CPN) >= 0) return false;
+        int od = db.cpb(np,Long.MAX_VALUE,Long.MAX_VALUE);
         return od < 0 || ((od ^ RcsAuto.caps(db,ln.msis,np,tk)) & 1) != 0;
     }
 
@@ -1659,7 +1660,7 @@ public class RcsClient {
             int cp = -1;
             if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
-                cp = RcsAuto.caps(db,ln.msis,new String[]{to},tk);
+                cp = RcsAuto.capc(db,ln.msis,new String[]{to},tk);
                 if ((cp & 4) != 0) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
             }
             if (!end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
@@ -1667,7 +1668,7 @@ public class RcsClient {
                 String[] gp = gi.isEmpty() || pe.length > 1 ? RcsAuto.nums(cx,ln,pe) : RcsAuto.ros(gi,ln.msis,tk);
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
                 if (!gi.isEmpty()) db.gadd(gi,false,gp);
-                cp = RcsAuto.caps(db,ln.msis,gp,tk);
+                cp = RcsAuto.capc(db,ln.msis,gp,tk);
                 if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk,cp),gp);
             }
             if (!mg.isEmpty()) {
@@ -1688,7 +1689,7 @@ public class RcsClient {
             String[] np = null;
             if (way == RcsAuto.Way.LOOK) {
                 np = RcsAuto.nums(cx,ln,pe);
-                if (cp < 0) cp = RcsAuto.caps(db,ln.msis,np,tk);
+                if (cp < 0) cp = RcsAuto.capc(db,ln.msis,np,tk);
                 if (many && !db.rgid(th).isEmpty()) cp |= 1;
                 way = RcsAuto.pick(md,fp,db.seen(th),alive(db,th,ln.msis,tk,sp),true,many,ur!=null,cp);
             }
