@@ -10,6 +10,7 @@ import android.util.Base64;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,6 +34,7 @@ final class Mcfg {
     final boolean he;
     final String prf;
     final String rvr;
+    final boolean tg;
 
     /**
      * Reads the flags out of a serialized onboarding flags message (ggeh).
@@ -41,7 +43,7 @@ final class Mcfg {
      */
     private Mcfg(byte[] b4) throws IOException {
         String a4 = "", f4 = "", e4 = "", r4 = "";
-        boolean t4 = false, k4 = false;
+        boolean t4 = false, k4 = false, g4 = false;
         int u4 = 0;
         String pf4 = "", rv4 = "";
         Pbr p5 = new Pbr(b4);
@@ -63,6 +65,8 @@ final class Mcfg {
                 u4 = (int) p5.vi();
             } else if (p5.wt == 0 && p5.fld == 29) {
                 k4 = p5.vi() != 0;
+            } else if (p5.wt == 0 && p5.fld == 24) {
+                g4 = p5.vi() == 1;
             } else {
                 p5.skip();
             }
@@ -76,6 +80,7 @@ final class Mcfg {
         this.he = !k4;
         this.prf = pf4.isEmpty() ? "UP_T" : pf4;
         this.rvr = rv4.isEmpty() ? "5.1B" : rv4;
+        this.tg = g4;
     }
 
     /**
@@ -133,20 +138,40 @@ final class Mcfg {
         }
         RcsClient.p("mcfg: " + ck + " acs_url \"" + m4.acs + "\", mcc_acs_url_format \"" + m4.fmt
                 + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)")
-                + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\"");
+                + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off"));
         return m4;
     }
 
     /**
-     * Picks the ACS host Bugle picks (bs3/elvz.smali {@code a}).
+     * Picks the ACS URL Bugle picks (bs3/elvz.smali {@code a}).
      * @param t4 the line
-     * @return the host name, w/ no scheme and no trailing slash
+     * @return the URL, w/ a trailing slash
+     * @throws IOException when the carrier settings have no ACS URL / the SIM has an invalid MCC/MNC
      */
-    String host(Tel t4) {
+    String aurl(Tel t4) throws IOException {
         String mcc = t4.mnc.substring(0, 3);
-        String h4 = !acs.isEmpty() ? acs : !fmt.isEmpty() ? fmt.replace("%s", mcc)
-                : RcsClient.ACS.replace("%s", mcc);
-        return bare(h4);
+        String u4;
+        if (!acs.isEmpty()) {
+            u4 = acs;
+        } else if (!fmt.isEmpty()) {
+            u4 = String.format(fmt, mcc);
+        } else if (tg) {
+            int mn4;
+            try {
+                mn4 = Integer.parseInt(t4.mnc.substring(3));
+            } catch (NumberFormatException e5) {
+                throw new IOException("the SIM has an invalid MCC/MNC \"" + t4.mnc + "\"", e5);
+            }
+            u4 = String.format("http://config.rcs.mnc%s.mcc%s.pub.3gppnetwork.org", String.format(Locale.US, "%03d", mn4), mcc);
+        } else if (!RcsClient.ACS.isEmpty()) {
+            u4 = String.format(RcsClient.ACS, mcc);
+        } else {
+            throw new IOException("carrier settings for " + t4.mnc + " have no ACS URL");
+        }
+        if (!u4.endsWith("/")) {
+            u4 = u4 + "/";
+        }
+        return u4.startsWith("http") ? u4 : "http://" + u4;
     }
 
     /**

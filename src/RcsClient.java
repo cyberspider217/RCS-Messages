@@ -23,7 +23,7 @@ public class RcsClient {
     static final String TAG = "rcsc";
     static final String VEND = "goog";
     static final String TGKEY = "AIzaSyCB5sc4sgRVObMraVTM-ymBkANcjiQXcV0";
-    static String ACS = "rcs-acs-mcc%s.jibe.google.com";
+    static String ACS = "";
     static String ES = "android.es.cape.net";
     static String DEST = "";
     static String BODY = "hello from a google-less rcs client";
@@ -3471,7 +3471,7 @@ public class RcsClient {
             }
             if ("acsoff".equals(a4)) {
                 Mcfg m4 = Mcfg.get(cx, t4);
-                return new Acs(new Http(), t4, m4.host(t4), cx, null, m4).off("-4");
+                return new Acs(new Http(), t4, m4.aurl(t4), cx, null, m4).off("-4");
             }
             if ("prov".equals(a4)) {
                 Cfg c5 = prov(cx, t4, CNSON);
@@ -4161,11 +4161,11 @@ public class RcsClient {
             }
         }
         p("=== rcc.14 autoconfiguration ===");
-        String strHost = mc.host(tel);
-        p("acs host " + strHost + ", header enrichment " + (mc.he ? "on" : "off"));
+        String strUrl = mc.aurl(tel);
+        p("acs url " + strUrl + ", header enrichment " + (mc.he ? "on" : "off"));
         android.net.ConnectivityManager.NetworkCallback cb = mc.he ? cell(context, tel, http) : null;
         try {
-            Cfg c4 = new Acs(http, tel, strHost, context, vs, mc).run(strTmpTok, strRun, DGON);
+            Cfg c4 = new Acs(http, tel, strUrl, context, vs, mc).run(strTmpTok, strRun, DGON);
             if (mc.he && http.net == null && (c4 == null || pick(c4.pick(Cfg.AKEY), "").isEmpty())) {
                 String w4 = Acs.WHY.get();
                 Acs.WHY.set((w4 == null ? "" : w4 + ", ") + "the carrier reads the number from mobile data and this request went over another network, turn on mobile data for this SIM and try again");

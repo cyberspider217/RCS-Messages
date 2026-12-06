@@ -30,7 +30,7 @@ final class Acs {
     static final long HKDS = 2L;
     private final Context ctx;
     private final Http h;
-    private final String host;
+    private final String aurl;
     private String mtk;
     private final String sid;
     private final String slt = UUID.randomUUID().toString();
@@ -42,7 +42,7 @@ final class Acs {
      * Creates an ACS client.
      * @param http    the http client
      * @param tel     the telephony values
-     * @param str     the ACS host
+     * @param str     the ACS URL
      * @param context the context
      * @param s4      the session id that minted the msisdn token, or null to mint a new one
      * @param mc4     the carrier settings for the line
@@ -52,7 +52,7 @@ final class Acs {
         this.upi = mc4.upi();
         this.h = http;
         this.t = tel;
-        this.host = str;
+        this.aurl = str;
         this.ctx = context;
         boolean m4 = s4 == null || s4.isEmpty();
         this.sid = m4 ? UUID.randomUUID().toString() : s4;
@@ -223,7 +223,7 @@ final class Acs {
         if (wts("the unsecured probe")) {
             return null;
         }
-        Http.Rsp rsp = this.h.get("http://" + this.host + "/", pe());
+        Http.Rsp rsp = this.h.get(this.aurl, pe());
         RcsClient.blk("rcc.14 unsecured probe", rsp.head());
         rat(rsp, "the unsecured probe");
         if (rsp.code == 511) {
@@ -371,11 +371,13 @@ final class Acs {
     }
 
     /**
-     * Picks the request path for the current rung.
-     * @return {@code /provision} for the msisdn token and temp token rungs, else {@code /}
+     * Builds the config request URL for the current rung, w/o the query.
+     * @return the https URL, w/ the {@code /provision} path on the msisdn token rung
      */
-    String pth() {
-        return (this.rung == UPI || this.rung == TTK) ? "/provision" : "/";
+    String rurl() {
+        String u4 = this.rung == UPI
+                ? this.aurl.substring(0, this.aurl.indexOf('/', this.aurl.indexOf("://") + 3)) + "/provision" : this.aurl;
+        return u4.startsWith("http:") ? u4.replace("http:", "https:") : u4;
     }
 
     /**
@@ -423,7 +425,7 @@ final class Acs {
         }
         LinkedHashMap<String, String> hh4 = hd4;
         boolean zUpi = (this.rung == UPI || this.rung == REFR) && !this.non.isEmpty() && strTok != null && !strTok.isEmpty();
-        String base = "https://" + this.host + pth() + "?"
+        String base = rurl() + "?"
                 + Http.qs(pars(str, false)) + (zUpi ? mpar(this.non) : "");
         String str3 = base;
         byte[] bod4 = new byte[0];
@@ -480,7 +482,7 @@ final class Acs {
                 throw new IOException("server demands a client authenticity method and the droidguard route is switched off");
             }
             RcsClient.p("426 upgrade required, advertising " + RcsClient.AMETH);
-            base = "https://" + this.host + pth() + "?" + Http.qs(pars(str, true));
+            base = rurl() + "?" + Http.qs(pars(str, true));
             str3 = base;
             rs4 = pst ? this.h.post(str3, hh4, bod4, strCty) : this.h.get(str3, hh4);
             RcsClient.blk("rcc.14 advertised request", str3);
