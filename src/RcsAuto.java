@@ -119,7 +119,7 @@ final class RcsAuto {
     }
 
     /**
-     * Sorts a send error the way Bugle does (s17 Q4).
+     * Sorts a send error the way Bugle does (s17 Q4, bs7/gcdm.smali b(), gRPC table at 1213-1232).
      * @param ex the error
      * @return 3 to refresh the registration and post once more w/o a queued retry (gRPC 16 w/o a TachyonError, bs7/gcdm.smali gives it ERROR_NO_RETRY), 2 to refresh the registration and retry, 1 to retry, 0 for no retry
      */
@@ -131,7 +131,7 @@ final class RcsAuto {
         if (tc <= 0 && rf.grpc == 16) return 3;
         if (tc == 32 || tc >= 34 && tc <= 37 || tc == 40 || tc == 47) return 0;
         int gr = rf.grpc;
-        return gr == 3 || gr >= 5 && gr <= 7 || gr == 11 || gr == 15 ? 0 : 1;
+        return gr == 0 || gr == 3 || gr >= 5 && gr <= 7 || gr == 9 || gr == 11 || gr == 12 || gr == 15 || gr == 16 ? 0 : 1;
     }
 
     /**
