@@ -363,7 +363,7 @@ final class RcsAuto {
     private static String keep(Db db, long th, long row, String tx, String ur, String mt, int xp, String rq, String wi) {
         long now = System.currentTimeMillis();
         String key = db.add(row,1,tx,now,xp,Db.SSEND,ur,mt,null);
-        db.lnk(wi.isEmpty() ? UUID.randomUUID().toString() : wi,key);
+        db.lnk(wi.isEmpty() ? RcsMls.mxid(UUID.randomUUID()) : wi,key);
         if (!rq.isEmpty()) db.setReplyTo(key,rq);
         db.sv("rt:" + key,th + "," + now + ",0," + now);
         return key;

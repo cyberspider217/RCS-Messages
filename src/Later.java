@@ -99,7 +99,7 @@ final class Later {
         SharedPreferences sp = prefs(cx);
         String wi = sp.getString("w" + id, null);
         if (wi != null) return wi;
-        wi = java.util.UUID.randomUUID().toString();
+        wi = RcsMls.mxid(java.util.UUID.randomUUID());
         if (!sp.edit().putString("w" + id, wi).commit()) {
             throw new IllegalStateException("error saving the wire id of scheduled message " + id + ": commit failed");
         }

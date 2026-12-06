@@ -1114,7 +1114,7 @@ final class Tgm {
      * @return the serialized entry
      */
     byte[] destWrap(byte[] senderIdBytes, byte[] contentBytes, int knd) {
-        this.mid = UUID.randomUUID().toString();
+        this.mid = RcsMls.mxid(UUID.randomUUID());
         return mwrap(senderIdBytes, contentBytes, knd, this.mid);
     }
 
@@ -3057,7 +3057,7 @@ final class Tgm {
      */
     static byte[] typingBody(String to, boolean grp, String ms, byte[] tk, boolean on) {
         Pbw e4 = new Pbw();
-        e4.str(1, UUID.randomUUID().toString());
+        e4.str(1, RcsMls.mxid(UUID.randomUUID()));
         e4.num(2, 36L);
         e4.num(5, 2L);
         e4.raw(8, RcsAuto.dest(ms, false));
