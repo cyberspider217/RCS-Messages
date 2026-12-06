@@ -692,8 +692,8 @@ final class Push {
          * Stores one InboxMessage of the stream and acks it.
          * It skips the ack of an EPHEMERAL message (field 5 equal to 2), because Bugle never
          * acks one. inb returns null for a message held for framing or authentication, which
-         * also gets no ack, the same as a pull. A message that won't store gets no ack either, so
-         * the server keeps it and sends it again.
+         * also gets no ack, the same as a pull. A message that won't store gets no ack either until
+         * a resend of it lands, so the server keeps it and sends it again.
          * @param cx the app context
          * @param sb the sub id of the line
          * @param b4 the InboxMessage bytes
@@ -744,7 +744,7 @@ final class Push {
                 try {
                     id = RcsClient.inb(cx, db, g4, tk, b4, t4.sid);
                 } catch (IOException | RuntimeException e4) {
-                    id = RcsClient.pfl(db, b4, e4);
+                    id = RcsClient.pfl(cx, db, g4, tk, b4, e4);
                 }
             } finally {
                 db.close();

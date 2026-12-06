@@ -2292,7 +2292,7 @@ public class RcsClient {
     /**
      * Pulls the queued inbound RCS messages of one line and stores each one.
      * It reads the stored RCS-scope token and renews no registration. A message that won't store
-     * gets no ack, so the server keeps it.
+     * gets no ack until a resend of it lands, so the server keeps it.
      * It holds the RcsClient monitor, because Push.Hub stores stream messages through the same
      * static scope, line and wire fields.
      * @param cx any context
@@ -2346,7 +2346,7 @@ public class RcsClient {
                         try {
                             id = inb(cx, db, g4, tk, m5, t4.sid);
                         } catch (IOException | RuntimeException e4) {
-                            id = pfl(db, m5, e4);
+                            id = pfl(cx, db, g4, tk, m5, e4);
                         }
                         if (id == null) held++;
                         else ids.add(id);
@@ -2488,19 +2488,29 @@ public class RcsClient {
     }
 
     /**
-     * Logs a failed store of an inbound message w/ its try count, and leaves it on the server.
+     * Logs a failed store of an inbound message w/ its try count, and holds it on the server until a resend of it lands.
+     * @param cx any context
      * @param db the local store
+     * @param g4 the transport
+     * @param tk the auth token
      * @param b4 the InboxMessage bytes
      * @param e4 the store error
-     * @return null, so the message gets no ack
+     * @return the message id when a resend of it landed, else null, so the message gets no ack
      * @throws IOException when the message bytes don't decode
      */
-    static String pfl(Db db, byte[] b4, Exception e4) throws IOException {
+    static String pfl(Context cx, Db db, Tgm g4, byte[] tk, byte[] b4, Exception e4) throws IOException {
         String id = wid(b4);
+        String rs = db.gv("pfa:" + id);
+        if (!rs.isEmpty()) {
+            db.del("pfn:" + id);
+            err("storing message " + id + ", its resend " + rs + " landed, so it gets an ack", e4);
+            return id;
+        }
         String k4 = "pfn:" + id;
         int n4 = pi(db.gv(k4), 0) + 1;
         db.sv(k4, Integer.toString(n4));
-        err("error storing message " + (id.isEmpty() ? "with no id" : id) + ", try " + n4 + ", held", e4);
+        err("storing message " + (id.isEmpty() ? "with no id" : id) + ", try " + n4 + ", held", e4);
+        if (n4 >= MlsIn.RMAX && !id.isEmpty()) MlsIn.hold(cx, db, g4, tk, id, b4);
         return null;
     }
 
@@ -2563,7 +2573,7 @@ public class RcsClient {
      * @param sb the subscription that received the message, or a value below zero when none is known
      * @return the message id, which the caller acks even when no row landed. A group message
      *     reaches every line of this phone, so a second pull of the same wire id stores no row
-     * @throws IOException when the body does not decode
+     * @throws IOException when the body does not decode / the local retry store of an MLS part fails
      */
     static String inb(Context cx, Db db, Tgm g4, byte[] tk, byte[] b4, int sb) throws IOException {
         String id = "";
