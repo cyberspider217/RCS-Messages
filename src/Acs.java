@@ -161,11 +161,14 @@ final class Acs {
 
     /**
      * Keeps the answer code, the retry-after end, and the failure text from an answer.
+     * An rcs_state request skips the retry-after, since Bugle's DisableRcs worker reads the code alone.
      * @param rs4 the answer
      */
     private void ans(Http.Rsp rs4) {
         this.cde = rs4.code;
-        rat(rs4, SN[this.rung]);
+        if ("0".equals(this.st)) {
+            rat(rs4, SN[this.rung]);
+        }
         String dm = rs4.hd("x-acs-debug-message");
         if (rs4.code != 200) {
             String r5 = rsn(rs4.code, rs4.why);
@@ -504,7 +507,7 @@ final class Acs {
         }
         Cfg cfgXml = strText.trim().startsWith("<") ? Cfg.xml(strText) : Cfg.json(strText);
         String strPick = cfgXml.pick(Cfg.VKEY);
-        if (strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-') {
+        if ("0".equals(this.st) && strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-') {
             Tgm.dmp("cfg.xml", strText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             sav(cfgXml);
         }
@@ -775,9 +778,35 @@ final class Acs {
         if (t4 == null || t4.isEmpty() || v4 == null || v4.isEmpty()) {
             return;
         }
+        String w5 = Cid.nz(cfg.pick(Cfg.WKEY)).trim();
         this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_tok"), t4)
-                .putString(pky("acs_ver"), v4).commit();
-        RcsClient.p("acs: stored the provisioning token, " + t4.length() + " chars, version " + v4);
+                .putString(pky("acs_ver"), v4).putString(pky("acs_val"), w5)
+                .putLong(pky("acs_upd"), System.currentTimeMillis() / 1000L).commit();
+        RcsClient.p("acs: stored the provisioning token, " + t4.length() + " chars, version " + v4 + ", validity " + w5);
+    }
+
+    /**
+     * Checks the stored config of a line for the RCS off request (Bugle's Configuration Q() and ab()).
+     * A stored config counts as config state 1, since JJ keeps no separate state / reconfig flag, and a miss gets logged.
+     * @param sp the stored values
+     * @param ms the line number
+     * @return true when the line has a token and a valid, updated config
+     * @throws NumberFormatException when the stored version / validity isn't a number
+     */
+    static boolean cfok(SharedPreferences sp, String ms) {
+        boolean tk = !Cid.nz(sp.getString("acs_tok_" + ms, "")).isEmpty();
+        String vs = Cid.nz(sp.getString("acs_ver_" + ms, "")).trim();
+        String ws = Cid.nz(sp.getString("acs_val_" + ms, "")).trim();
+        long vr = vs.isEmpty() ? 0L : Long.parseLong(vs);
+        long vl = ws.isEmpty() ? 0L : Long.parseLong(ws);
+        long ag = System.currentTimeMillis() / 1000L - sp.getLong("acs_upd_" + ms, 0L);
+        long mg = vl > 25200L ? Math.max(vl / 10L, 25200L) : vl / 10L;
+        boolean ok = vr > 0L && vl != 0L && ag < vl - mg && vl - ag > 0L;
+        if (!tk || !ok) {
+            RcsClient.p("rcs off: wrong configuration for " + ms + ", has token " + tk + ", valid and updated " + ok
+                    + " (version " + vr + ", validity " + vl + " s, age " + ag + " s)");
+        }
+        return tk && ok;
     }
 
     /**
@@ -886,7 +915,7 @@ final class Acs {
         opt(m4, "rcs_profile", RcsClient.pick(RcsClient.RPRO, this.mc.prf));
         opt(m4, "rcs_version", RcsClient.pick(RcsClient.RVER, this.mc.rvr));
         boolean u4 = this.rung == UPI;
-        if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !u4 && !this.t.msis.isEmpty()) {
+        if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !u4 && "0".equals(this.st) && !this.t.msis.isEmpty()) {
             m4.put("msisdn", this.t.msis);
         }
         if (!u4) {

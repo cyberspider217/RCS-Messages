@@ -654,6 +654,61 @@ public final class RcsKeep {
     }
 
     /**
+     * Queues Bugle's DisableRcs work for each line (the RCS chats switch going off).
+     * @param cx any context
+     */
+    static void disr(Context cx) {
+        Context ap = cx.getApplicationContext();
+        EX.execute(() -> {
+            try {
+                for (Tel t4 : RcsClient.lns(ap)) {
+                    disl(ap, t4);
+                }
+            } catch (RuntimeException e4) {
+                RcsClient.err("listing the lines for rcs off", e4);
+            }
+        });
+    }
+
+    /**
+     * Runs Bugle's DisableRcs steps for a line (bs3/doer.smali c), logging each step.
+     * A failure gets logged w/o a retry, since Bugle's retry stops at its config check once the validity is 0.
+     * @param ap the app context
+     * @param t4 the line
+     */
+    private static void disl(Context ap, Tel t4) {
+        String ms = t4.msis;
+        SharedPreferences sp = ap.getSharedPreferences(Cid.PRF, 0);
+        RcsClient.p("rcs off: disable request for " + ms);
+        try {
+            if (!Acs.cfok(sp, ms)) {
+                return;
+            }
+            boolean pf = sp.getBoolean("norcs", false);
+            RcsClient.p("rcs off: " + ms + " availability " + (pf ? "DISABLED_FROM_PREFERENCES" : "RCS chats switch on"));
+            if (!pf) {
+                RcsClient.p("rcs off: " + ms + " can't send the disable request, availability mismatch");
+                return;
+            }
+            if (ms.isEmpty()) {
+                RcsClient.p("rcs off: skip clearing the auth token, the line has no number");
+            } else {
+                RcsClient.p("rcs off: " + ms + " clearing the RCS auth token, the user turned RCS off");
+                sp.edit().remove(Tgm.ck("reg_tok", ms, Tgm.APP)).remove(Tgm.ck("reg_exp", ms, Tgm.APP))
+                        .remove(Tgm.ck("reg_pend", ms, Tgm.APP)).commit();
+            }
+            sp.edit().putString("acs_val_" + ms, "0").commit();
+            RcsClient.p("rcs off: " + ms + " stored validity 0, sending rcs_state -4");
+            synchronized (RcsClient.class) {
+                Mcfg m4 = Mcfg.get(ap, t4);
+                RcsClient.p("rcs off: " + ms + " " + new Acs(new Http(), t4, m4.host(t4), ap, null, m4).off("-4"));
+            }
+        } catch (IOException | RuntimeException e4) {
+            RcsClient.err("sending the rcs off request for " + ms, e4);
+        }
+    }
+
+    /**
      * Cancels the periodic job, any pending pass and the expiry alarm, and pokes the push
      * streams, which stop because the line list reads empty while RCS is off.
      * @param cx the app context

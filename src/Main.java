@@ -2450,6 +2450,7 @@ public final class Main extends Activity implements Chat.Host {
         bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false), v -> {
             sp.edit().putBoolean("norcs", !v).apply();
             RcsKeep.start(getApplicationContext());
+            if (!v) RcsKeep.disr(getApplicationContext());
             if (v && RcsKeep.need(this)) rcsPage();
             else settings();
         }));
