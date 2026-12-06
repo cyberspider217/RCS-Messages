@@ -413,11 +413,20 @@ final class Mtg {
         MlsIn.Lin lin = MlsIn.open(cntx, line);
         try {
             Plan pl;
-            try {
-                pl = start(lin, dbh, kdsc, tokn, to, peers, host);
-            } catch (Rgid ex) {
-                RcsClient.p("mls: setup for " + to + " runs again with the replacement group id");
-                pl = start(lin, dbh, kdsc, tokn, to, peers, host);
+            boolean rg = false, tr = false;
+            while (true) {
+                try {
+                    pl = start(lin, dbh, kdsc, tokn, to, peers, host);
+                    break;
+                } catch (Rgid ex) {
+                    if (rg) throw ex;
+                    rg = true;
+                    RcsClient.p("mls: setup for " + to + " runs again with the replacement group id");
+                } catch (IOException | GeneralSecurityException | IllegalStateException ex) {
+                    if (tr || ex instanceof NoMls) throw ex;
+                    tr = true;
+                    RcsClient.p("mls: setup for " + to + " failed, trying again at once: " + ex);
+                }
             }
             gtxt = new String(pl.gpid, StandardCharsets.UTF_8);
         } catch (NoMls ex) {

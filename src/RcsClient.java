@@ -95,6 +95,8 @@ public class RcsClient {
     static final long CPT = 3600000L;
     static final long CPN = 600000L;
     static final String NORP = "Trouble with RCS chats. Try sending without a reply.";
+    static final String MWRN = "Not sent, encryption setup failed: ";
+    static final long MPW = 86400000L;
     static final int RMAX = 7;
     static final long MRF = 864000L;
     static final long MJT = 960L;
@@ -1669,10 +1671,15 @@ public class RcsClient {
                 mg = "";
             }
             int cp = -1;
+            String gt = null;
+            String[] gm = null;
             if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
                 cp = RcsAuto.capc(db,ln.msis,new String[]{to},tk);
-                if ((cp & 5) == 5) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,to,new String[]{to});
+                if ((cp & 5) == 5) {
+                    gt = to;
+                    gm = new String[]{to};
+                }
             }
             if (!end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String gi = gidt(db,th);
@@ -1680,7 +1687,24 @@ public class RcsClient {
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
                 if (!gi.isEmpty()) db.gadd(gi,false,gp);
                 cp = RcsAuto.capc(db,ln.msis,gp,tk);
-                if ((cp & 13) == 13) mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk,cp),gp);
+                if ((cp & 13) == 13) {
+                    gt = db.rgid(th).isEmpty() && !gi.isEmpty() ? gi : RcsAuto.group(db,th,ln,gp,tk,cp);
+                    gm = gp;
+                }
+            }
+            if (gt != null) {
+                try {
+                    mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,gt,gm);
+                } catch (IOException | java.security.GeneralSecurityException | IllegalStateException ex) {
+                    RcsAuto.Way wy = RcsAuto.pick(md,fp,seen,live,true,many,false,cp);
+                    if (wy == RcsAuto.Way.WAIT || wy == RcsAuto.Way.MLS) throw ex;
+                    long un = pl(db.gv("mp:" + th), 0L);
+                    if (un <= System.currentTimeMillis()) {
+                        p("send: thread " + th + " not sent, MLS setup failed, asking to send w/o MLS: " + ex);
+                        return MWRN + Tgm.fe(cx, String.valueOf(ex.getMessage()));
+                    }
+                    p("send: thread " + th + " goes w/o MLS until " + java.time.Instant.ofEpochMilli(un) + " after an MLS setup error: " + ex);
+                }
             }
             if (!mg.isEmpty()) {
                 if (ur != null) return "No encrypted file-transfer channel. Nothing sent.";
@@ -1742,6 +1766,17 @@ public class RcsClient {
             p("send: thread " + th + " failed: " + ex);
             return "Send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage()));
         }
+    }
+
+    /**
+     * Lets a chat send w/o MLS for a day after an MLS setup error.
+     * @param db the app database
+     * @param th the thread id
+     */
+    static void mpln(Db db, long th) {
+        long un = System.currentTimeMillis() + MPW;
+        db.sv("mp:" + th, Long.toString(un));
+        p("send: thread " + th + " may go w/o MLS until " + java.time.Instant.ofEpochMilli(un));
     }
 
     /**

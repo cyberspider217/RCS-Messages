@@ -1192,6 +1192,15 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
+     * Lets a thread send w/o MLS for a day after an MLS setup error.
+     * @param t the thread id
+     */
+    @Override
+    public void mpln(long t) {
+        RcsClient.mpln(db, t);
+    }
+
+    /**
      * Shows the inbox: the folder tabs, the chat list w/ pull to check, search, and the new chat box.
      * In search mode the bar holds the search field.
      */

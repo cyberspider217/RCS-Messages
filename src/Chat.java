@@ -354,6 +354,12 @@ final class Chat {
          * @param text the notice text
          */
         void notice(String text);
+
+        /**
+         * Lets a thread send w/o MLS for a day after an MLS setup error.
+         * @param tid the thread id
+         */
+        void mpln(long tid);
     }
 
     static final ExecutorService WORK = Executors.newFixedThreadPool(8);
@@ -3197,10 +3203,30 @@ final class Chat {
                 else strips();
                 save();
             }
-            if (!Later.sent(res) || res.contains(RcsAuto.ESAV)) host.notice(res == null ? "Send failed. The app gave no result." : esv(res));
+            if (!mwrn(res, () -> plain(tx, ur, lid)) && (!Later.sent(res) || res.contains(RcsAuto.ESAV))) host.notice(res == null ? "Send failed. The app gave no result." : esv(res));
             sendState();
             refresh();
         });
+    }
+
+    /**
+     * Sends a message again after the pick to go w/o MLS.
+     * @param tx  the text
+     * @param ur  the attachment uri, or null
+     * @param lid the scheduled item, or -1
+     */
+    private void plain(String tx, String ur, long lid) {
+        if (lid >= 0) {
+            Later.Item it = Later.item(ac, lid);
+            if (it == null) host.notice("Not sent, the scheduled message is gone.");
+            else fire(it);
+            return;
+        }
+        if (field.getText().toString().trim().equals(tx)) {
+            field.setText("");
+            save();
+        }
+        send(tx, ur);
     }
 
     /**
@@ -3221,9 +3247,24 @@ final class Chat {
             return host.delete(mg.key) == 0 ? "Sent. The failed copy stays, no row has the key " + mg.key + "." : null;
         }, res -> {
             busy.remove(mg.key);
-            shown(res);
+            if (!mwrn(res, () -> retry(mg))) shown(res);
             refresh();
         });
+    }
+
+    /**
+     * Shows the MLS setup warning of a send, w/ an action that lets the chat skip MLS for a day and sends again.
+     * @param res the raw send result, or null
+     * @param go  the send to run again
+     * @return true when {@code res} is the warning
+     */
+    private boolean mwrn(String res, Runnable go) {
+        if (res == null || !res.startsWith(RcsClient.MWRN)) return false;
+        UiHelper.notice(notes, res, "Send without encryption", () -> {
+            host.mpln(tid);
+            go.run();
+        }, "Close");
+        return true;
     }
 
     /** Starts a voice recording, AAC in an m4a file under files/shared/voice. */
