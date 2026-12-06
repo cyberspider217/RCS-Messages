@@ -121,13 +121,14 @@ final class RcsAuto {
     /**
      * Sorts a send error the way Bugle does (s17 Q4).
      * @param ex the error
-     * @return 2 to refresh the registration and retry, 1 to retry, 0 for no retry
+     * @return 3 to refresh the registration and post once more w/o a queued retry (gRPC 16 w/o a TachyonError, bs7/gcdm.smali gives it ERROR_NO_RETRY), 2 to refresh the registration and retry, 1 to retry, 0 for no retry
      */
     static int kind(Exception ex) {
         if (!(ex instanceof RcsClient.RegFail)) return ex instanceof IOException ? 1 : 0;
         RcsClient.RegFail rf = (RcsClient.RegFail) ex;
         int tc = rf.tachyon;
-        if (tc == 4 || tc == 5 || tc == 11 || tc == 39 || tc <= 0 && rf.grpc == 16) return 2;
+        if (tc == 4 || tc == 5 || tc == 11 || tc == 39) return 2;
+        if (tc <= 0 && rf.grpc == 16) return 3;
         if (tc == 32 || tc >= 34 && tc <= 37 || tc == 40 || tc == 47) return 0;
         int gr = rf.grpc;
         return gr == 3 || gr >= 5 && gr <= 7 || gr == 11 || gr == 15 ? 0 : 1;
@@ -393,7 +394,7 @@ final class RcsAuto {
         try {
             post(line.msis,Tgm.MSG,"SendMessage",req(to,wr,tk));
         } catch (RcsClient.RegFail ex) {
-            if (kind(ex) != 2) throw ex;
+            if (kind(ex) < 2) throw ex;
             post(line.msis,Tgm.MSG,"SendMessage",req(to,wr,RcsClient.r16(cx,line)));
         }
     }
@@ -591,7 +592,8 @@ final class RcsAuto {
         long[] f4 = rt.length == 4 ? fx("rt:" + key,rt,4,1,2) : null;
         long fst = f4 == null ? now : f4[0];
         int n = f4 == null ? 0 : (int) f4[1];
-        if (kd == 0 || now - fst >= DAY) {
+        if (kd == 3) RcsClient.p("send: " + key + " got gRPC 16 w/o a TachyonError, Bugle gives that no retry");
+        if (kd == 0 || kd == 3 || now - fst >= DAY) {
             db.del("rt:" + key);
             fail(db,key);
             plan(cx,db);
@@ -771,7 +773,7 @@ final class RcsAuto {
             try {
                 post(ln.msis,Tgm.MSG,"RevokeMessagesById",rvq(to,wi,tk));
             } catch (RcsClient.RegFail ex) {
-                if (kind(ex) != 2) throw ex;
+                if (kind(ex) < 2) throw ex;
                 RcsClient.p("revoke: " + wi + " needs a fresh token, posting again");
                 post(ln.msis,Tgm.MSG,"RevokeMessagesById",rvq(to,wi,RcsClient.r16(cx,ln)));
             }
