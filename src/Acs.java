@@ -1019,7 +1019,8 @@ final class Acs {
         }
         if (!u4) {
             m4.put("token", this.rung == REFR ? this.rtk : "");
-            m4.put("SMS_port", "-1");
+            m4.put("SMS_port", String.valueOf(this.mc.smp));
+            RcsClient.p("rcc.14: SMS_port " + this.mc.smp + ", from carrier flag sms_port (field 7)");
         }
         if (this.rung == ATT) {
             m4.put("client_authenticity_support", MUPI);

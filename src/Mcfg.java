@@ -36,6 +36,7 @@ final class Mcfg {
     final String prf;
     final String rvr;
     final boolean tg;
+    final int smp;
 
     /**
      * Reads the flags out of a serialized onboarding flags message (ggeh).
@@ -45,7 +46,7 @@ final class Mcfg {
     private Mcfg(byte[] b4) throws IOException {
         String a4 = "", f4 = "", e4 = "", r4 = "", v4 = "";
         boolean t4 = false, k4 = false, g4 = false;
-        int u4 = 0;
+        int u4 = 0, s7 = b4.length == 0 ? -1 : 0;
         String pf4 = "", rv4 = "";
         Pbr p5 = new Pbr(b4);
         while (p5.more()) {
@@ -69,6 +70,8 @@ final class Mcfg {
                 k4 = p5.vi() != 0;
             } else if (p5.wt == 0 && p5.fld == 24) {
                 g4 = p5.vi() == 1;
+            } else if (p5.wt == 0 && p5.fld == 7) {
+                s7 = (int) p5.vi();
             } else {
                 p5.skip();
             }
@@ -84,6 +87,7 @@ final class Mcfg {
         this.prf = pf4.isEmpty() ? "UP_T" : pf4;
         this.rvr = rv4.isEmpty() ? "5.1B" : rv4;
         this.tg = g4;
+        this.smp = s7;
     }
 
     /**
@@ -141,7 +145,7 @@ final class Mcfg {
         }
         RcsClient.p("mcfg: " + ck + " acs_url \"" + m4.acs + "\", mcc_acs_url_format \"" + m4.fmt
                 + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", entitlement_version \"" + m4.ev + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)")
-                + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off"));
+                + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off") + ", sms_port " + m4.smp);
         return m4;
     }
 
