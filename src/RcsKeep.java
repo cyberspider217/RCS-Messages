@@ -384,6 +384,7 @@ public final class RcsKeep {
         }
         boolean lv = false;
         try {
+            simc(cx, sp, t4);
             if (st.isEmpty()) {
                 synchronized (RcsClient.class) {
                     Tgm.RAP = Tgm.BAP;
@@ -436,6 +437,42 @@ public final class RcsKeep {
             sp.edit().putString(ek, tx).commit();
             return FAIL + Tgm.fe(cx, tx);
         }
+    }
+
+    /**
+     * Drops a line's ACS and Constellation state when the SIM behind its number changed (Bugle keys its config by SIM id).
+     * An empty stored / current IMSI or ICCID skips that compare, since the platform hides both w/o identifier access.
+     * @param cx the app context
+     * @param sp the stored values
+     * @param t4 the line
+     * @throws SecurityException when the app lacks READ_PHONE_STATE
+     */
+    static void simc(Context cx, SharedPreferences sp, Tel t4) {
+        String ms = t4.msis;
+        SubscriptionManager sm = cx.getSystemService(SubscriptionManager.class);
+        android.telephony.SubscriptionInfo si = sm == null ? null : sm.getActiveSubscriptionInfo(t4.sid);
+        String ic = si == null ? "" : Cid.nz(si.getIccId());
+        String im = t4.imsi;
+        String oi = Cid.nz(sp.getString("simi:" + ms, ""));
+        String oc = Cid.nz(sp.getString("simc:" + ms, ""));
+        boolean ci = !oi.isEmpty() && !im.isEmpty() && !oi.equals(im);
+        boolean cc = !oc.isEmpty() && !ic.isEmpty() && !oc.equals(ic);
+        SharedPreferences.Editor ed = sp.edit();
+        if (!im.isEmpty()) ed.putString("simi:" + ms, im);
+        if (!ic.isEmpty()) ed.putString("simc:" + ms, ic);
+        if (im.isEmpty() && ic.isEmpty()) {
+            RcsClient.p("keep: " + ms + " SIM change check skipped, no IMSI / ICCID readable");
+        }
+        if (ci || cc) {
+            for (String k4 : new String[] {"acs_tok_", "acs_ver_", "acs_proof_", "acs_imh_", "acs_kdh_", "acs_fts_", "acs_val_", "acs_upd_",
+                    "acs_try:", "acs_n:", "cns_tok:", "cns_exp:", "cns_wt:", "vimsi:", "vmsis:", "vsid:"}) {
+                ed.remove(k4 + ms);
+            }
+            ed.remove(Acs.rky(ms));
+            RcsClient.p("keep: " + ms + " SIM changed (" + (ci ? "IMSI" : "") + (ci && cc ? " and " : "") + (cc ? "ICCID" : "")
+                    + " differ from the stored SIM), dropped the ACS and Constellation state of the old SIM");
+        }
+        ed.commit();
     }
 
     /**
