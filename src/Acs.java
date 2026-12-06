@@ -4,6 +4,7 @@ package dev.oddbyte.jivingjibe;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.util.Base64;
 import android.util.Xml;
 import java.io.ByteArrayOutputStream;
@@ -11,7 +12,10 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 
@@ -868,11 +872,34 @@ final class Acs {
      * Builds the base headers every ACS request sends.
      * @return a new header map
      */
-    static LinkedHashMap<String, String> pe() {
+    LinkedHashMap<String, String> pe() {
         LinkedHashMap<String, String> m4 = new LinkedHashMap<>();
+        m4.put("client_channel", "PUBLIC");
+        m4.put("User-Agent", "IM-client/OMA1.0 " + us(this.t.bf("MANUFACTURER", Build.MANUFACTURER))
+                + "/" + us(this.t.bf("MODEL", Build.MODEL)) + "-" + us(this.t.bf("VERSION.RELEASE", Build.VERSION.RELEASE))
+                + " Goog/" + us(uav()));
+        m4.put("Accept-Language", Locale.getDefault().toLanguageTag());
         m4.put("rcs-pe-version", "3");
         m4.put("rcs-pe-location", "3");
         return m4;
+    }
+
+    /**
+     * Swaps spaces for underscores in a user agent part.
+     * @param v4 the part
+     * @return the part w/o spaces
+     */
+    private static String us(String v4) {
+        return v4.replace(' ', '_');
+    }
+
+    /**
+     * Builds the app version the ACS user agent carries.
+     * @return the version, in the Bugle versionName form when {@code client_version} has the date form
+     */
+    static String uav() {
+        Matcher m4 = Pattern.compile("^(\\d{8})-(\\d+)\\.(\\d+)$").matcher(RcsClient.CVRS);
+        return m4.matches() ? "messages.android_" + m4.group(1) + "_" + m4.group(2) + "_rc" + m4.group(3) : RcsClient.CVRS;
     }
 
     /**
