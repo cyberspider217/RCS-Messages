@@ -29,6 +29,7 @@ final class Mcfg {
     final String fmt;
     final String es;
     final String rlm;
+    final String ev;
     final boolean ts43;
     final int us;
     final boolean he;
@@ -42,19 +43,20 @@ final class Mcfg {
      * @throws IOException when the message doesn't parse
      */
     private Mcfg(byte[] b4) throws IOException {
-        String a4 = "", f4 = "", e4 = "", r4 = "";
+        String a4 = "", f4 = "", e4 = "", r4 = "", v4 = "";
         boolean t4 = false, k4 = false, g4 = false;
         int u4 = 0;
         String pf4 = "", rv4 = "";
         Pbr p5 = new Pbr(b4);
         while (p5.more()) {
             p5.next();
-            if (p5.wt == 2 && (p5.fld == 2 || p5.fld == 3 || p5.fld == 56 || p5.fld == 57)) {
+            if (p5.wt == 2 && (p5.fld == 2 || p5.fld == 3 || p5.fld == 56 || p5.fld == 57 || p5.fld == 58)) {
                 String s4 = new String(p5.blob(), StandardCharsets.UTF_8).trim();
                 if (p5.fld == 2) a4 = s4;
                 else if (p5.fld == 3) f4 = s4;
                 else if (p5.fld == 56) e4 = s4;
-                else r4 = s4;
+                else if (p5.fld == 57) r4 = s4;
+                else v4 = s4;
             } else if (p5.wt == 0 && p5.fld == 55) {
                 t4 = p5.vi() != 0;
             } else if (p5.wt == 2 && (p5.fld == 14 || p5.fld == 15)) {
@@ -75,6 +77,7 @@ final class Mcfg {
         this.fmt = f4;
         this.es = e4;
         this.rlm = r4;
+        this.ev = v4;
         this.ts43 = t4;
         this.us = u4;
         this.he = !k4;
@@ -137,7 +140,7 @@ final class Mcfg {
             RcsClient.p("mcfg: " + t4.msis + " doesn't use TS.43, dropped its SIM check flag");
         }
         RcsClient.p("mcfg: " + ck + " acs_url \"" + m4.acs + "\", mcc_acs_url_format \"" + m4.fmt
-                + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)")
+                + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", entitlement_version \"" + m4.ev + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)")
                 + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off"));
         return m4;
     }
@@ -172,17 +175,6 @@ final class Mcfg {
             u4 = u4 + "/";
         }
         return u4.startsWith("http") ? u4 : "http://" + u4;
-    }
-
-    /**
-     * Strips the scheme and the trailing slash off a server value.
-     * @param s4 the value, a host or a URL
-     * @return the host part
-     */
-    static String bare(String s4) {
-        String h4 = s4.replaceFirst("^[A-Za-z]+://", "");
-        int sl = h4.indexOf('/');
-        return sl < 0 ? h4 : h4.substring(0, sl);
     }
 
     /**

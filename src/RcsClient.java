@@ -4146,11 +4146,15 @@ public class RcsClient {
                 p("constellation produced no verified number token");
             }
         }
-        if (TSON || mc.ts43) {
+        boolean tsf = !mc.es.isEmpty() && !mc.rlm.isEmpty() && !mc.ev.isEmpty();
+        if (mc.ts43 && !tsf && !TSON) {
+            p("ts43 skipped: invalid RCS onboarding flags for TS.43 provisioning (ES url \"" + mc.es + "\", realm \"" + mc.rlm + "\", entitlement_version \"" + mc.ev + "\")");
+        }
+        if (TSON || (mc.ts43 && tsf)) {
             p("=== ts43 entitlement, embedded eap-aka ===");
             try {
-                strTmpTok = new Ts43(http, tel, mc.es.isEmpty() ? ES : Mcfg.bare(mc.es),
-                        mc.rlm.isEmpty() ? ERLM : mc.rlm).tmpTok();
+                strTmpTok = new Ts43(http, tel, mc.es.isEmpty() ? ES : mc.es,
+                        mc.rlm.isEmpty() ? ERLM : mc.rlm, mc.ev.isEmpty() ? EVER : mc.ev).tmpTok();
             } catch (Throwable th) {
                 err("ts43 route stopped", th);
             }

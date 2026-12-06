@@ -2,13 +2,16 @@
 // Copyright (C) 2026 oddbyte
 package dev.oddbyte.jivingjibe;
 
+import android.net.Uri;
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
+import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -17,7 +20,9 @@ import org.json.JSONObject;
  */
 final class Ts43 {
     static String APPID = "ap2014";
+    static final String ANAM = "5852281688f5bba8ddab1a5c7a2a3c6b";
     static final String CCT = "application/json, text/vnd.wap.connectivity-xml";
+    static final String CXML = "text/vnd.wap.connectivity-xml";
     static final String RLY = "application/vnd.gsma.eap-relay.v1.0+json";
     static final int ROUNDS = 3;
     static final int PAUT = 3;
@@ -25,7 +30,8 @@ final class Ts43 {
     static final int PTOK = 5;
     final List<String> hist = new ArrayList<>();
     private final Http h;
-    private final String host;
+    private final String es;
+    private final String ev;
     private final String rlm;
     private final Tel t;
 
@@ -33,14 +39,16 @@ final class Ts43 {
      * Creates a client for an entitlement server.
      * @param http the http client
      * @param tel  the telephony values
-     * @param str  the server host, or empty to use none
+     * @param str  the ES url (a bare host gets {@code https://}), or empty to use none
      * @param str2 the realm for the EAP id
+     * @param str3 the entitlement version
      */
-    Ts43(Http http, Tel tel, String str, String str2) {
+    Ts43(Http http, Tel tel, String str, String str2, String str3) {
         this.h = http;
         this.t = tel;
-        this.host = str;
+        this.es = str;
         this.rlm = str2;
+        this.ev = str3;
     }
 
     /**
@@ -50,7 +58,7 @@ final class Ts43 {
      * @param str  the realm for the EAP id
      */
     Ts43(Http http, Tel tel, String str) {
-        this(http, tel, "", str);
+        this(http, tel, "", str, "");
     }
 
     /**
@@ -79,14 +87,14 @@ final class Ts43 {
      * @throws IOException when the auth / operation answer isn't 200 / carries no token
      */
     String tmpTok() throws IOException {
-        LinkedHashMap<String, String> ap = pars();
-        ap.remove("operation");
-        ap.remove("operation_targets");
-        String aurl = "https://" + this.host + "/?" + Http.qs(ap);
-        Http.Rsp rsp = this.h.get(aurl, hdr(RLY));
+        String eu = eurl(this.es);
+        LinkedHashMap<String, String> ap = new LinkedHashMap<>();
+        ap.put("EAP_ID", this.t.eapId(this.rlm));
+        ap.putAll(pars());
+        Http.Rsp rsp = this.h.get(qry(eu, ap), hdr(RLY));
         RcsClient.blk("ts43 auth", rsp.head());
         RcsClient.blk("ts43 auth body", rsp.text());
-        Http.Rsp rspAuth = rely(aurl, rsp);
+        Http.Rsp rspAuth = rely(eu, RLY + ", " + CXML, rsp);
         if (rspAuth.code != 200) {
             throw new IOException("entitlement auth answered " + rspAuth.code + " " + rspAuth.why);
         }
@@ -95,12 +103,13 @@ final class Ts43 {
             throw new IOException("entitlement auth answered 200 and carried no token");
         }
         RcsClient.p("ts43: auth token " + atk.length() + " chars");
-        LinkedHashMap<String, String> op = pars();
-        op.remove("EAP_ID");
-        op.put("token", atk);
+        LinkedHashMap<String, String> op = new LinkedHashMap<>();
         op.put("IMSI", this.t.imsi);
-        String ourl = "https://" + this.host + "/?" + Http.qs(op);
-        Http.Rsp rspOp = this.h.get(ourl, hdr(CCT));
+        op.put("token", atk);
+        op.putAll(pars());
+        op.put("operation", "AcquireTemporaryToken");
+        op.put("operation_targets", "GetSubscriberInfo");
+        Http.Rsp rspOp = this.h.get(qry(eu, op), hdr("application/json"));
         RcsClient.blk("ts43 operation", rspOp.head());
         RcsClient.blk("ts43 operation body", rspOp.text());
         if (rspOp.code != 200) {
@@ -137,7 +146,7 @@ final class Ts43 {
         RcsClient.blk("ts43 auth", rsp.head());
         RcsClient.blk("ts43 auth body", rsp.text());
         this.hist.add("auth " + rsp.code);
-        Http.Rsp rspEnd = rely(strJoin, rsp);
+        Http.Rsp rspEnd = rely(strJoin, RLY + ", " + CCT, rsp);
         if (rspEnd.code != 200) {
             throw new Tfl(PAUT, rspEnd.code, "entitlement auth answered " + rspEnd.code + " " + rspEnd.why);
         }
@@ -167,12 +176,13 @@ final class Ts43 {
 
     /**
      * Answers the EAP relay rounds of an auth response until the server stops sending a relay packet.
-     * @param str the request url
-     * @param rsp the first answer
+     * @param str  the url to post the relay packets to
+     * @param str2 the accept value of the relay posts
+     * @param rsp  the first answer
      * @return the last answer
      * @throws IOException when there are more than 3 rounds / the card refuses the challenge / the transport fails
      */
-    Http.Rsp rely(String str, Http.Rsp rsp) throws IOException {
+    Http.Rsp rely(String str, String str2, Http.Rsp rsp) throws IOException {
         int i = 0;
         Http.Rsp rspCur = rsp;
         while (true) {
@@ -195,7 +205,7 @@ final class Ts43 {
             if (sec.auts != null) {
                 RcsClient.p("card reported a sequence resync");
             }
-            rspCur = this.h.post(str, hdr(RLY + ", " + CCT), ("{\"eap-relay-packet\":\"" + strRsp + "\"}").getBytes(StandardCharsets.UTF_8), RLY);
+            rspCur = this.h.post(str, hdr(str2), ("{\"eap-relay-packet\":" + JSONObject.quote(strRsp) + "}").getBytes(StandardCharsets.UTF_8), RLY);
             RcsClient.blk("ts43 round " + i, rspCur.head());
             RcsClient.blk("ts43 round " + i + " body", rspCur.text());
             this.hist.add("relay " + i + " " + rspCur.code);
@@ -228,10 +238,14 @@ final class Ts43 {
      * Reads the auth token from an answer body.
      * @param str the body, or null
      * @return the token, or an empty string when the body has none
-     * @throws IOException when the body is json that doesn't parse
+     * @throws IOException when the body is xml / json that doesn't parse
      */
     static String atok(String str) throws IOException {
         String strTrim = str == null ? "" : str.trim();
+        if (strTrim.startsWith("<")) {
+            String x4 = Cfg.xml(strTrim).pick(new String[]{"TOKEN/token"});
+            return x4 == null ? "" : x4;
+        }
         if (!strTrim.startsWith("{")) {
             return "";
         }
@@ -272,20 +286,49 @@ final class Ts43 {
     /**
      * Builds the base query params of an entitlement request.
      * @return the ordered params
+     * @throws NumberFormatException when the entitlement version isn't a number and the SIM has no GID1
      */
     LinkedHashMap<String, String> pars() {
-        LinkedHashMap<String, String> linkedHashMap = new LinkedHashMap<>();
-        linkedHashMap.put("vers", "0");
-        linkedHashMap.put("entitlement_version", RcsClient.EVER);
-        linkedHashMap.put("app", APPID);
-        linkedHashMap.put("terminal_id", this.t.imei);
-        linkedHashMap.put("terminal_vendor", this.t.vend());
-        linkedHashMap.put("terminal_model", this.t.modl());
-        linkedHashMap.put("terminal_sw_version", this.t.swv());
-        linkedHashMap.put("operation", "AcquireTemporaryToken");
-        linkedHashMap.put("operation_targets", "GetSubscriberInfo");
-        linkedHashMap.put("EAP_ID", this.t.eapId(this.rlm));
-        return linkedHashMap;
+        LinkedHashMap<String, String> m4 = new LinkedHashMap<>();
+        m4.put("terminal_id", this.t.imei);
+        if (!this.t.gid.isEmpty()) {
+            m4.put("GID1", this.t.gid);
+        } else if (new BigDecimal(this.ev).intValue() >= 12) {
+            m4.put("GID1", "null");
+        }
+        m4.put("app_name", ANAM);
+        m4.put("app", APPID);
+        m4.put("terminal_vendor", this.t.vend());
+        m4.put("terminal_model", this.t.modl());
+        m4.put("terminal_sw_version", this.t.swv());
+        m4.put("vers", "0");
+        m4.put("entitlement_version", this.ev);
+        return m4;
+    }
+
+    /**
+     * Appends query params to a url, encoded like GMS does it ({@code Uri.Builder}).
+     * @param u4 the url
+     * @param m4 the params, in order
+     * @return the url w/ the params
+     */
+    static String qry(String u4, LinkedHashMap<String, String> m4) {
+        Uri.Builder b4 = Uri.parse(u4).buildUpon();
+        for (Map.Entry<String, String> e4 : m4.entrySet()) {
+            b4.appendQueryParameter(e4.getKey(), e4.getValue());
+        }
+        return b4.build().toString();
+    }
+
+    /**
+     * Turns an ES url / host into a full url.
+     * @param s4 the url, or a bare host
+     * @return the url w/ a scheme and a path
+     */
+    static String eurl(String s4) {
+        Uri u4 = Uri.parse(s4.contains("://") ? s4 : "https://" + s4);
+        String p4 = u4.getPath();
+        return p4 == null || p4.isEmpty() ? u4.buildUpon().path("/").build().toString() : u4.toString();
     }
 
     /**
@@ -328,6 +371,6 @@ final class Ts43 {
      * @return the user agent
      */
     String ua() {
-        return "PRD-TS43 term-" + this.t.vend() + "/" + this.t.modl() + " RcsClient/1.0 OS-Android/" + this.t.swv();
+        return "PRD-TS43 term-" + this.t.vend() + "/" + this.t.modl() + " /" + Cid.GMSS + " OS-Android/" + this.t.swv();
     }
 }

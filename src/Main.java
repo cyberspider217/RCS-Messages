@@ -1104,7 +1104,7 @@ public final class Main extends Activity implements Chat.Host {
             SharedPreferences sp = prefs();
             String fk = Tel.ICCN + tl.msis;
             boolean had = sp.getBoolean(fk, false);
-            Ts43 t4 = new Ts43(new Http(), tl, RcsClient.ES, RcsClient.ERLM);
+            Ts43 t4 = new Ts43(new Http(), tl, RcsClient.ES, RcsClient.ERLM, RcsClient.EVER);
             try {
                 return "token " + t4.tmpTok() + ", steps " + t4.hist;
             } catch (IOException | SecurityException ex) {
