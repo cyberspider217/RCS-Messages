@@ -583,8 +583,7 @@ public class RcsClient {
     /**
      * Renews a registration token with a fresh Register call.
      * The server authenticates the refresh signature and then denies the caller, so a new
-     * Register is the renewal that works. It reuses the cached Constellation number token
-     * while that token lives, so it costs no verification round and no OTP.
+     * Register is the renewal that works. Field 34 carries the GMS IID token.
      * Field 26 carries the ACS RCS token for Id app Bugle, Id app RCS sends none (the server answers gRPC 7 when it's there). An answer with field 2 false
      * holds a token that just Verify takes, so it goes to the pending key and the stored
      * registration stays as it is.
@@ -622,7 +621,7 @@ public class RcsClient {
         if (DGON) {
             g4.dg(dgtr(cx, t4, t4.msis));
         }
-        g4.inst(cnq(cx, t4));
+        g4.inst(iidt(cx, t4, "register"));
         byte[] bd;
         if (Tgm.APP.equals(Tgm.RAP)) {
             bd = rchk(rgp(cx, "Register", g4.rbody(null)), "Register");
@@ -903,31 +902,22 @@ public class RcsClient {
     }
 
     /**
-     * Mints the Constellation verified number token for Register data field 34.
+     * Reads the GMS IID token for Register data field 34.
      * @param cx the app context
      * @param t4 the selected line
-     * @return the token, or an empty string when Cns fails / returns none (Register then goes out w/o field 34, like Bugle's dgku)
-     * @throws IOException when the mint gets interrupted
+     * @param m4 the call name for the log line
+     * @return the token, or an empty string when none is stored / noiid is set (field 34 then stays out, like Bugle at bs6/dgku.smali:485)
      */
-    static String cnq(Context cx, Tel t4) throws IOException {
-        try {
-            String c5 = new Cns(cx, new Http(), t4).run();
-            if (c5 != null && !c5.isEmpty()) {
-                p("register: " + t4.msis + " field 34 carries the Constellation token, " + c5.length() + " chars");
-                return c5;
-            }
-            p("register: " + t4.msis + " Constellation IID token is not available. Cns returned none, Register goes out w/o field 34");
-        } catch (java.io.InterruptedIOException e4) {
-            throw e4;
-        } catch (IOException e4) {
-            err("register: " + t4.msis + " Constellation IID token is not available. Cns failed, Register goes out w/o field 34", e4);
-        }
-        return "";
+    static String iidt(Context cx, Tel t4, String m4) {
+        String i5 = NOIID ? "" : Cid.nz(new Cid(cx).get("iid"));
+        p(m4 + ": " + t4.msis + (i5.isEmpty() ? " Constellation IID token is not available, field 34 stays out"
+                : " field 34 carries the gms iid token, " + i5.length() + " chars"));
+        return i5;
     }
 
     /**
      * Renews a registration with one timestamp for attestation and signing.
-     * Register data field 34 carries the cached Constellation number token, and it's left out when none is cached (Bugle leaves it out too at bs6/dgku.smali:485).
+     * Register data field 34 carries the GMS IID token, and it's left out when none is stored (Bugle leaves it out too at bs6/dgku.smali:485).
      * Under app RCS it adds the stored prekeys in field 28 until a refresh stores state 3 (REGISTERED_WITH_PREKEYS), like Bugle at bs2/cvks.smali:2246.
      * @param cx the app context
      * @param g4 the client with the stored signing key
@@ -936,11 +926,7 @@ public class RcsClient {
      * @throws IOException when prekey generation, attestation, signing, the transport or the answer check fails, without changing the cached registration
      */
     static byte[] rfr(Context cx, Tgm g4, Tel t4) throws IOException {
-        String c5 = new Cns(cx, new Http(), t4).ctk();
-        if (c5 == null) {
-            p("refresh: " + t4.msis + " has no cached constellation token, sends no field 34");
-        }
-        g4.inst(c5 == null ? "" : c5);
+        g4.inst(iidt(cx, t4, "refresh"));
         boolean ap = Tgm.APP.equals(Tgm.RAP);
         g4.rht(ap ? otk(cx) : null);
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
