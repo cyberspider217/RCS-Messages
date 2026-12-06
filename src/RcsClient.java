@@ -2117,7 +2117,7 @@ public class RcsClient {
         }
 
         /**
-         * Counts the sent result of an SMS part, then writes the row state and posts the failed notification once every part reports.
+         * Counts the sent result of an SMS part, then hands it to a Constellation run, writes the row state, and posts the failed notification once every part reports.
          * @param cx  any context
          * @param tag the send tag
          * @param p4  the part index
@@ -2147,6 +2147,7 @@ public class RcsClient {
                 return;
             }
             db.del("sp:" + tag);
+            Cns.mres(tag, frc, fec);
             boolean ok = frc == android.app.Activity.RESULT_OK;
             if (tag.startsWith("r")) p("sms: reaction " + tag + (ok ? " sent" : " not sent"));
             else if (db.gv(tag).isEmpty()) p("sms: row " + tag + " is gone, result " + frc + " dropped");

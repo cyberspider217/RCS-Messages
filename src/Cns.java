@@ -51,7 +51,8 @@ final class Cns {
     static final int VMT = 2;
     static final int VTS = 11;
     static final int DTS = 12;
-    static final int MSENT = 0;
+    /** Failed MO sends on a challenge before the run gives up (the GMS max_verification_attempt_count default). */
+    static final int MOATT = 3;
     private final Cid c;
     private final Context ctx;
     private final Http h;
@@ -65,6 +66,10 @@ final class Cns {
     private final java.util.concurrent.LinkedBlockingQueue<String[]> mq = new java.util.concurrent.LinkedBlockingQueue<>();
     /** Inbound SMS parts this run pulled from {@code mq}. */
     private final List<String[]> ml = new ArrayList<>();
+    /** MO challenge send result: the status (0 pending, 1 sent, 2 failed), the result code, and the error code. */
+    private volatile int[] mr = new int[3];
+    /** Row key of the MO challenge SMS this run waits on. */
+    private volatile String mtg;
 
     /**
      * Builds a client for a line.
@@ -126,7 +131,7 @@ final class Cns {
      * Runs a Constellation verification pass.
      * @param fr true to seed a new verification even when the stored one matches the SIM
      * @return the token for the verified number
-     * @throws IOException when a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
+     * @throws IOException when a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted / the server still waits on an MO challenge after 3 failed sends
      */
     private String rn(boolean fr) throws IOException {
         this.c.ready(this.h);
@@ -161,6 +166,8 @@ final class Cns {
         boolean zSnd = false;
         boolean zOnce = false;
         boolean zInb = false;
+        boolean zMos = false;
+        int iFail = 0;
         Pbw pbwFrag = null;
         String strLast = null;
         while (iRnd < ROUNDS) {
@@ -188,8 +195,9 @@ final class Cns {
                 int iVtype = vtype(bArrInstr);
                 RcsClient.p("constellation: challenge " + strCid + ", verifier type " + iVtype);
                 zInb = iVtype == VMT;
-                if (iVtype == VMO) {
-                    pbwFrag = mos(mo(bArrInstr), 0L, 0L);
+                zMos = iVtype == VMO;
+                if (zMos) {
+                    mo(bArrInstr);
                     zSnd = true;
                     zOnce = false;
                 } else if (iVtype == VMT) {
@@ -206,6 +214,7 @@ final class Cns {
                 iIx = 0;
                 strLast = strCid;
             }
+            int[] iMr = null;
             if (zInb) {
                 bArrRec = mtrn(bArrRec, bArrInstr, strCid);
             } else {
@@ -213,10 +222,23 @@ final class Cns {
                     sleep(iIx < jArrIvs.length ? jArrIvs[iIx] : 3000L);
                     iIx++;
                 }
+                if (zMos) {
+                    iMr = this.mr;
+                    pbwFrag = mos(iMr[0], iMr[1], iMr[2]);
+                    RcsClient.p("constellation: mo sms status " + iMr[0] + ", result code " + iMr[1] + ", error code " + iMr[2]);
+                }
                 bArrRec = proceed(bArrRec, zSnd ? pbwFrag : null);
             }
             if (bArrRec == null) {
                 throw new IOException("proceed answered with no record");
+            }
+            if (iMr != null && iMr[0] == 2 && state(bArrRec) == SPEND && strCid.equals(cid(bArrRec))) {
+                iFail++;
+                RcsClient.p("constellation: the server still waits on " + strCid + " after a failed mo sms, attempt " + iFail + " of " + MOATT);
+                if (iFail >= MOATT) {
+                    throw new IOException("error sending the verification SMS: result code " + iMr[1] + ", error code " + iMr[2]);
+                }
+                iIx = 0;
             }
             if (zOnce) {
                 pbwFrag = null;
@@ -1382,14 +1404,13 @@ final class Cns {
     }
 
     /**
-     * Sends the outbound SMS an instruction asks for and plops it into the Sent box of a code chat.
+     * Sends the outbound SMS an instruction asks for and plops it into the Outbox of a code chat.
      * @param bArr the instruction
-     * @return {@code MSENT} once the SMS service has the message
      * @throws IOException           when the descriptor is missing / names no destination or body / has an empty data port body / there is no SMS service
-     * @throws IllegalStateException when the provider refuses the Sent box row
+     * @throws IllegalStateException when the provider refuses the Outbox row
      * @throws RuntimeException      when the SMS service refuses the send (the row then reads failed)
      */
-    int mo(byte[] bArr) throws IOException {
+    void mo(byte[] bArr) throws IOException {
         byte[] bArrDesc = desc(bArr, SDONE);
         if (bArrDesc == null) {
             throw new IOException("the instruction carries no outbound descriptor");
@@ -1441,21 +1462,43 @@ final class Cns {
         Db d4 = Db.one(this.ctx);
         long th = d4.tid(strDest, 0);
         if (this.t.sid >= 0) d4.ssb(th, this.t.sid);
-        String k4 = d4.add(th, 1, iPort >= 0 ? strBody : strSend, System.currentTimeMillis(), Db.WSMS, Db.SSEND, null, null, null);
+        String k4 = d4.add(th, 1, iPort >= 0 ? strBody : strSend, System.currentTimeMillis(), Db.WSMS, Db.SSEND, null, null, null, android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX);
         d4.sv("vc:" + th, "1");
+        android.app.PendingIntent pi = RcsClient.Srx.spi(this.ctx, RcsClient.Srx.SNT, k4, 0, th);
+        this.mtg = k4;
+        this.mr = new int[3];
+        d4.sv("sp:" + k4, "1," + android.app.Activity.RESULT_OK + ",-1");
+        boolean ok = false;
         try {
             if (iPort >= 0) {
-                smsManager.sendDataMessage(strDest, null, (short) iPort, strBody.getBytes(StandardCharsets.UTF_8), null, null);
+                smsManager.sendDataMessage(strDest, null, (short) iPort, strBody.getBytes(StandardCharsets.UTF_8), pi, null);
             } else {
-                smsManager.sendTextMessage(strDest, null, strSend, null, null);
+                smsManager.sendTextMessage(strDest, null, strSend, pi, null);
             }
-        } catch (RuntimeException e4) {
-            d4.sxs(k4, 0, Db.SFAIL);
-            throw e4;
+            ok = true;
+        } finally {
+            if (!ok) {
+                d4.del("sp:" + k4);
+                d4.sfin(k4, false, -1);
+            }
         }
-        d4.sxs(k4, 0, Db.SSENT);
-        RcsClient.p("constellation: handed to the sms service");
-        return MSENT;
+        RcsClient.p("constellation: " + k4 + " handed to the sms service, waiting on the sent result");
+    }
+
+    /**
+     * Hands the sent result of an MO challenge SMS to the run that sent it.
+     * @param tag the row key of the SMS
+     * @param rc  the result code, {@code Activity.RESULT_OK} / a {@code SmsManager} RESULT_ value
+     * @param ec  the radio error code, -1 when the radio gave none
+     */
+    static void mres(String tag, int rc, int ec) {
+        for (Cns cn : MTQ) {
+            if (!tag.equals(cn.mtg)) {
+                continue;
+            }
+            cn.mr = new int[]{rc == android.app.Activity.RESULT_OK ? 1 : 2, rc, ec};
+            RcsClient.p("constellation: mo sms " + tag + " for " + cn.t.msis + " got result code " + rc + ", error code " + ec);
+        }
     }
 
     /**
