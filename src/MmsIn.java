@@ -116,6 +116,14 @@ final class MmsIn {
         } catch (IOException | UnsupportedOperationException ex) {
             RcsClient.err("error reading the MMS carrier config of sub " + sb + ", location stays " + loc, ex);
         }
+        if (loc != null) {
+            String dp = dups(cx, loc);
+            if (!dp.isEmpty()) {
+                RcsClient.p("mms WAP push is a dup, rows " + dp + ", location " + loc + ", dropped " + pf);
+                MmsPduProvider.drop(pf);
+                return;
+            }
+        }
         PersistableBundle st = new PersistableBundle();
         st.putString(TK, tk);
         st.putInt(SUB, sb);
@@ -244,6 +252,7 @@ final class MmsIn {
         nrsp(cx, st, 0x81);
         try {
             m4.sbi = sb;
+            m4.cl = st.getString(LOC);
             if (m4.dt == 0) m4.dt = System.currentTimeMillis() / 1000L;
             Set<String> pe = peers(cx, m4, sb);
             long th = Telephony.Threads.getOrCreateThreadId(cx, pe);
@@ -471,6 +480,30 @@ final class MmsIn {
         int n4 = cx.getContentResolver().update(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, row),
                 cv, null, null);
         RcsClient.p("mms row " + row + " " + col + " 0x" + Integer.toHexString(v) + ", " + n4 + " row(s)");
+    }
+
+    /**
+     * Finds MMS rows from the last week that already carry a content location (a repeat WAP push).
+     *
+     * @param cx  app context
+     * @param loc the content location
+     * @return up to 32 matching row ids joined w/ commas, empty when none match / the query fails
+     */
+    private static String dups(Context cx, String loc) {
+        long nw = System.currentTimeMillis() / 1000L;
+        StringBuilder ids = new StringBuilder();
+        try (Cursor c4 = cx.getContentResolver().query(Telephony.Mms.CONTENT_URI, new String[]{"_id"},
+                "((m_type<>?) OR (exp>?)) AND (date>?) AND (date<?) AND (ct_l=?)",
+                new String[]{"130", Long.toString(nw), Long.toString(nw - 604800L), Long.toString(nw + 604800L), loc},
+                null)) {
+            for (int n4 = 0; c4 != null && n4 < 32 && c4.moveToNext(); n4++) {
+                if (ids.length() > 0) ids.append(',');
+                ids.append(c4.getLong(0));
+            }
+        } catch (android.database.sqlite.SQLiteException | IllegalArgumentException ex) {
+            RcsClient.err("error querying MMS rows for location " + loc + ", push counts as new", ex);
+        }
+        return ids.toString();
     }
 
     /**
