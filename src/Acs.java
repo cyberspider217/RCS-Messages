@@ -417,9 +417,11 @@ final class Acs {
             hd4.put("gmscore_instance_id_token", strGid);
             RcsClient.p("rcc.14: gmscore_instance_id_token header attached, " + strGid.length() + " chars");
         }
-        if (this.upi) {
-            hd4.put("supported_provisioning_types", RcsClient.SPT);
-            RcsClient.p("rcc.14: supported_provisioning_types header = \"" + RcsClient.SPT + "\"");
+        if (this.rung != TTK && "0".equals(this.st)) {
+            String sp4 = this.mc.spt == null ? RcsClient.SPT : this.mc.spt;
+            opt(hd4, "supported_provisioning_types", sp4);
+            RcsClient.p("rcc.14: supported_provisioning_types " + (sp4.isEmpty() ? "left out, the value is empty" : "\"" + sp4 + "\"")
+                    + ", from " + (this.mc.spt == null ? "the spt arg, no upi policy answer (type 3)" : "the upi policy answer (type 3)"));
         }
         String tik = tik();
         if (tik != null) {

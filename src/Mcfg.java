@@ -37,13 +37,16 @@ final class Mcfg {
     final String rvr;
     final boolean tg;
     final int smp;
+    final String spt;
 
     /**
      * Reads the flags out of a serialized onboarding flags message (ggeh).
      * @param b4 the message bytes
+     * @param up the supported provisioning types from the upi policy answer (ggej), or null when there's no answer
      * @throws IOException when the message doesn't parse
      */
-    private Mcfg(byte[] b4) throws IOException {
+    private Mcfg(byte[] b4, String up) throws IOException {
+        this.spt = up;
         String a4 = "", f4 = "", e4 = "", r4 = "", v4 = "";
         boolean t4 = false, k4 = false, g4 = false;
         int u4 = 0, s7 = b4.length == 0 ? -1 : 0;
@@ -116,18 +119,25 @@ final class Mcfg {
         String ck = "mcfg:" + t4.mnc + ":" + cid;
         SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
         String old = Cid.nz(sp.getString(ck, ""));
+        String uk = "mcfg_u:" + ck.substring(5);
         long nw = System.currentTimeMillis() / 1000L;
         byte[] b4;
+        String u4;
         if (!old.isEmpty() && SEEN.contains(ck) && nw - sp.getLong("mcfg_t:" + ck.substring(5), 0L) < TTL) {
             b4 = Base64.decode(old, Base64.NO_WRAP);
+            u4 = sp.getString(uk, null);
         } else {
             try {
-                b4 = ask(t4, cid, Cid.nz(tm.getSimOperatorName()));
-                sp.edit().putString(ck, Base64.encodeToString(b4, Base64.NO_WRAP))
-                        .putLong("mcfg_t:" + ck.substring(5), nw).commit();
+                byte[][] a5 = ask(t4, cid, Cid.nz(tm.getSimOperatorName()));
+                b4 = a5[0];
+                u4 = a5[1] == null ? null : new String(a5[1], StandardCharsets.UTF_8);
+                SharedPreferences.Editor ed = sp.edit().putString(ck, Base64.encodeToString(b4, Base64.NO_WRAP))
+                        .putLong("mcfg_t:" + ck.substring(5), nw);
+                (u4 == null ? ed.remove(uk) : ed.putString(uk, u4)).commit();
                 SEEN.add(ck);
                 Tgm.dmp("mcfg-" + t4.mnc + "-" + cid + ".txt", txt(b4).getBytes(StandardCharsets.UTF_8));
-                RcsClient.p("mcfg: " + ck + " refreshed, " + b4.length + " bytes\n" + txt(b4));
+                RcsClient.p("mcfg: " + ck + " refreshed, " + b4.length + " bytes\n" + txt(b4)
+                        + "upi policy: " + (u4 == null ? "no answer" : "supported_provisioning_types \"" + u4 + "\""));
             } catch (IOException e5) {
                 if (old.isEmpty()) {
                     throw new IOException("error reading carrier settings for " + t4.mnc + ": " + e5, e5);
@@ -135,9 +145,10 @@ final class Mcfg {
                 RcsClient.err("mcfg: " + ck + " refresh failed, using the cached copy", e5);
                 SEEN.add(ck);
                 b4 = Base64.decode(old, Base64.NO_WRAP);
+                u4 = sp.getString(uk, null);
             }
         }
-        Mcfg m4 = new Mcfg(b4);
+        Mcfg m4 = new Mcfg(b4, u4);
         String fk = Tel.ICCN + t4.msis;
         if (!m4.ts43 && !t4.msis.isEmpty() && sp.contains(fk)) {
             sp.edit().remove(fk).commit();
@@ -145,7 +156,8 @@ final class Mcfg {
         }
         RcsClient.p("mcfg: " + ck + " acs_url \"" + m4.acs + "\", mcc_acs_url_format \"" + m4.fmt
                 + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", entitlement_version \"" + m4.ev + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)")
-                + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off") + ", sms_port " + m4.smp);
+                + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off") + ", sms_port " + m4.smp
+                + ", supported_provisioning_types " + (m4.spt == null ? "none (no upi policy answer)" : "\"" + m4.spt + "\""));
         return m4;
     }
 
@@ -182,14 +194,14 @@ final class Mcfg {
     }
 
     /**
-     * Posts GetConfiguration for the RCS onboarding flags of a SIM.
+     * Posts GetConfiguration for the RCS onboarding flags and the upi policy of a SIM.
      * @param t4  the line
      * @param cid the carrier id
      * @param opn the SIM operator name
-     * @return the serialized onboarding flags, empty when the server sent none
+     * @return the serialized onboarding flags (empty when the server sent none), then the upi policy supported_provisioning_types (null when the answer has no upi policy entry)
      * @throws IOException when the call fails / the answer doesn't parse
      */
-    static byte[] ask(Tel t4, int cid, String opn) throws IOException {
+    static byte[][] ask(Tel t4, int cid, String opn) throws IOException {
         Pbw sim = new Pbw();
         sim.str(1, t4.mnc.substring(0, 3));
         sim.str(2, t4.mnc.substring(3));
@@ -210,12 +222,19 @@ final class Mcfg {
         one.sub(3, dev);
         one.sub(4, sim);
         one.sub(6, app);
+        Pbw two = new Pbw();
+        two.str(1, "1");
+        two.num(2, 3);
+        two.sub(3, dev);
+        two.sub(4, sim);
+        two.sub(6, app);
         Pbw hd4 = new Pbw();
         hd4.str(1, UUID.randomUUID().toString());
         hd4.num(2, 0);
         Pbw rq = new Pbw();
         rq.sub(1, hd4);
         rq.sub(2, one);
+        rq.sub(2, two);
         LinkedHashMap<String, String> hd = new LinkedHashMap<>();
         hd.put("X-Goog-Api-Key", KEY);
         hd.put("X-Android-Package", Tgm.PKG);
@@ -226,22 +245,39 @@ final class Mcfg {
         Http.Rsp r4 = H2.post("https://" + HOST + "/" + SVC + "/GetConfiguration", hd, Tgm.fr5(rq.out()),
                 "application/grpc", RcsClient.RUA, new Http().tmo);
         byte[] b4 = Tgm.pay(r4, "GetConfiguration");
+        byte[] g4 = null, u4 = null;
         Pbr p5 = new Pbr(b4);
         while (p5.more()) {
             p5.next();
-            if (p5.fld == 1 && p5.wt == 2) {
-                Pbr p6 = new Pbr(p5.blob());
-                while (p6.more()) {
-                    p6.next();
-                    if (p6.fld == 3 && p6.wt == 2) return p6.blob();
-                    p6.skip();
-                }
-            } else {
+            if (p5.fld != 1 || p5.wt != 2) {
                 p5.skip();
+                continue;
+            }
+            Pbr p6 = new Pbr(p5.blob());
+            String id = "";
+            byte[] f3 = null, f5 = null;
+            while (p6.more()) {
+                p6.next();
+                if (p6.wt == 2 && p6.fld == 1) id = new String(p6.blob(), StandardCharsets.UTF_8);
+                else if (p6.wt == 2 && p6.fld == 3) f3 = p6.blob();
+                else if (p6.wt == 2 && p6.fld == 5) f5 = p6.blob();
+                else p6.skip();
+            }
+            if (g4 == null) g4 = f3;
+            if ("1".equals(id)) {
+                u4 = new byte[0];
+                Pbr p7 = new Pbr(f5 == null ? new byte[0] : f5);
+                while (p7.more()) {
+                    p7.next();
+                    if (p7.wt == 2 && p7.fld == 1) u4 = p7.blob();
+                    else p7.skip();
+                }
             }
         }
-        RcsClient.p("mcfg: the answer for " + t4.mnc + " carries no onboarding flags, " + b4.length + " bytes");
-        return new byte[0];
+        if (g4 == null) {
+            RcsClient.p("mcfg: the answer for " + t4.mnc + " carries no onboarding flags, " + b4.length + " bytes");
+        }
+        return new byte[][]{g4 == null ? new byte[0] : g4, u4};
     }
 
     /**
