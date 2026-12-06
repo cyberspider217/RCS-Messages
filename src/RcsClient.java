@@ -669,6 +669,9 @@ public class RcsClient {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
         String tk = "acs_try:" + t4.msis;
         String nk = "acs_n:" + t4.msis;
+        String wk = "acs_why:" + t4.msis;
+        String lc = sp.getString(wk, "");
+        String le = lc.isEmpty() ? "" : ", last error: " + lc;
         long nw = System.currentTimeMillis() / 1000L;
         long lt = sp.getLong(tk, 0L);
         int n = sp.getInt(nk, 0);
@@ -682,12 +685,12 @@ public class RcsClient {
             CharSequence cn = cx.getSystemService(android.telephony.TelephonyManager.class)
                     .createForSubscriptionId(t4.sid).getSimCarrierIdName();
             throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the server retry-after, carrier \""
-                    + (cn == null ? "" : cn) + "\", next try in " + rw + " s", null);
+                    + (cn == null ? "" : cn) + "\", next try in " + rw + " s" + le, null);
         }
         long at = n == 0 ? 0L : lt + abo(n);
         boolean fr = Cns.FRC.contains(t4.msis);
         if (nw < at && !fr) {
-            throw new AcsFail("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s", null);
+            throw new AcsFail("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s" + le, null);
         }
         Mcfg m6 = Mcfg.get(cx, t4);
         Cfg c6;
@@ -704,10 +707,16 @@ public class RcsClient {
             if (net(e4)) {
                 throw e4;
             }
-            sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
+            sp.edit().putLong(tk, nw).putInt(nk, n + 1).putString(wk, String.valueOf(e4)).commit();
             throw new AcsFail("error running autoconfiguration for " + t4.msis + ": " + e4, e4);
         }
         if (c6 == null || pick(c6.pick(Cfg.AKEY), "").isEmpty()) {
+            java.util.ArrayList<String> s5 = Acs.STP.get();
+            String w5 = Acs.WHY.get();
+            String cs = !s5.isEmpty() ? String.join(", ", s5) : w5 == null ? "" : w5;
+            if (!cs.isEmpty()) {
+                sp.edit().putString(wk, cs).commit();
+            }
             Long ra = Acs.RA.get();
             if (ra == null) {
                 sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
@@ -716,7 +725,7 @@ public class RcsClient {
                 p("acs: " + t4.msis + " waits for the server retry-after, " + (ra - nw) + " s, the back-off stays at " + n);
             }
         } else {
-            sp.edit().remove(tk).remove(nk).commit();
+            sp.edit().remove(tk).remove(nk).remove(wk).commit();
         }
         return c6;
     }
@@ -3385,7 +3394,7 @@ public class RcsClient {
                 android.content.SharedPreferences.Editor e5 = sp.edit();
                 for (String k5 : new String[]{"acs_tok_", "acs_ver_", "acs_proof_", "acs_val_", "acs_upd_"}) e5.remove(k5 + t4.msis);
                 e5.remove(Acs.rky(t4.msis));
-                e5.remove("acs_try:" + t4.msis).remove("acs_n:" + t4.msis).commit();
+                e5.remove("acs_try:" + t4.msis).remove("acs_n:" + t4.msis).remove("acs_why:" + t4.msis).commit();
                 return "RCS config dropped for " + t4.msis;
             }
             if ("cnsclr".equals(a4)) {

@@ -2582,7 +2582,7 @@ final class Tgm {
     private static final java.util.regex.Pattern TP = java.util.regex.Pattern.compile("TachyonError (\\d{1,9})");
     private static final java.util.regex.Pattern MP = java.util.regex.Pattern.compile("MlsError (\\d{1,9})");
     private static final java.util.regex.Pattern HP = java.util.regex.Pattern.compile("HTTP (\\d{1,9})");
-    private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration (?:failed \\d+ times for .*|for .* waits for the server retry-after), next try in (\\d+) s");
+    private static final java.util.regex.Pattern AP = java.util.regex.Pattern.compile("autoconfiguration (?:failed \\d+ times for .*?|for .*? waits for the server retry-after(?:, carrier \".*?\")?), next try in (\\d+) s(?:, last error: (.+))?", java.util.regex.Pattern.DOTALL);
     private static final java.util.regex.Pattern CP = java.util.regex.Pattern.compile("waits for the carrier retry-after on every step, carrier \"([^\"]*)\", next try in (\\d+) s");
     private static final java.util.regex.Pattern SP = java.util.regex.Pattern.compile("autoconfiguration returned none.*? \\[carrier \"([^\"]*)\", next try in (\\d+) s, steps: (.+)\\]$", java.util.regex.Pattern.DOTALL);
     private static final java.util.regex.Pattern NP = java.util.regex.Pattern.compile("autoconfiguration returned none \\((.+)\\)");
@@ -2829,7 +2829,7 @@ final class Tgm {
             fr = (c4.group(1).isEmpty() ? "The carrier" : c4.group(1)) + "'s setup server asked for a wait. Next try in "
                     + (m5 >= 60 ? m5 / 60 + " h " : "") + m5 % 60 + " min.";
         } else if (a4.find()) {
-            fr = "Setup retry in " + a4.group(1) + " s";
+            fr = "Setup retry in " + a4.group(1) + " s" + (a4.group(2) == null ? "" : ", last error: " + a4.group(2));
         } else if (SP.matcher(rw).find()) {
             java.util.regex.Matcher s4 = SP.matcher(rw);
             s4.find();
