@@ -7,6 +7,9 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.provider.Telephony;
 import android.telephony.SmsManager;
@@ -55,7 +58,7 @@ final class MmsOut {
             android.os.Bundle cfg = sm.getCarrierConfigValues();
             int lim = cfg == null ? 0 : cfg.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE,0);
             if (lim <= 0) throw new IOException("The carrier did not supply its MMS size limit.");
-            Mms.Pdu pdu = pdu(recipients, text, cx, attachment, lim);
+            Mms.Pdu pdu = pdu(recipients, text, cx, attachment, lim, cfg);
             pdu.sbi = line.sid;
             byte[] raw = Mms.enc(pdu);
             if (raw.length > lim) throw new IOException("MMS exceeds the carrier limit of " + lim + " bytes.");
@@ -95,28 +98,167 @@ final class MmsOut {
 
     /**
      * Builds a PDU from a readable attachment URI.
-     * @param rc  content resolver for the attachment
+     * @param cx  app context used to open the attachment
      * @param ur  attachment URI
      * @param lim the largest allowed size in bytes
+     * @param bud the image budget in bytes
+     * @param cfg the carrier MMS config
      * @return a file part with the URI media type, name and bytes
-     * @throws IOException when the resolver has no stream or a read fails
+     * @throws IOException when the resolver has no stream, a read fails, the file is too big / the image doesn't fit
      */
-    private static Mms.Pt part(ContentResolver rc, Uri ur, int lim) throws IOException {
+    private static Mms.Pt part(Context cx, Uri ur, int lim, int bud, android.os.Bundle cfg) throws IOException {
+        ContentResolver rc = cx.getContentResolver();
         String mt = rc.getType(ur);
         if (mt == null || mt.isEmpty()) mt = "application/octet-stream";
         String nm = ur.getLastPathSegment();
         if (nm == null || nm.isEmpty()) nm = "attachment";
+        if (mt.startsWith("image/") && !mt.equals("image/gif")) return imgp(cx, ur, mt, nm, bud, cfg);
+        byte[] b4 = rdup(rc, ur, lim);
+        if (b4 == null) throw new IOException("File exceeds the carrier limit of " + lim + " bytes.");
+        return Mms.fil(mt, nm, b4, 1);
+    }
+
+    /**
+     * Reads a URI into memory up to a cap.
+     * @param rc  content resolver
+     * @param ur  the URI
+     * @param cap the largest size in bytes
+     * @return the bytes, or null when the stream runs past {@code cap}
+     * @throws IOException when the resolver has no stream or a read fails
+     */
+    private static byte[] rdup(ContentResolver rc, Uri ur, int cap) throws IOException {
         try (InputStream is = rc.openInputStream(ur);
                 ByteArrayOutputStream os = new ByteArrayOutputStream()) {
             if (is == null) throw new IOException("no input stream for " + ur);
             byte[] buf = new byte[8192];
             int n;
             while ((n = is.read(buf)) != -1) {
-                if (n > lim - os.size()) throw new IOException("File exceeds the carrier limit of " + lim + " bytes.");
+                if (n > cap - os.size()) return null;
                 os.write(buf, 0, n);
             }
-            return Mms.fil(mt, nm, os.toByteArray(), 1);
+            return os.toByteArray();
         }
+    }
+
+    /**
+     * Re-encodes an image so it fits the MMS budget.
+     * @param cx  app context
+     * @param ur  the image URI
+     * @param mt  the image media type
+     * @param nm  the file name
+     * @param bud the image budget in bytes
+     * @param cfg the carrier MMS config
+     * @return a file part w/ the image bytes
+     * @throws IOException when the image doesn't decode / encode, or no size fits the budget
+     */
+    private static Mms.Pt imgp(Context cx, Uri ur, String mt, String nm, int bud, android.os.Bundle cfg)
+            throws IOException {
+        boolean png = mt.equals("image/png");
+        byte[] raw = rdup(cx.getContentResolver(), ur, bud);
+        int ib = raw == null ? bud : Math.min(bud, Math.max(4096, raw.length));
+        if (png && raw != null) {
+            BitmapFactory.Options op = new BitmapFactory.Options();
+            op.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(raw, 0, raw.length, op);
+            int wl = cfg.getInt(SmsManager.MMS_CONFIG_MAX_IMAGE_WIDTH, 640);
+            int hl = cfg.getInt(SmsManager.MMS_CONFIG_MAX_IMAGE_HEIGHT, 480);
+            boolean sw = (op.outHeight > op.outWidth) != (hl > wl);
+            if (op.outWidth > 0 && op.outWidth <= (sw ? hl : wl) && op.outHeight <= (sw ? wl : hl)) {
+                RcsClient.p("mms image " + nm + " already sized, " + op.outWidth + "x" + op.outHeight + ", "
+                        + raw.length + " bytes");
+                return Mms.fil(mt, nm, raw, 1);
+            }
+        }
+        boolean big = ib > 10000000;
+        int[] dm = new int[2];
+        Bitmap.CompressFormat fm = png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
+        int q4 = big ? 100 : 90;
+        Bitmap bm;
+        byte[] out;
+        try {
+            bm = bdec(cx, ur, big ? 8192 : 2048, dm);
+            out = benc(bm, fm, q4);
+        } catch (OutOfMemoryError er) {
+            throw new IOException("error resizing image " + nm + ": " + er, er);
+        }
+        RcsClient.p("mms image " + nm + " " + mt + " " + dm[0] + "x" + dm[1] + " scaled to " + bm.getWidth() + "x"
+                + bm.getHeight() + ", " + fm + " q" + q4 + ", " + out.length + " bytes, budget " + ib);
+        if (out.length > ib) {
+            fm = Bitmap.CompressFormat.JPEG;
+            q4 = 69;
+            int lg = Math.max(bm.getWidth(), bm.getHeight()), sh = Math.min(bm.getWidth(), bm.getHeight());
+            while (true) {
+                try {
+                    bm = bdec(cx, ur, lg, dm);
+                    out = benc(bm, fm, q4);
+                    RcsClient.p("mms image " + nm + " scaled to " + bm.getWidth() + "x" + bm.getHeight() + ", q" + q4
+                            + ", " + out.length + " bytes");
+                } catch (OutOfMemoryError er) {
+                    RcsClient.err("mms image " + nm + " ran out of memory at a long side of " + lg + " px", er);
+                }
+                if (out.length <= ib) break;
+                lg = (int) (lg * 0.7071067811865476);
+                sh = (int) (sh * 0.7071067811865476);
+                if (sh < 32) throw new IOException("error resizing image " + nm + ": no size fits " + ib + " bytes");
+            }
+            int lo = 69, hi = 101;
+            try {
+                while (hi - lo > 1) {
+                    int md = (lo + hi) >> 1;
+                    byte[] b4 = benc(bm, fm, md);
+                    RcsClient.p("mms image " + nm + " q" + md + ", " + b4.length + " bytes");
+                    if (b4.length > ib) {
+                        hi = md;
+                    } else {
+                        lo = md;
+                        q4 = md;
+                        out = b4;
+                        if (b4.length >= 0.95 * ib) break;
+                    }
+                }
+            } catch (OutOfMemoryError er) {
+                RcsClient.err("mms image " + nm + " ran out of memory in the quality search, q" + q4 + " stays", er);
+            }
+        }
+        boolean jp = fm == Bitmap.CompressFormat.JPEG;
+        int dt = nm.lastIndexOf('.');
+        String n2 = jp ? (dt > 0 ? nm.substring(0, dt) : nm) + ".jpg" : nm;
+        RcsClient.p("mms image " + n2 + " out, " + bm.getWidth() + "x" + bm.getHeight() + ", " + fm + " q" + q4 + ", "
+                + out.length + " bytes, budget " + ib);
+        return Mms.fil(jp ? "image/jpeg" : "image/png", n2, out, 1);
+    }
+
+    /**
+     * Decodes an image to a software bitmap w/ its long side at most {@code max} px (EXIF orientation applied).
+     * @param cx  app context
+     * @param ur  the image URI
+     * @param max the longest side, in px
+     * @param dm  gets the full image width and height
+     * @return the bitmap
+     * @throws IOException when the image doesn't decode
+     */
+    private static Bitmap bdec(Context cx, Uri ur, int max, int[] dm) throws IOException {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(cx.getContentResolver(), ur), (dc, inf, src) -> {
+            dm[0] = inf.getSize().getWidth();
+            dm[1] = inf.getSize().getHeight();
+            dc.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            int lg = Math.max(dm[0], dm[1]);
+            if (lg > max) dc.setTargetSize(Math.max(1, dm[0] * max / lg), Math.max(1, dm[1] * max / lg));
+        });
+    }
+
+    /**
+     * Compresses a bitmap.
+     * @param bm the bitmap
+     * @param fm the format
+     * @param q  the quality, 0 to 100
+     * @return the encoded bytes
+     * @throws IOException when the encoder fails
+     */
+    private static byte[] benc(Bitmap bm, Bitmap.CompressFormat fm, int q) throws IOException {
+        ByteArrayOutputStream os = new ByteArrayOutputStream();
+        if (!bm.compress(fm, q, os)) throw new IOException("error encoding image as " + fm);
+        return os.toByteArray();
     }
 
     /**
@@ -145,13 +287,18 @@ final class MmsOut {
      * @param cx         app context used to open the attachment URI
      * @param attachment readable content URI string, or null
      * @param lim        the largest allowed size in bytes
+     * @param cfg        the carrier MMS config
      * @return the send request
      * @throws IOException when the message has no content or a file cannot be read
      */
-    private static Mms.Pdu pdu(String[] recipients, String text, Context cx, String attachment, int lim)
-            throws IOException {
+    private static Mms.Pdu pdu(String[] recipients, String text, Context cx, String attachment, int lim,
+            android.os.Bundle cfg) throws IOException {
         Mms.Pdu pdu = base(recipients, text);
-        if (attachment != null) pdu.ps.add(part(cx.getContentResolver(), Uri.parse(attachment), lim));
+        if (attachment != null) {
+            int bud = lim - 2048;
+            for (Mms.Pt pt : pdu.ps) bud -= pt.d.length;
+            pdu.ps.add(part(cx, Uri.parse(attachment), lim, bud, cfg));
+        }
         if (pdu.ps.isEmpty()) throw new IOException("MMS needs text or an attachment");
         return pdu;
     }
