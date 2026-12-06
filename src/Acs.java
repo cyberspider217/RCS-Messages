@@ -527,13 +527,13 @@ final class Acs {
         }
         Cfg cfgXml = strText.trim().startsWith("<") ? Cfg.xml(strText) : Cfg.json(strText);
         String strPick = cfgXml.pick(Cfg.VKEY);
-        boolean rq = "0".equals(this.st);
-        boolean pos = rq && strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-';
+        boolean st0 = "0".equals(this.st);
+        boolean pos = st0 && strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-';
         if (pos) {
             Tgm.dmp("cfg.xml", strText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         boolean e5 = end(cfgXml);
-        if (pos || (rq && e5)) {
+        if (pos || (st0 && e5)) {
             sav(cfgXml);
         }
         String strPick2 = cfgXml.pick(Cfg.WKEY);
@@ -805,15 +805,32 @@ final class Acs {
         if (k5 != null && !k5.isEmpty()) {
             this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_kdh"), k5).commit();
         }
+        int w5 = RcsClient.pi(cfg.pick(Cfg.WKEY), 0);
+        SharedPreferences.Editor e6 = this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_val"), String.valueOf(w5))
+                .putLong(pky("acs_upd"), System.currentTimeMillis() / 1000L);
+        String a5 = cfg.pick(Cfg.AKEY);
+        boolean vs = false, ap = false;
+        for (String k6 : cfg.m.keySet()) {
+            vs |= k6.regionMatches(true, 0, "VERS/", 0, 5);
+            ap |= k6.regionMatches(true, 0, "APPLICATION/", 0, 12);
+        }
+        if (vs && !ap) {
+            RcsClient.p("acs: partial configuration, validity " + w5 + " s, kept the stored acs rcs token");
+        } else if (a5 != null && !a5.isEmpty()) {
+            e6.putString(pky("acs_atk"), a5);
+            RcsClient.p("acs: stored the acs rcs token, " + a5.length() + " chars, validity " + w5 + " s");
+        } else {
+            e6.remove(pky("acs_atk"));
+            RcsClient.p("acs: full configuration w/o an acs rcs token, validity " + w5 + " s, dropped the stored one");
+        }
+        e6.commit();
         String t4 = cfg.pick(Cfg.TKEY);
         String v4 = cfg.pick(Cfg.VKEY);
         boolean tk = t4 != null && !t4.isEmpty();
         if (v4 == null || v4.isEmpty() || (!tk && !end(cfg))) {
             return;
         }
-        String w5 = Cid.nz(cfg.pick(Cfg.WKEY)).trim();
-        SharedPreferences.Editor e4 = this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_ver"), v4)
-                .putString(pky("acs_val"), w5).putLong(pky("acs_upd"), System.currentTimeMillis() / 1000L);
+        SharedPreferences.Editor e4 = this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_ver"), v4);
         if (tk) {
             e4.putString(pky("acs_tok"), t4);
         }
@@ -854,6 +871,28 @@ final class Acs {
      */
     String pky(String n4) {
         return n4 + "_" + this.t.msis;
+    }
+
+    /**
+     * Reads the stored acs rcs token of a line, like Bugle's getRcsTachyonAuthToken (bs6/dgjr.smali).
+     * @param sp the stored values
+     * @param ms the line in E.164
+     * @return the token, or an empty string when none is stored
+     */
+    static String atk(SharedPreferences sp, String ms) {
+        return sp.getString("acs_atk_" + ms, "");
+    }
+
+    /**
+     * Gives the time left before the stored config of a line needs a refresh, like Bugle's {@code Configuration.f()}.
+     * @param sp the stored values
+     * @param ms the line in E.164
+     * @return the seconds left, 0 when the refresh is due
+     */
+    static long left(SharedPreferences sp, String ms) {
+        long v4 = RcsClient.pl(sp.getString("acs_val_" + ms, "").trim(), 0L);
+        long m4 = v4 > 25200 ? Math.max(v4 / 10, 25200) : v4 / 10;
+        return Math.max(0L, v4 - m4 - (System.currentTimeMillis() / 1000L - sp.getLong("acs_upd_" + ms, 0L)));
     }
 
     /**

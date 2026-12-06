@@ -464,7 +464,7 @@ public final class RcsKeep {
             RcsClient.p("keep: " + ms + " SIM change check skipped, no IMSI / ICCID readable");
         }
         if (ci || cc) {
-            for (String k4 : new String[] {"acs_tok_", "acs_ver_", "acs_proof_", "acs_imh_", "acs_kdh_", "acs_fts_", "acs_val_", "acs_upd_",
+            for (String k4 : new String[] {"acs_tok_", "acs_ver_", "acs_proof_", "acs_imh_", "acs_kdh_", "acs_fts_", "acs_val_", "acs_upd_", "acs_atk_",
                     "acs_try:", "acs_n:", "acs_why:", "cns_tok:", "cns_exp:", "cns_wt:", "vimsi:", "vmsis:", "vsid:"}) {
                 ed.remove(k4 + ms);
             }
@@ -738,7 +738,7 @@ public final class RcsKeep {
             RcsClient.p("rcs off: " + ms + " stored validity 0, sending rcs_state -4");
             synchronized (RcsClient.class) {
                 Mcfg m4 = Mcfg.get(ap, t4);
-                RcsClient.p("rcs off: " + ms + " " + new Acs(new Http(), t4, m4.host(t4), ap, null, m4).off("-4"));
+                RcsClient.p("rcs off: " + ms + " " + new Acs(new Http(), t4, m4.aurl(t4), ap, null, m4).off("-4"));
             }
         } catch (IOException | RuntimeException e4) {
             RcsClient.err("sending the rcs off request for " + ms, e4);

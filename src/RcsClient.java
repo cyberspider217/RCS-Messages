@@ -307,7 +307,7 @@ public class RcsClient {
             android.content.SharedPreferences.Editor ed4 = sp4.edit();
             int nk4 = 0;
             for (String k4 : sp4.getAll().keySet()) {
-                if (k4.startsWith("acs_tok") || k4.startsWith("acs_ver") || k4.startsWith("acs_proof")
+                if (k4.startsWith("acs_tok") || k4.startsWith("acs_ver") || k4.startsWith("acs_proof") || k4.startsWith("acs_atk")
                         || k4.startsWith("acs_val") || k4.startsWith("acs_upd")) {
                     ed4.remove(k4);
                     nk4++;
@@ -591,6 +591,7 @@ public class RcsClient {
      * Field 26 carries the ACS RCS token for Id app Bugle, Id app RCS sends none (the server answers gRPC 7 when it's there). An answer with field 2 false
      * holds a token that just Verify takes, so it goes to the pending key and the stored
      * registration stays as it is.
+     * The ACS RCS token comes from the stored config while it's still valid, like Bugle's getRcsTachyonAuthToken, and from a new config pass after that.
      * @param cx the app context
      * @param g4 the client with the stored signing key
      * @param t4 the selected line
@@ -598,8 +599,32 @@ public class RcsClient {
      * @throws IOException when the acs token, attestation, transport or answer checks fail, leaving the cached registration unchanged
      */
     static byte[] rnw(Context cx, Tgm g4, Tel t4) throws IOException {
-        Cfg c6 = pacs(cx, t4);
-        String a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
+        android.content.SharedPreferences sq = cx.getSharedPreferences(Cid.PRF, 0);
+        String sa = Acs.atk(sq, t4.msis);
+        long lf = Acs.left(sq, t4.msis);
+        String a6;
+        if (!sa.isEmpty() && lf > 0) {
+            p("register: " + t4.msis + " reuses the stored acs rcs token, the config refresh is due in " + lf + " s");
+            a6 = sa;
+        } else {
+            Cfg c6;
+            try {
+                c6 = pacs(cx, t4);
+            } catch (IOException e4) {
+                if (Acs.atk(sq, t4.msis).isEmpty()) {
+                    throw e4;
+                }
+                err("register: " + t4.msis + " config refresh, using the stored acs rcs token like Bugle", e4);
+                c6 = null;
+            }
+            a6 = c6 == null ? "" : pick(c6.pick(Cfg.AKEY), "");
+            if (a6.isEmpty()) {
+                a6 = Acs.atk(sq, t4.msis);
+                if (!a6.isEmpty()) {
+                    p("register: " + t4.msis + " got no new acs rcs token, using the stored one, " + a6.length() + " chars");
+                }
+            }
+        }
         if (a6.isEmpty()) {
             String w4 = Acs.WHY.get();
             java.util.ArrayList<String> st = Acs.STP.get();
@@ -3437,7 +3462,7 @@ public class RcsClient {
             }
             if ("acsclr".equals(a4)) {
                 android.content.SharedPreferences.Editor e5 = sp.edit();
-                for (String k5 : new String[]{"acs_tok_", "acs_ver_", "acs_proof_", "acs_val_", "acs_upd_"}) e5.remove(k5 + t4.msis);
+                for (String k5 : new String[]{"acs_tok_", "acs_ver_", "acs_proof_", "acs_atk_", "acs_val_", "acs_upd_"}) e5.remove(k5 + t4.msis);
                 e5.remove(Acs.rky(t4.msis));
                 e5.remove("acs_try:" + t4.msis).remove("acs_n:" + t4.msis).remove("acs_why:" + t4.msis).commit();
                 return "RCS config dropped for " + t4.msis;
