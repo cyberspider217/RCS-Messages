@@ -233,7 +233,7 @@ final class Acs {
             return null;
         }
         Cfg cfgSeen = rfr(str, z);
-        if (cfgSeen != null && full(cfgSeen)) {
+        if (cfgSeen != null && (full(cfgSeen) || end(cfgSeen))) {
             return cfgSeen;
         }
         if (this.hlt || wts("the rung walk")) {
@@ -293,6 +293,9 @@ final class Acs {
                 }
                 return cfg;
             }
+            if (end(cfg)) {
+                return cfg;
+            }
             RcsClient.p("rcc.14: rung " + RUNG[n4] + " carried no configuration, climbing");
         }
         return cfgSeen;
@@ -324,7 +327,7 @@ final class Acs {
             RcsClient.p("rcc.14: rung refresh answered version " + c4.pick(Cfg.VKEY));
             return c4;
         }
-        if (!halt(REFR)) {
+        if (!halt(REFR) && (c4 == null || !end(c4))) {
             RcsClient.p("rcc.14: rung refresh carried no configuration, climbing");
         }
         return c4;
@@ -368,6 +371,17 @@ final class Acs {
     static boolean full(Cfg cfg) {
         String v4 = cfg.pick(Cfg.VKEY);
         return v4 != null && !v4.isEmpty() && !"0".equals(v4) && v4.charAt(0) != '-' && cfg.m.size() > 2;
+    }
+
+    /**
+     * Checks whether a configuration ends the pass, like Bugle's ProcessConfigurationState.
+     * @param cfg the configuration to check
+     * @return true when the version is 0 or below / the server named an {@code InvalidConfigReason}
+     */
+    static boolean end(Cfg cfg) {
+        String v4 = cfg.pick(Cfg.VKEY);
+        String r4 = cfg.pick(new String[]{"InvalidConfigReason"});
+        return (v4 != null && ("0".equals(v4) || v4.startsWith("-"))) || (r4 != null && !r4.isEmpty());
     }
 
     /**
@@ -513,8 +527,13 @@ final class Acs {
         }
         Cfg cfgXml = strText.trim().startsWith("<") ? Cfg.xml(strText) : Cfg.json(strText);
         String strPick = cfgXml.pick(Cfg.VKEY);
-        if ("0".equals(this.st) && strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-') {
+        boolean rq = "0".equals(this.st);
+        boolean pos = rq && strPick != null && !strPick.isEmpty() && !"0".equals(strPick) && strPick.charAt(0) != '-';
+        if (pos) {
             Tgm.dmp("cfg.xml", strText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        boolean e5 = end(cfgXml);
+        if (pos || (rq && e5)) {
             sav(cfgXml);
         }
         String strPick2 = cfgXml.pick(Cfg.WKEY);
@@ -531,6 +550,13 @@ final class Acs {
         }
         if ("0".equals(strPick) && cfgXml.m.size() <= 2) {
             RcsClient.p("version 0 and nothing else: the server holds no configuration for this line, and asks for a retry in " + strPick2 + " seconds");
+        }
+        if (e5) {
+            if (strRsn == null || strRsn.isEmpty()) {
+                WHY.set("HTTP 200 at the final step: version " + strPick + ", validity " + strPick2);
+            }
+            RcsClient.p("rcc.14: rung " + this.rung + " answered version " + strPick + ", validity " + strPick2 + ", reason " + (strRsn == null ? "none" : strRsn)
+                    + ": Bugle stores this answer and ends the provisioning pass");
         }
         return cfgXml;
     }
@@ -781,14 +807,19 @@ final class Acs {
         }
         String t4 = cfg.pick(Cfg.TKEY);
         String v4 = cfg.pick(Cfg.VKEY);
-        if (t4 == null || t4.isEmpty() || v4 == null || v4.isEmpty()) {
+        boolean tk = t4 != null && !t4.isEmpty();
+        if (v4 == null || v4.isEmpty() || (!tk && !end(cfg))) {
             return;
         }
         String w5 = Cid.nz(cfg.pick(Cfg.WKEY)).trim();
-        this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_tok"), t4)
-                .putString(pky("acs_ver"), v4).putString(pky("acs_val"), w5)
-                .putLong(pky("acs_upd"), System.currentTimeMillis() / 1000L).commit();
-        RcsClient.p("acs: stored the provisioning token, " + t4.length() + " chars, version " + v4 + ", validity " + w5);
+        SharedPreferences.Editor e4 = this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_ver"), v4)
+                .putString(pky("acs_val"), w5).putLong(pky("acs_upd"), System.currentTimeMillis() / 1000L);
+        if (tk) {
+            e4.putString(pky("acs_tok"), t4);
+        }
+        e4.commit();
+        RcsClient.p(tk ? "acs: stored the provisioning token, " + t4.length() + " chars, version " + v4 + ", validity " + w5
+                : "acs: stored version " + v4 + ", validity " + w5 + ", the answer has no token, kept the stored one");
     }
 
     /**
@@ -924,7 +955,7 @@ final class Acs {
      */
     LinkedHashMap<String, String> pars(String str, boolean z) {
         LinkedHashMap<String, String> m4 = new LinkedHashMap<>();
-        m4.put("vers", this.rung == REFR ? this.rvr : "0");
+        m4.put("vers", this.rung == REFR && !this.rvr.startsWith("-") ? this.rvr : "0");
         m4.put("rcs_state", this.st);
         RcsClient.p("rcc.14: acs iid read " + (this.iid2 == null ? "null" : this.iid2.length() + " chars"));
         opt(m4, "instance_id_token", this.iid2);
