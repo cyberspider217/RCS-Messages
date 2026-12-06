@@ -40,6 +40,8 @@ final class Mcfg {
     final String spt;
     final boolean tos;
     final boolean iid;
+    final boolean dgx;
+    final int pii;
 
     /**
      * Reads the flags out of a serialized onboarding flags message (ggeh).
@@ -50,8 +52,8 @@ final class Mcfg {
     private Mcfg(byte[] b4, String up) throws IOException {
         this.spt = up;
         String a4 = "", f4 = "", e4 = "", r4 = "", v4 = "";
-        boolean t4 = false, k4 = false, g4 = false, o9 = false, b12 = false;
-        int u4 = 0, s7 = b4.length == 0 ? -1 : 0;
+        boolean t4 = false, k4 = false, g4 = false, o9 = false, b12 = false, x44 = false;
+        int u4 = 0, s7 = b4.length == 0 ? -1 : 0, p18 = 0;
         String pf4 = "", rv4 = "";
         Pbr p5 = new Pbr(b4);
         while (p5.more()) {
@@ -81,6 +83,10 @@ final class Mcfg {
                 o9 = p5.vi() != 0;
             } else if (p5.wt == 0 && p5.fld == 12) {
                 b12 = p5.vi() != 0;
+            } else if (p5.wt == 0 && p5.fld == 44) {
+                x44 = p5.vi() != 0;
+            } else if (p5.wt == 0 && p5.fld == 18) {
+                p18 = (int) p5.vi();
             } else {
                 p5.skip();
             }
@@ -99,6 +105,8 @@ final class Mcfg {
         this.smp = s7;
         this.tos = o9;
         this.iid = b12;
+        this.dgx = x44;
+        this.pii = p18;
     }
 
     /**
@@ -166,7 +174,8 @@ final class Mcfg {
                 + "\", is_ts43_supported " + m4.ts43 + ", ts43_ecs_url \"" + m4.es + "\", realm \"" + m4.rlm + "\", entitlement_version \"" + m4.ev + "\", upi_enabled_state " + m4.us + (m4.upi() ? " (upi on)" : " (upi off)")
                 + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off") + ", sms_port " + m4.smp
                 + ", supported_provisioning_types " + (m4.spt == null ? "none (no upi policy answer)" : "\"" + m4.spt + "\"")
-                + ", show_google_tos " + m4.tos + ", enable_instance_id_in_provisioning " + m4.iid);
+                + ", show_google_tos " + m4.tos + ", enable_instance_id_in_provisioning " + m4.iid
+                + ", enable_droidguard_with_http_get " + m4.dgx + ", pii format " + m4.pii);
         return m4;
     }
 

@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.UUID;
@@ -411,13 +412,14 @@ final class Acs {
             RcsClient.p("rcc.14: rcs_msisdn_token header attached, " + strTok.length() + " chars");
         }
         boolean gs4 = this.rung != 0 && this.rung != TTK && "0".equals(this.st);
+        String gid = "";
         if (!gs4 || !this.mc.tos || RcsClient.NOIID) {
             RcsClient.p("rcc.14: gmscore_instance_id_token left out, show_google_tos (field 9) " + this.mc.tos
                     + (RcsClient.NOIID ? ", noiid=1" : "") + (gs4 ? "" : "0".equals(this.st)
                     ? ", Bugle doesn't send it on the " + SN[this.rung] : ", Bugle doesn't send it w/ rcs_state " + this.st));
         } else {
-            String strGid = Cid.nz(new Cid(this.ctx).get("iid"));
-            if (strGid.isEmpty()) {
+            gid = Cid.nz(new Cid(this.ctx).get("iid"));
+            if (gid.isEmpty()) {
                 RcsClient.p("rcc.14: show_google_tos (field 9) true and no gmscore iid token stored, Bugle logs \"Failed to find GMSCore IID token when constructing HTTP request.\" and sends no request, the "
                         + SN[this.rung] + " sends none either");
                 this.cde = -1;
@@ -425,8 +427,8 @@ final class Acs {
                 WHY.set("the " + SN[this.rung] + " sent no request, show_google_tos (field 9) is true and there's no gmscore iid token");
                 return null;
             }
-            hd4.put("gmscore_instance_id_token", strGid);
-            RcsClient.p("rcc.14: gmscore_instance_id_token header attached, " + strGid.length() + " chars, show_google_tos (field 9) true");
+            hd4.put("gmscore_instance_id_token", gid);
+            RcsClient.p("rcc.14: gmscore_instance_id_token header attached, " + gid.length() + " chars, show_google_tos (field 9) true");
         }
         boolean cv4 = (this.rung == 1 || this.rung == 2) && this.mc.tos;
         if (cv4) {
@@ -454,6 +456,28 @@ final class Acs {
             hd4.put("Droid-Guard-Salt", this.sid);
             if (!RcsClient.CK.isEmpty()) {
                 hd4.put("Cookie", RcsClient.CK);
+            }
+        } else if (!z || !this.mc.dgx || this.rung > 2 && this.rung != REFR || !"0".equals(this.st)) {
+            RcsClient.p("rcc.14: Droid-Guard left out, enable_droidguard_with_http_get (field 44) " + this.mc.dgx + (z ? "" : ", dg=0")
+                    + (this.rung > 2 && this.rung != REFR ? ", Bugle doesn't send it on the " + SN[this.rung]
+                    : "0".equals(this.st) ? "" : ", Bugle doesn't send it w/ rcs_state " + this.st));
+        } else {
+            String sl4 = UUID.randomUUID().toString();
+            HashMap<String, String> m4 = dgm(sl4, gid);
+            RcsClient.p("rcc.14: Getting DroidGuard token from DroidguardManager, enable_droidguard_with_http_get (field 44) true, binding version 1, pii format (field 18) "
+                    + this.mc.pii + ", keys " + m4.keySet());
+            try {
+                String tk4 = Base64.encodeToString(new Dg(this.ctx).bind(m4).run(null, sl4, null, this.t), 11);
+                hd4.put("Droid-Guard", tk4);
+                hd4.put("Droid-Guard-Salt", sl4);
+                RcsClient.p("rcc.14: Droid-Guard header " + tk4.length() + " chars, Droid-Guard-Salt " + sl4);
+            } catch (IOException e4) {
+                RcsClient.p("rcc.14: Bugle logs \"Failed to get DroidGuard token\" and \"DroidGuard token request failed\" and sends no request, the "
+                        + SN[this.rung] + " sends none either: " + e4);
+                this.cde = -1;
+                STP.get().add(SN[this.rung] + " sent no request, error minting the Droid-Guard token: " + e4);
+                WHY.set("the " + SN[this.rung] + " sent no request, error minting the Droid-Guard token: " + e4);
+                return null;
             }
         }
         LinkedHashMap<String, String> hh4 = hd4;
@@ -1003,6 +1027,36 @@ final class Acs {
         if (str2 != null && !str2.isEmpty()) {
             linkedHashMap.put(str, str2);
         }
+    }
+
+    /**
+     * Builds the Bugle v1 content binding map for the current rung.
+     * @param sl4 the Droid-Guard salt
+     * @param gid the gmscore iid token the request carries, or an empty string
+     * @return the bindings
+     */
+    private HashMap<String, String> dgm(String sl4, String gid) {
+        HashMap<String, String> m4 = new HashMap<>();
+        m4.put("APP_NAME", Tgm.PKG);
+        String im = this.t.imsi;
+        int p4 = this.mc.pii;
+        im = p4 == 2 && !im.isEmpty() ? String.format(Locale.US, "%-15s", im.substring(0, Math.min(im.length(), 6))).replace(' ', '0')
+                : p4 == 3 || p4 == 4 ? im : "";
+        if (!im.isEmpty()) {
+            m4.put("IMSI", Dg.bind(im, sl4));
+        }
+        if ((this.rung == 2 || this.rung == REFR) && !this.t.msis.isEmpty()) {
+            m4.put("MSISDN", Dg.bind(this.t.msis, sl4));
+        }
+        if (!gid.isEmpty()) {
+            m4.put("GMSCORE_IID_TOKEN", Dg.bind(gid, sl4));
+        }
+        String ck = this.h.jar.get("JIBE_ACS_COOKIE");
+        if (ck != null && !ck.isEmpty()) {
+            m4.put("JIBE_ACS_COOKIE", Dg.bind(ck, sl4));
+        }
+        m4.put("PROVISIONING_SESSION_ID", Dg.bind(this.sid.isEmpty() ? "unknown" : this.sid, sl4));
+        return m4;
     }
 
     /**
