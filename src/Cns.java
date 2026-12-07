@@ -62,6 +62,12 @@ final class Cns {
     private String sid = UUID.randomUUID().toString();
     private final Srv sv;
     private final Tel t;
+    /** UPI policy id from the carrier's GetConfiguration answer, or null when the line runs no UPI. */
+    private String pol;
+    /** Carrier upi_enabled_state raw value. */
+    private int um;
+    /** Carrier show_google_tos flag (ggeh field 9). */
+    private boolean tos;
     /** Inbound SMS parts (sender, body) that came in during this run. */
     private final java.util.concurrent.LinkedBlockingQueue<String[]> mq = new java.util.concurrent.LinkedBlockingQueue<>();
     /** Inbound SMS parts this run pulled from {@code mq}. */
@@ -135,7 +141,17 @@ final class Cns {
      */
     private String rn(boolean fr) throws IOException {
         this.c.ready(this.h);
-        RcsClient.p("constellation: session " + this.sid);
+        Mcfg m4 = Mcfg.get(this.ctx, this.t);
+        this.pol = m4.upi() ? (m4.spt == null ? "upi-mvp" : m4.spt) : null;
+        this.um = m4.us;
+        this.tos = m4.tos;
+        RcsClient.p("constellation: upi_enabled_state raw " + this.um + ", show_google_tos " + this.tos + ", token route " + (this.pol == null ? "2 (GetVerifiedPhoneNumbers, no upi policy)" : "1 (Sync w/ the upi policy), route 2 is the fallback"));
+        if (this.pol != null) {
+            for (String[] p4 : prm()) {
+                RcsClient.p("constellation: rcs param " + p4[0] + " = " + p4[1]);
+            }
+        }
+        RcsClient.p("constellation: session " + this.sid + ", upi policy " + (this.pol == null ? "none" : "\"" + this.pol + "\""));
         boolean zChg = !RcsClient.VERIF && (fr || chg());
         if (!zChg) {
             String vs = this.c.get(ck("vsid"));
@@ -145,7 +161,10 @@ final class Cns {
             }
         }
         RcsClient.p("constellation: seeding " + (zChg ? "yes, the sim differs from the stored one" : "no, the stored verification matches this sim"));
-        byte[] bArrRec = rec(zChg);
+        if (this.pol != null) {
+            gst();
+        }
+        byte[] bArrRec = rec(zChg || this.pol != null);
         if (bArrRec == null && !zChg) {
             RcsClient.p("constellation: nothing pending and the stored verification matches this sim, getting the number token");
             String t4 = tok();
@@ -171,6 +190,13 @@ final class Cns {
         Pbw pbwFrag = null;
         String strLast = null;
         while (iRnd < ROUNDS) {
+            String p5 = ptok(bArrRec);
+            if (!p5.isEmpty()) {
+                RcsClient.p("constellation: token route 1 (Sync record id_token param, the GMS way) gave " + p5.length() + " chars");
+                mark();
+                stk(p5);
+                return p5;
+            }
             int iState = state(bArrRec);
             RcsClient.p("constellation: round " + iRnd + ", state " + iState);
             if (iState == SDONE) {
@@ -178,6 +204,7 @@ final class Cns {
             }
             if (iState != SPEND) {
                 this.ra = why(bArrRec);
+                RcsClient.p("constellation: token route 1 (Sync record id_token param) gave nothing at state " + iState + ", FALLBACK to route 2 (GetVerifiedPhoneNumbers, not the GMS way for UPI)");
                 String t5 = tok();
                 if (t5 != null) {
                     RcsClient.p("constellation: no challenge came, and the server already holds a verified number for this line");
@@ -255,6 +282,7 @@ final class Cns {
             throw new IOException("the record reads verified and carries no token, which is the one shape bodn.d refuses");
         }
         mark();
+        RcsClient.p("constellation: token route 1 (Sync record id_token param) gave nothing on the verified record, FALLBACK to route 2 (GetVerifiedPhoneNumbers, not the GMS way for UPI)");
         return tok();
     }
 
@@ -286,11 +314,17 @@ final class Cns {
     }
 
     /**
-     * Logs the answer from a GetConsent call.
+     * Sends a GetConsent call as the RCS client w/ the UPI policy (gms smali7/bsea.smali 13399-13649) and logs the answer.
      */
     void gst() {
         Pbw pbw = new Pbw();
-        pbw.sub(1, hveh(TAPI));
+        pbw.sub(4, hveh(TAPI));
+        for (String[] p4 : prm()) {
+            pbw.sub(5, kv(p4));
+        }
+        pbw.num(6, 2L);
+        pbw.sub(7, plc(false));
+        pbw.num(8, 1L);
         try {
             RcsClient.blk("getconsent answer, hex", Sip.hex(call(SVC, "GetConsent", pbw.out())));
         } catch (IOException e) {
@@ -985,8 +1019,105 @@ final class Cns {
         pbw6.sub(1, pbw4);
         pbw6.num(2, 1L);
         pbw6.sub(5, this.sv.bld());
+        if (this.pol != null) {
+            for (String[] p4 : prm()) {
+                pbw6.sub(6, kv(p4));
+            }
+        }
         pbw6.sub(TAPI, pbw5);
+        if (this.pol != null) {
+            pbw6.sub(8, plc(true));
+        }
         return pbw6.out();
+    }
+
+    /**
+     * Lists the RCS params Bugle hands GMS w/ a UPI verifyPhoneNumber call (bs7/elqt.smali 1840-1963), plus the calling_api GMS adds (gms smali7/bsef.smali 937-943).
+     * @return the key/value pairs
+     */
+    List<String[]> prm() {
+        List<String[]> l4 = new ArrayList<>();
+        l4.add(new String[]{"session_id", this.sid});
+        l4.add(new String[]{"required_consumer_consent", "RCS"});
+        if (this.um == 4 || (this.um == 3 && !this.tos)) {
+            l4.add(new String[]{"one_time_verification", "True"});
+        }
+        l4.add(new String[]{"consent_type", "RCS_DEFAULT_ON_LEGAL_FYI_IN_SETTINGS"});
+        if (this.um != 3) {
+            l4.add(new String[]{"IMSI", this.t.imsi});
+        }
+        l4.add(new String[]{"calling_api", "verifyPhoneNumber"});
+        return l4;
+    }
+
+    /**
+     * Builds a key/value param message (jtav).
+     * @param p4 the key and the value
+     * @return the message
+     */
+    static Pbw kv(String[] p4) {
+        Pbw pbw = new Pbw();
+        pbw.str(1, p4[0]);
+        pbw.str(2, p4[1]);
+        return pbw;
+    }
+
+    /**
+     * Builds the policy message (jtbp) GMS puts on a GetConsent and on the Sync record.
+     * @param fl true for the record form w/ the id token request and the IMSI request, false for the GetConsent form
+     * @return the message
+     */
+    Pbw plc(boolean fl) {
+        Pbw pbw = new Pbw();
+        pbw.str(1, this.pol);
+        if (fl) {
+            Pbw pbw2 = new Pbw();
+            pbw2.str(1, BCRT);
+            pbw2.str(2, Dg.hash(this.sid + "." + this.t.imsi));
+            pbw.sub(SDONE, pbw2);
+        }
+        pbw.str(4, "com.google.android.apps.messaging");
+        if (fl && this.um == 3) {
+            Pbw pbw3 = new Pbw();
+            pbw3.str(1, this.t.imsi);
+            pbw3.str(2, this.t.msis);
+            pbw.sub(5, pbw3);
+        }
+        return pbw;
+    }
+
+    /**
+     * Reads the id_token param from a record (gms smali7/bseo.smali 2022-2033).
+     * @param bArr the record
+     * @return the token, or an empty string when absent
+     * @throws IOException when the record doesn't parse
+     */
+    static String ptok(byte[] bArr) throws IOException {
+        Pbr pbr = new Pbr(bArr);
+        while (pbr.more()) {
+            pbr.next();
+            if (pbr.fld == 6 && pbr.wt == 2) {
+                Pbr pbr2 = new Pbr(pbr.blob());
+                String k4 = "";
+                String v4 = "";
+                while (pbr2.more()) {
+                    pbr2.next();
+                    if (pbr2.fld == 1 && pbr2.wt == 2) {
+                        k4 = new String(pbr2.blob(), StandardCharsets.UTF_8);
+                    } else if (pbr2.fld == 2 && pbr2.wt == 2) {
+                        v4 = new String(pbr2.blob(), StandardCharsets.UTF_8);
+                    } else {
+                        pbr2.skip();
+                    }
+                }
+                if ("id_token".equals(k4)) {
+                    return v4;
+                }
+            } else {
+                pbr.skip();
+            }
+        }
+        return "";
     }
 
     /**
