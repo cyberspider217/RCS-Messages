@@ -74,6 +74,7 @@ final class Acs {
     private String iid2;
     private String st = "0";
     private boolean hlt;
+    private boolean msr;
     private boolean nou;
     private int cde;
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
@@ -267,6 +268,12 @@ final class Acs {
             this.rung = n4;
             RcsClient.p("rcc.14: rung " + n4 + ", " + RUNG[n4]);
             Cfg cfg = once(str, z);
+            if (n4 == UPI && this.cde == 400 && !this.msr && !this.t.msis.isEmpty()) {
+                this.msr = true;
+                RcsClient.p("rcc.14: FALLBACK, rung " + UPI + " answered 400. Bugle goes to RetryState here (elpo 2079-2092). JJ runs the attestation again and resends the msisdn token rung once w/ msisdn " + this.t.msis + " in the query (not in Bugle)");
+                n4 = ATT - 1;
+                continue;
+            }
             if (halt(n4)) {
                 return cfgSeen;
             }
@@ -1107,8 +1114,11 @@ final class Acs {
         opt(m4, "rcs_profile", RcsClient.pick(RcsClient.RPRO, this.mc.prf));
         opt(m4, "rcs_version", RcsClient.pick(RcsClient.RVER, this.mc.rvr));
         boolean u4 = this.rung == UPI;
-        if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && !u4 && "0".equals(this.st) && !this.t.msis.isEmpty()) {
+        if (this.rung >= 2 && this.rung != ATT && this.rung != RFA && (!u4 || this.msr) && "0".equals(this.st) && !this.t.msis.isEmpty()) {
             m4.put("msisdn", this.t.msis);
+            if (u4) {
+                RcsClient.p("rcc.14: FALLBACK, msisdn " + this.t.msis + " in the msisdn token rung query");
+            }
         }
         if (!u4) {
             m4.put("token", this.rung == REFR ? this.rtk : "");
