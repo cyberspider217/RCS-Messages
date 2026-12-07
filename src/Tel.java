@@ -213,34 +213,30 @@ final class Tel {
     }
 
     /**
-     * Holds a self consistent device identity: a real brand, model, and build, with the Type Allocation Code of that unit's IMEI.
+     * Holds the device identity the spoof reports.
      */
     private static final class Fam {
-        final String tac;
         final Map<String, String> m = new LinkedHashMap<>();
         /**
          * Makes a device family.
-         * @param tac the Type Allocation Code of the IMEI
-         * @param kv  the Build field names and values, alternating
+         * @param kv the Build field names and values, alternating
          */
-        Fam(String tac, String... kv) {
-            this.tac = tac;
+        Fam(String... kv) {
             for (int n = 0; n < kv.length; n += 2) {
-                this.m.put(kv[n], kv[n + 1]);
+                this.m.put(kv[n], nz(kv[n + 1]));
             }
         }
     }
 
-    private static final Fam FAM = new Fam("35389494",
-        "BOARD", "sun", "BOOTLOADER", "S936USQU1AYA1", "BRAND", "samsung",
-        "CPU_ABI", "arm64-v8a", "CPU_ABI2", "", "DEVICE", "pa2q",
-        "DISPLAY", "AP3A.240905.015.A2.S936USQU1AYA1",
-        "FINGERPRINT", "samsung/pa2qsqw/pa2q:15/AP3A.240905.015.A2/S936USQU1AYA1:user/release-keys",
-        "HARDWARE", "qcom", "HOST", "21DKGB14", "ID", "AP3A.240905.015.A2", "MANUFACTURER", "samsung",
-        "MODEL", "SM-S936U", "PRODUCT", "pa2qsqw", "RADIO", "S936USQU1AYA1",
-        "SUPPORTED_ABIS", "arm64-v8a", "TAGS", "release-keys", "TYPE", "user", "USER", "dpi",
-        "VERSION.CODENAME", "REL", "VERSION.INCREMENTAL", "S936USQU1AYA1", "VERSION.RELEASE", "15",
-        "VERSION.SDK", "35", "VERSION.SDK_INT", "35", "TIME", "1735718015");
+    private static final Fam FAM = new Fam(
+        "BOARD", Build.BOARD, "BOOTLOADER", Build.BOOTLOADER, "BRAND", Build.BRAND,
+        "CPU_ABI", Build.CPU_ABI, "CPU_ABI2", Build.CPU_ABI2, "DEVICE", Build.DEVICE,
+        "DISPLAY", Build.DISPLAY, "FINGERPRINT", Build.FINGERPRINT,
+        "HARDWARE", Build.HARDWARE, "HOST", Build.HOST, "ID", Build.ID, "MANUFACTURER", Build.MANUFACTURER,
+        "MODEL", Build.MODEL, "PRODUCT", Build.PRODUCT, "RADIO", Build.getRadioVersion(),
+        "SUPPORTED_ABIS", String.join(",", Build.SUPPORTED_ABIS), "TAGS", Build.TAGS, "TYPE", Build.TYPE, "USER", Build.USER,
+        "VERSION.CODENAME", Build.VERSION.CODENAME, "VERSION.INCREMENTAL", Build.VERSION.INCREMENTAL, "VERSION.RELEASE", Build.VERSION.RELEASE,
+        "VERSION.SDK", Build.VERSION.SDK, "VERSION.SDK_INT", String.valueOf(Build.VERSION.SDK_INT), "TIME", String.valueOf(Build.TIME));
 
     /**
      * Drops stored device values left over from the old spoof profiles, once per install.
@@ -248,7 +244,7 @@ final class Tel {
      * @param sp the "rcsc" preferences
      */
     private static synchronized void mig(SharedPreferences sp) {
-        if (sp.getBoolean("spf36", false)) {
+        if (sp.getBoolean("spf37", false)) {
             return;
         }
         SharedPreferences.Editor ed = sp.edit();
@@ -263,7 +259,7 @@ final class Tel {
                 n4++;
             }
         }
-        ed.putBoolean("spf36", true).commit();
+        ed.putBoolean("spf37", true).commit();
         RcsClient.p("spoof: dropped " + n4 + " stored device values from the old profile");
     }
 
@@ -285,31 +281,6 @@ final class Tel {
      */
     static void setSpoof(Context cx, boolean on) {
         cx.getSharedPreferences("rcsc", 0).edit().putBoolean("spoof", on).commit();
-    }
-
-    /**
-     * Returns the stored spoof profile for a msisdn, for settings (generates one on first use, ignores the spoof switch).
-     *
-     * @param cx any context
-     * @param ms the msisdn
-     * @return a field name to value map, with IMEI and SERIAL added to the Build fields
-     */
-    static Map<String, String> profile(Context cx, String ms) {
-        SharedPreferences sp = cx.getSharedPreferences("rcsc", 0);
-        mig(sp);
-        LinkedHashMap<String, String> out = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : FAM.m.entrySet()) {
-            String ky = e.getKey() + ":" + ms;
-            String ov = sp.getString(ky, null);
-            if (ov == null) {
-                ov = e.getValue();
-                sp.edit().putString(ky, ov).commit();
-            }
-            out.put(e.getKey(), ov);
-        }
-        out.put("IMEI", imeiGen(sp, FAM.tac, ms));
-        out.put("SERIAL", seriGen(sp, ms));
-        return out;
     }
 
     /**
@@ -426,7 +397,7 @@ final class Tel {
     }
 
     /**
-     * Returns the IMEI this subscription reports, the real one / a stored spoof (the Type Allocation Code from the spoof device, six random digits, and a Luhn check digit).
+     * Returns the IMEI this subscription reports, the real one / a stored spoof (the Type Allocation Code from the real IMEI, six random digits, and a Luhn check digit).
      *
      * @param cx any context
      * @param r4 the real IMEI / an empty string when the platform refuses it
@@ -438,7 +409,7 @@ final class Tel {
         if (!cloak(sp, ms)) {
             return r4;
         }
-        return imeiGen(sp, FAM.tac, ms);
+        return r4.length() < 8 ? r4 : imeiGen(sp, r4.substring(0, 8), ms);
     }
 
     /**
@@ -484,11 +455,11 @@ final class Tel {
     }
 
     /**
-     * Returns a device id that isn't the IMEI, the stored override / a value from the spoof device.
+     * Returns a device id that isn't the IMEI, the stored override / the real device's value.
      *
      * @param nm the id name, one of "modl", "vend", / "swv"
      * @param rv the real value from the platform
-     * @param pv the spoof device's value for this id
+     * @param pv the real device's value for this id
      * @param ln the longest value the server accepts
      * @return the stored value cut to ln characters, real when the spoof is off
      */
