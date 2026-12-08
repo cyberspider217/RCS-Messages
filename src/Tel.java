@@ -120,6 +120,37 @@ final class Tel {
     }
 
     /**
+     * Reads the SIM's own number the way Bugle's BugleSimStateTracker does (bs3/dqqg.smali {@code w}), w/o the stored fallback.
+     *
+     * @param cx any context
+     * @return the number / an empty string when no live source has one
+     */
+    @SuppressWarnings("deprecation")
+    String simn(Context cx) {
+        SubscriptionManager sm = cx.getSystemService(SubscriptionManager.class);
+        String n4 = "";
+        if (Build.VERSION.SDK_INT >= 33 && sm != null) {
+            n4 = pnum(sm, this.sid, 0);
+        }
+        if (n4.isEmpty()) {
+            try {
+                n4 = nz(this.tm.getLine1Number());
+            } catch (SecurityException e4) {
+                RcsClient.p("  line1 number refused: " + e4.getMessage());
+            }
+        }
+        if (n4.isEmpty() && sm != null) {
+            try {
+                android.telephony.SubscriptionInfo si = sm.getActiveSubscriptionInfo(this.sid);
+                n4 = si == null ? "" : nz(si.getNumber());
+            } catch (SecurityException e4) {
+                RcsClient.p("  subscription info number refused: " + e4.getMessage());
+            }
+        }
+        return n4;
+    }
+
+    /**
      * Reads the number of a subscription and keeps the last number each source gave (the ims source answers while the line holds an IMS registration, see SubscriptionManagerService.getPhoneNumberFromSourceInternal, so the stored number stands in).
      *
      * @param cx any context, for the stored numbers

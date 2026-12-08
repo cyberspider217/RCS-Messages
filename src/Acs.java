@@ -513,6 +513,12 @@ final class Acs {
             hd4.put("tachyon_identity_key", tik);
             RcsClient.p("rcc.14: tachyon_identity_key header attached, " + tik.length() + " chars");
         }
+        if (this.rung == 2) {
+            String sn = this.mc.msm ? "" : this.t.simn(this.ctx);
+            String ms4 = sn.isEmpty() ? "msisdn_source_unknown" : "msisdn_source_sim";
+            hd4.put("msisdn_source", ms4);
+            RcsClient.p("rcc.14: msisdn_source " + ms4 + ", field 42 " + this.mc.msm + ", sim number " + (sn.isEmpty() ? "none" : sn));
+        }
         if (!RcsClient.DGH.isEmpty() && this.rung != ATT && this.rung != RFA && this.rung != UPI) {
             if (this.dgt == null) {
                 this.dgt = "auto".equals(RcsClient.DGH) ? Base64.encodeToString(new Dg(this.ctx).tok(this.mtk).run(null, this.sid, str, this.t), 11) : RcsClient.DGH;
