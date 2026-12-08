@@ -77,6 +77,8 @@ final class Acs {
     private boolean msr;
     private boolean ims;
     private boolean nou;
+    private boolean dgo;
+    private boolean dgu;
     private int cde;
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
     static final ThreadLocal<Long> RA = new ThreadLocal<>();
@@ -472,13 +474,39 @@ final class Acs {
     }
 
     /**
-     * Sends one config request for the current rung and handles the answer.
-     * @param str the as_temp_token, or null
+     * Sends the config request for the current rung.
+     * @param str the {@code as_temp_token}, or null
      * @param z   true to allow the droidguard routes
      * @return the parsed configuration, or null when the rung got no configuration
      * @throws IOException when the transport fails / the server asks for an unsupported auth method
      */
     Cfg once(String str, boolean z) throws IOException {
+        this.dgo = false;
+        this.dgu = false;
+        Cfg c4 = one(str, z);
+        if (!this.dgu || (c4 != null && full(c4))) {
+            return c4;
+        }
+        if (this.cde == 503 || this.cde == 429 || wts(SN[this.rung] + " retry w/ Droid-Guard")) {
+            RcsClient.p("rcc.14: " + SN[this.rung] + " answered " + this.cde + " w/o Droid-Guard, no retry w/ it, the server asked for a wait");
+            return c4;
+        }
+        RcsClient.p("rcc.14: FALLBACK, " + SN[this.rung] + " w/o Droid-Guard answered " + this.cde
+                + (c4 == null ? ", no configuration" : ", version " + c4.pick(Cfg.VKEY) + ", reason " + c4.pick(new String[]{"InvalidConfigReason"}))
+                + ", sending it again w/ Droid-Guard (owner choice, Bugle sends it on the first try)");
+        WHY.remove();
+        this.dgo = true;
+        return one(str, z);
+    }
+
+    /**
+     * Sends a config request w/ the current Droid-Guard choice and handles the answer.
+     * @param str the {@code as_temp_token}, or null
+     * @param z   true to allow the droidguard routes
+     * @return the parsed configuration, or null when the rung got no configuration
+     * @throws IOException when the transport fails / the server asks for an unsupported auth method
+     */
+    private Cfg one(String str, boolean z) throws IOException {
         String ii = iit(false);
         LinkedHashMap<String, String> hd4 = pe();
         hd4.put("rcs_engine_session_id", this.sid);
@@ -543,6 +571,10 @@ final class Acs {
             RcsClient.p("rcc.14: Droid-Guard left out, enable_droidguard_with_http_get (field 44) " + this.mc.dgx + (z ? "" : ", dg=0")
                     + (this.rung > 2 && this.rung != REFR ? ", Bugle doesn't send it on the " + SN[this.rung]
                     : "0".equals(this.st) ? "" : ", Bugle doesn't send it w/ rcs_state " + this.st));
+        } else if (!this.dgo && !(this.rung == REFR && !this.non.isEmpty() && strTok != null && !strTok.isEmpty())) {
+            this.dgu = true;
+            RcsClient.p("rcc.14: FALLBACK, Droid-Guard left out on the first try of the " + SN[this.rung]
+                    + " (owner choice), enable_droidguard_with_http_get (field 44) true, Bugle sends it here. A failed answer gets a retry w/ it");
         } else {
             String sl4 = UUID.randomUUID().toString();
             HashMap<String, String> m4 = dgm(sl4, gid);
