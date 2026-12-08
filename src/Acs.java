@@ -372,6 +372,57 @@ final class Acs {
     }
 
     /**
+     * Sends a carrier sign-in code to the ACS, the way Bugle's VerifyOtpState does (bs7/elqy.smali {@code C}).
+     * @param cd the six digit code
+     * @return the answer code, version, validity, and reason
+     * @throws IOException when the transport fails
+     */
+    String vot(String cd) throws IOException {
+        LinkedHashMap<String, String> hd4 = pe();
+        hd4.put("rcs_engine_session_id", this.sid);
+        String sp4 = this.mc.spt == null ? RcsClient.SPT : this.mc.spt;
+        opt(hd4, "supported_provisioning_types", sp4);
+        String tik = tik();
+        if (tik != null) {
+            hd4.put("tachyon_identity_key", tik);
+        }
+        String ck = this.ctx.getSharedPreferences("rcsc", 0).getString(pky("acs_ck"), "");
+        if (ck.isEmpty()) {
+            RcsClient.p("rcc.14: FALLBACK, no stored ACS cookie for " + this.t.msis + ", Bugle's VerifyOtpState goes to RetryState here (elqy L849), JJ sends the code w/o one");
+        } else {
+            hd4.put("Cookie", ck);
+        }
+        if (this.mc.dgx) {
+            String sl4 = UUID.randomUUID().toString();
+            HashMap<String, String> m4 = dgm(sl4, "");
+            hd4.put("Droid-Guard", Base64.encodeToString(new Dg(this.ctx).bind(m4).run(null, sl4, null, this.t), 11));
+            hd4.put("Droid-Guard-Salt", sl4);
+            RcsClient.p("rcc.14: otp step Droid-Guard attached, keys " + m4.keySet());
+        }
+        String u4 = this.aurl + "?" + Http.qs(new LinkedHashMap<>(java.util.Collections.singletonMap("OTP", cd)));
+        long t0 = System.currentTimeMillis();
+        Http.Rsp rs4 = this.h.get(u4, hd4);
+        RcsClient.p("rcc.14: otp step answered " + rs4.code + " in " + (System.currentTimeMillis() - t0) + " ms");
+        StringBuilder rq = new StringBuilder("GET " + u4 + "\n");
+        for (java.util.Map.Entry<String, String> e6 : hd4.entrySet()) {
+            rq.append(e6.getKey()).append(": ").append(e6.getValue()).append('\n');
+        }
+        RcsClient.blk("rcc.14 otp request", rq.toString());
+        RcsClient.blk("rcc.14 otp answer", rs4.head());
+        RcsClient.blk("rcc.14 otp body", rs4.text());
+        Tgm.dmp("acs-otp.txt", (rq + "\n" + rs4.head() + "\n" + rs4.text()).getBytes(StandardCharsets.UTF_8));
+        String b4 = rs4.text().trim();
+        if (rs4.code != 200 || b4.isEmpty()) {
+            return "otp step answered " + rs4.code + " " + rs4.why;
+        }
+        Cfg c4 = b4.startsWith("<") ? Cfg.xml(b4) : Cfg.json(b4);
+        sav(c4);
+        String r4 = c4.pick(new String[]{"InvalidConfigReason"});
+        return "otp step answered version " + Cid.nz(c4.pick(Cfg.VKEY)) + ", validity " + Cid.nz(c4.pick(Cfg.WKEY))
+                + (r4 == null ? "" : ", reason " + r4);
+    }
+
+    /**
      * Checks that a configuration carries a usable version and more than the version/validity pair.
      * @param cfg the configuration to check
      * @return true when the config is full
@@ -523,6 +574,10 @@ final class Acs {
         RcsClient.blk("rcc.14 config answer", rs4.head());
         RcsClient.blk("rcc.14 config body", rs4.text());
         Tgm.dmp("acs-" + this.rung + ".txt", (str3 + "\n" + rs4.head() + "\n" + rs4.text()).getBytes(StandardCharsets.UTF_8));
+        if (rs4.hd("set-cookie") != null) {
+            this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_ck"), this.h.ckh()).commit();
+            RcsClient.p("rcc.14: stored the ACS cookie for the otp step");
+        }
         ans(rs4);
         if (zUpi) {
             this.non = "";

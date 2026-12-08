@@ -300,6 +300,7 @@ public final class RcsKeep {
 
     /**
      * Runs Verify on the line that got the code, in every scope that holds a pending Register token.
+     * A line w/ no pending Register token sends the code to its ACS otp step instead (fallback).
      * A failure leaves the stored error on that line and the next wake tries again.
      * @param cx the app context
      * @param cd the six digit code
@@ -315,6 +316,9 @@ public final class RcsKeep {
             try {
                 String r4 = RcsClient.vall(cx, t4, cd);
                 if (r4.isEmpty()) {
+                    Mcfg m4 = Mcfg.get(cx, t4);
+                    RcsClient.p("keep: FALLBACK, no Register waits on " + ms + " for this code, sending it to the ACS otp step (Bugle VerifyOtpState, owner choice)");
+                    RcsClient.p("keep: " + ms + " " + new Acs(new Http(), t4, m4.aurl(t4), cx, null, m4).vot(cd));
                     continue;
                 }
                 RcsClient.p("keep: " + ms + " " + r4);
