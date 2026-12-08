@@ -308,7 +308,7 @@ public class RcsClient {
             int nk4 = 0;
             for (String k4 : sp4.getAll().keySet()) {
                 if (k4.startsWith("acs_tok") || k4.startsWith("acs_ver") || k4.startsWith("acs_proof") || k4.startsWith("acs_atk")
-                        || k4.startsWith("acs_val") || k4.startsWith("acs_upd")) {
+                        || k4.startsWith("acs_val") || k4.startsWith("acs_upd") || k4.startsWith("acs_pui")) {
                     ed4.remove(k4);
                     nk4++;
                 }
@@ -3462,7 +3462,7 @@ public class RcsClient {
             }
             if ("acsclr".equals(a4)) {
                 android.content.SharedPreferences.Editor e5 = sp.edit();
-                for (String k5 : new String[]{"acs_tok_", "acs_ver_", "acs_proof_", "acs_atk_", "acs_val_", "acs_upd_", "acs_ck_"}) e5.remove(k5 + t4.msis);
+                for (String k5 : new String[]{"acs_tok_", "acs_ver_", "acs_proof_", "acs_atk_", "acs_val_", "acs_upd_", "acs_ck_", "acs_pui_"}) e5.remove(k5 + t4.msis);
                 e5.remove(Acs.rky(t4.msis));
                 e5.remove("acs_try:" + t4.msis).remove("acs_n:" + t4.msis).remove("acs_why:" + t4.msis).commit();
                 return "RCS config dropped for " + t4.msis;

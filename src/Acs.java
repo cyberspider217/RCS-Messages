@@ -880,10 +880,15 @@ final class Acs {
     }
 
     /**
-     * Builds the tachyon identity key header value.
-     * @return the base64 value, or null when the line has no public key
+     * Builds the tachyon identity key header value, like Bugle's elop.f (bs3/elop.smali).
+     * @return the base64 value, or null when the stored config has no public identity / the line has no public key
      */
     String tik() {
+        String pu = this.ctx.getSharedPreferences("rcsc", 0).getString(pky("acs_pui"), "");
+        if (pu.isEmpty()) {
+            RcsClient.p("rcc.14: tachyon_identity_key left out, no stored config w/ a public identity for " + this.t.msis + ", Bugle's elop.f skips it here");
+            return null;
+        }
         String s4 = new Cid(this.ctx).get("xpub");
         if (s4 == null || s4.isEmpty()) {
             return null;
@@ -926,6 +931,16 @@ final class Acs {
         for (String k6 : cfg.m.keySet()) {
             vs |= k6.regionMatches(true, 0, "VERS/", 0, 5);
             ap |= k6.regionMatches(true, 0, "APPLICATION/", 0, 12);
+        }
+        if (ap) {
+            String pu = cfg.pick(new String[]{"Public_user_identity"});
+            if (pu == null || pu.isEmpty()) {
+                e6.remove(pky("acs_pui"));
+                RcsClient.p("acs: full configuration w/o a public identity, dropped the stored one");
+            } else {
+                e6.putString(pky("acs_pui"), pu);
+                RcsClient.p("acs: stored the public identity " + pu);
+            }
         }
         if (vs && !ap) {
             RcsClient.p("acs: partial configuration, validity " + w5 + " s, kept the stored acs rcs token");
