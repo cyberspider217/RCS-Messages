@@ -223,8 +223,8 @@ final class Acs {
         SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
         this.rtk = sp.getString(pky("acs_tok"), "");
         this.rvr = sp.getString(pky("acs_ver"), "1");
-        if (this.mc.nhe) {
-            RcsClient.p("rcc.14: unsecured probe left out, field 21 true, Bugle's elon.h starts at the SIM step here");
+        if (!this.mc.he) {
+            RcsClient.p("rcc.14: unsecured probe left out, field 29 true, Bugle's elon.h starts at the SIM step here");
         } else {
             if (wts("the unsecured probe")) {
                 return null;
