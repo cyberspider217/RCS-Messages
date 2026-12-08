@@ -24,7 +24,6 @@ final class Mcfg {
     static final String SVC = "google.internal.communications.mobileconfiguration.v1.MobileConfigurationService";
     static final long BVER = 325565063L;
     static final long TTL = 86400L;
-    static final String OKEY = "mcfg_o:";
     private static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
     final String acs;
     final String fmt;
@@ -115,6 +114,16 @@ final class Mcfg {
     }
 
     /**
+     * Reads the sign-in code SMS patterns (field 5) out of a cached onboarding flags blob.
+     * @param b64 the cached blob, base64
+     * @return the patterns, empty when the carrier sends none
+     * @throws IOException when the blob doesn't parse
+     */
+    static String rx(String b64) throws IOException {
+        return new Mcfg(Base64.decode(b64, Base64.NO_WRAP), null).otp;
+    }
+
+    /**
      * Tells if the carrier wants UPI provisioning (bs7/eloz.smali, upi_enabled_state ENABLED_WITH_ACS_FALLBACK / ENABLED_WITHOUT_ACS_FALLBACK).
      * @return true when the line should run the UPI rungs
      */
@@ -170,7 +179,6 @@ final class Mcfg {
             }
         }
         Mcfg m4 = new Mcfg(b4, u4);
-        sp.edit().putString(OKEY + ck.substring(5), m4.otp).commit();
         String fk = Tel.ICCN + t4.msis;
         if (!m4.ts43 && !t4.msis.isEmpty() && sp.contains(fk)) {
             sp.edit().remove(fk).commit();

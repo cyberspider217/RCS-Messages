@@ -265,7 +265,7 @@ public final class RcsKeep {
 
     /**
      * Pulls the sign-in code out of an SMS body.
-     * @param sp   the app prefs, which hold the carrier code patterns (mcfg field 5)
+     * @param sp   the app prefs, which hold the cached carrier settings w/ the code patterns (mcfg field 5)
      * @param body the message text
      * @return the six digit code, or null when no pattern matches
      */
@@ -275,13 +275,17 @@ public final class RcsKeep {
             return m4.group(1);
         }
         for (java.util.Map.Entry<String, ?> e4 : sp.getAll().entrySet()) {
-            if (!e4.getKey().startsWith(Mcfg.OKEY) || !(e4.getValue() instanceof String) || ((String) e4.getValue()).isEmpty()) {
+            if (!e4.getKey().startsWith("mcfg:") || !(e4.getValue() instanceof String) || ((String) e4.getValue()).isEmpty()) {
                 continue;
             }
             Matcher m5;
             try {
-                m5 = Pattern.compile((String) e4.getValue()).matcher(body);
-            } catch (java.util.regex.PatternSyntaxException e5) {
+                String r5 = Mcfg.rx((String) e4.getValue());
+                if (r5.isEmpty()) {
+                    continue;
+                }
+                m5 = Pattern.compile(r5).matcher(body);
+            } catch (IOException | java.util.regex.PatternSyntaxException e5) {
                 RcsClient.err("keep: carrier code pattern at " + e4.getKey() + " doesn't compile", e5);
                 continue;
             }
