@@ -24,6 +24,7 @@ final class Mcfg {
     static final String SVC = "google.internal.communications.mobileconfiguration.v1.MobileConfigurationService";
     static final long BVER = 325565063L;
     static final long TTL = 86400L;
+    static final String OKEY = "mcfg_o:";
     private static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
     final String acs;
     final String fmt;
@@ -42,6 +43,7 @@ final class Mcfg {
     final boolean iid;
     final boolean dgx;
     final int pii;
+    final String otp;
 
     /**
      * Reads the flags out of a serialized onboarding flags message (ggeh).
@@ -51,7 +53,7 @@ final class Mcfg {
      */
     private Mcfg(byte[] b4, String up) throws IOException {
         this.spt = up;
-        String a4 = "", f4 = "", e4 = "", r4 = "", v4 = "";
+        String a4 = "", f4 = "", e4 = "", r4 = "", v4 = "", o5 = "";
         boolean t4 = false, k4 = false, g4 = false, o9 = false, b12 = false, x44 = false;
         int u4 = 0, s7 = b4.length == 0 ? -1 : 0, p18 = 0;
         String pf4 = "", rv4 = "";
@@ -65,6 +67,8 @@ final class Mcfg {
                 else if (p5.fld == 56) e4 = s4;
                 else if (p5.fld == 57) r4 = s4;
                 else v4 = s4;
+            } else if (p5.wt == 2 && p5.fld == 5) {
+                o5 = new String(p5.blob(), StandardCharsets.UTF_8).trim();
             } else if (p5.wt == 0 && p5.fld == 55) {
                 t4 = p5.vi() != 0;
             } else if (p5.wt == 2 && (p5.fld == 14 || p5.fld == 15)) {
@@ -107,6 +111,7 @@ final class Mcfg {
         this.iid = b12;
         this.dgx = x44;
         this.pii = p18;
+        this.otp = o5;
     }
 
     /**
@@ -165,6 +170,7 @@ final class Mcfg {
             }
         }
         Mcfg m4 = new Mcfg(b4, u4);
+        sp.edit().putString(OKEY + ck.substring(5), m4.otp).commit();
         String fk = Tel.ICCN + t4.msis;
         if (!m4.ts43 && !t4.msis.isEmpty() && sp.contains(fk)) {
             sp.edit().remove(fk).commit();
@@ -175,7 +181,8 @@ final class Mcfg {
                 + ", rcs_profile \"" + m4.prf + "\", rcs_version \"" + m4.rvr + "\", 3gpp url " + (m4.tg ? "on" : "off") + ", sms_port " + m4.smp
                 + ", supported_provisioning_types " + (m4.spt == null ? "none (no upi policy answer)" : "\"" + m4.spt + "\"")
                 + ", show_google_tos " + m4.tos + ", enable_instance_id_in_provisioning " + m4.iid
-                + ", enable_droidguard_with_http_get " + m4.dgx + ", pii format " + m4.pii);
+                + ", enable_droidguard_with_http_get " + m4.dgx + ", pii format " + m4.pii
+                + ", otp sms regex (field 5) " + (m4.otp.isEmpty() ? "none" : "\"" + m4.otp + "\""));
         return m4;
     }
 

@@ -232,8 +232,8 @@ public final class RcsKeep {
 
     /**
      * Finishes the registration of a line that waits for its verification code.
-     * It returns at once and runs Verify on the keep thread. A body that does not match the
-     * Messages verification text changes nothing, and a code that got used in the last 30 min gets skipped.
+     * It returns at once and runs Verify on the keep thread. A body that doesn't match the
+     * Messages verification text / a carrier code pattern changes nothing, and a code that got used in the last 30 min gets skipped.
      * @param cx   any context
      * @param from the sender address, which the match ignores
      * @param body the message text, null for none
@@ -244,13 +244,12 @@ public final class RcsKeep {
         if (body == null) {
             return false;
         }
-        Matcher m4 = OTP.matcher(body);
-        if (!m4.matches()) {
-            return false;
-        }
-        String cd = m4.group(1);
         Context ap = cx.getApplicationContext();
         SharedPreferences sp = ap.getSharedPreferences(Cid.PRF, 0);
+        String cd = otp(sp, body);
+        if (cd == null) {
+            return false;
+        }
         long nw = System.currentTimeMillis() / 1000L;
         synchronized (RUN) {
             if (nw - sp.getLong("vc_used:" + cd, 0L) < WAIT) {
@@ -262,6 +261,41 @@ public final class RcsKeep {
         RcsClient.p("keep: a verification code arrived from " + from);
         EX.execute(() -> vrf(ap, cd, sb));
         return true;
+    }
+
+    /**
+     * Pulls the sign-in code out of an SMS body.
+     * @param sp   the app prefs, which hold the carrier code patterns (mcfg field 5)
+     * @param body the message text
+     * @return the six digit code, or null when no pattern matches
+     */
+    static String otp(SharedPreferences sp, String body) {
+        Matcher m4 = OTP.matcher(body);
+        if (m4.matches()) {
+            return m4.group(1);
+        }
+        for (java.util.Map.Entry<String, ?> e4 : sp.getAll().entrySet()) {
+            if (!e4.getKey().startsWith(Mcfg.OKEY) || !(e4.getValue() instanceof String) || ((String) e4.getValue()).isEmpty()) {
+                continue;
+            }
+            Matcher m5;
+            try {
+                m5 = Pattern.compile((String) e4.getValue()).matcher(body);
+            } catch (java.util.regex.PatternSyntaxException e5) {
+                RcsClient.err("keep: carrier code pattern at " + e4.getKey() + " doesn't compile", e5);
+                continue;
+            }
+            if (!m5.find()) {
+                continue;
+            }
+            for (int g4 = 1; g4 <= m5.groupCount(); g4++) {
+                if (m5.group(g4) != null) {
+                    RcsClient.p("keep: carrier code pattern at " + e4.getKey() + " matched an SMS");
+                    return m5.group(g4);
+                }
+            }
+        }
+        return null;
     }
 
     /**

@@ -2605,12 +2605,13 @@ final class Db extends SQLiteOpenHelper {
     void vcs() {
         if ("1".equals(gv("vcseed"))) return;
         Cursor c4 = cx.getContentResolver().query(Telephony.Sms.CONTENT_URI,
-                new String[]{"thread_id", "body"}, "body LIKE ?",
-                new String[]{"%is your Messages verification code%"}, null);
+                new String[]{"thread_id", "body"}, "body LIKE ? OR body LIKE ?",
+                new String[]{"%is your Messages verification code%", "%verification code is G-%"}, null);
         if (c4 == null) throw new IllegalStateException("error reading sms rows: no cursor");
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
         try {
             while (c4.moveToNext()) {
-                if (RcsKeep.OTP.matcher(Cid.nz(c4.getString(1))).matches()) sv("vc:" + c4.getLong(0), "1");
+                if (RcsKeep.otp(sp, Cid.nz(c4.getString(1))) != null) sv("vc:" + c4.getLong(0), "1");
             }
         } finally {
             c4.close();
