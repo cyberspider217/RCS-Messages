@@ -1165,6 +1165,17 @@ final class Acs {
     }
 
     /**
+     * Cleans a terminal param the way Bugle's elwd does (bs3/elwd.smali L1091-1170).
+     * @param v  the value
+     * @param ln the longest length Bugle sends (40 for the model w/ flag ekwk.Q at its default, 4 for the vendor, 10 for the sw version)
+     * @return the value w/o URI reserved chars, cut to {@code ln}
+     */
+    static String tcut(String v, int ln) {
+        String s4 = v.replaceAll("[:/?#\\[\\]@=;&$+!*'(),]", "");
+        return s4.length() > ln ? s4.substring(0, ln) : s4;
+    }
+
+    /**
      * Builds the query params for the current rung.
      * @param str the as_temp_token, or null
      * @param z   true to advertise the droidguard method
@@ -1184,9 +1195,9 @@ final class Acs {
         }
         opt(m4, "GID1", this.t.gid);
         opt(m4, "device_type", RcsClient.DTYP);
-        opt(m4, "terminal_model", RcsClient.pick(RcsClient.TMOD, this.t.modl()));
-        opt(m4, "terminal_vendor", RcsClient.pick(RcsClient.TVEN, this.t.vend()));
-        opt(m4, "terminal_sw_version", RcsClient.pick(RcsClient.TSWV, this.t.swv()));
+        opt(m4, "terminal_model", tcut(RcsClient.pick(RcsClient.TMOD, this.t.modl(40)), 40));
+        opt(m4, "terminal_vendor", tcut(RcsClient.pick(RcsClient.TVEN, this.t.vend()), 4));
+        opt(m4, "terminal_sw_version", tcut(RcsClient.pick(RcsClient.TSWV, this.t.swv(10)), 10));
         opt(m4, "client_vendor", RcsClient.CVEN);
         opt(m4, "client_version", RcsClient.CVRS);
         opt(m4, "rcs_profile", RcsClient.pick(RcsClient.RPRO, this.mc.prf));

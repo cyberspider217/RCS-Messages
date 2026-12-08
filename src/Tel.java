@@ -35,6 +35,7 @@ final class Tel {
         this.pkg = cx.getPackageName(); this.sid = sb;
         this.sp4 = cx.getSharedPreferences("rcsc",0);
         mig(this.sp4);
+        mig2(this.sp4);
         this.tm = cx.getSystemService(TelephonyManager.class).createForSubscriptionId(sb);
         this.msis = line(cx, cx.getSystemService(SubscriptionManager.class), tm, sb);
         this.gid = ""; this.imei = ""; this.imsi = ""; this.mnc = "";
@@ -54,6 +55,7 @@ final class Tel {
         this.pkg = context.getPackageName();
         this.sp4 = context.getSharedPreferences("rcsc", 0);
         mig(this.sp4);
+        mig2(this.sp4);
         TelephonyManager telephonyManager = (TelephonyManager) context.getSystemService(TelephonyManager.class);
         if (telephonyManager == null) {
             throw new IllegalStateException("no telephony service");
@@ -264,6 +266,27 @@ final class Tel {
     }
 
     /**
+     * Drops stored model / sw version values that got saved pre-cut, once per install.
+     *
+     * @param sp the "rcsc" preferences
+     */
+    private static synchronized void mig2(SharedPreferences sp) {
+        if (sp.getBoolean("spf38", false)) {
+            return;
+        }
+        SharedPreferences.Editor ed = sp.edit();
+        int n4 = 0;
+        for (String k4 : sp.getAll().keySet()) {
+            if (k4.startsWith("modl:") || k4.startsWith("swv:")) {
+                ed.remove(k4);
+                n4++;
+            }
+        }
+        ed.putBoolean("spf38", true).commit();
+        RcsClient.p("spoof: dropped " + n4 + " stored model / sw version values, they get stored whole now");
+    }
+
+    /**
      * Reads the account wide spoof switch (default true).
      *
      * @param cx any context
@@ -469,12 +492,11 @@ final class Tel {
         }
         String ky = nm + ":" + this.msis;
         String ov = this.sp4.getString(ky, null);
-        if (ov != null) {
-            return cut(ov, ln);
+        if (ov == null) {
+            ov = pv;
+            this.sp4.edit().putString(ky, ov).commit();
         }
-        String nw = cut(pv, ln);
-        this.sp4.edit().putString(ky, nw).commit();
-        return nw;
+        return cut(ov, ln);
     }
 
     /**
@@ -558,11 +580,20 @@ final class Tel {
      * @return the model, cut to 10 characters
      */
     String modl() {
+        return modl(10);
+    }
+
+    /**
+     * Gets the model id.
+     * @param ln the longest value the server accepts
+     * @return the model, cut to {@code ln} characters
+     */
+    String modl(int ln) {
         String str = Build.MODEL;
         if (str == null) {
             str = "unknown";
         }
-        return dev("modl", str, FAM.m.get("MODEL"), 10);
+        return dev("modl", str, FAM.m.get("MODEL"), ln);
     }
 
     /**
@@ -570,10 +601,19 @@ final class Tel {
      * @return the version, cut to 20 characters
      */
     String swv() {
+        return swv(20);
+    }
+
+    /**
+     * Gets the software version id.
+     * @param ln the longest value the server accepts
+     * @return the version, cut to {@code ln} characters
+     */
+    String swv(int ln) {
         String str = Build.VERSION.RELEASE;
         if (str == null) {
             str = "0";
         }
-        return dev("swv", str, FAM.m.get("VERSION.RELEASE"), 20);
+        return dev("swv", str, FAM.m.get("VERSION.RELEASE"), ln);
     }
 }
