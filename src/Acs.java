@@ -406,7 +406,8 @@ final class Acs {
             hd4.put("Droid-Guard-Salt", sl4);
             RcsClient.p("rcc.14: otp step Droid-Guard attached, keys " + m4.keySet());
         }
-        String u4 = this.aurl + "?" + Http.qs(new LinkedHashMap<>(java.util.Collections.singletonMap("OTP", cd)));
+        String b5 = this.aurl.startsWith("http:") ? "https:" + this.aurl.substring(5) : this.aurl;
+        String u4 = b5 + "?" + Http.qs(new LinkedHashMap<>(java.util.Collections.singletonMap("OTP", cd)));
         long t0 = System.currentTimeMillis();
         Http.Rsp rs4 = this.h.get(u4, hd4);
         RcsClient.p("rcc.14: otp step answered " + rs4.code + " in " + (System.currentTimeMillis() - t0) + " ms");
