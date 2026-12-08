@@ -75,6 +75,7 @@ final class Acs {
     private String st = "0";
     private boolean hlt;
     private boolean msr;
+    private boolean ims;
     private boolean nou;
     private int cde;
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
@@ -300,6 +301,12 @@ final class Acs {
                     }
                 }
                 return cfg;
+            }
+            if (end(cfg) && n4 == 1 && !this.ims && !this.t.msis.isEmpty()
+                    && "INVALID_CONFIG_REASON_UNSPECIFIED".equals(cfg.pick(new String[]{"InvalidConfigReason"}))) {
+                this.ims = true;
+                RcsClient.p("rcc.14: FALLBACK, rung 1 answered version " + cfg.pick(Cfg.VKEY) + " w/ INVALID_CONFIG_REASON_UNSPECIFIED. Bugle stores it and stops (elnt), JJ tries the msisdn rung once (owner choice)");
+                continue;
             }
             if (end(cfg)) {
                 return cfg;
