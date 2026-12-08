@@ -496,6 +496,16 @@ final class Acs {
                 + ", sending it again w/ Droid-Guard (owner choice, Bugle sends it on the first try)");
         WHY.remove();
         this.dgo = true;
+        if (this.rung == REFR && z && this.upi) {
+            this.rung = RFA;
+            RcsClient.p("rcc.14: rung " + RFA + ", refresh attestation again for a fresh nonce, the first one is single use");
+            one(str, z);
+            if (halt(RFA)) {
+                this.rung = REFR;
+                return c4;
+            }
+            this.rung = REFR;
+        }
         return one(str, z);
     }
 
@@ -571,7 +581,7 @@ final class Acs {
             RcsClient.p("rcc.14: Droid-Guard left out, enable_droidguard_with_http_get (field 44) " + this.mc.dgx + (z ? "" : ", dg=0")
                     + (this.rung > 2 && this.rung != REFR ? ", Bugle doesn't send it on the " + SN[this.rung]
                     : "0".equals(this.st) ? "" : ", Bugle doesn't send it w/ rcs_state " + this.st));
-        } else if (!this.dgo && !(this.rung == REFR && !this.non.isEmpty() && strTok != null && !strTok.isEmpty())) {
+        } else if (!this.dgo) {
             this.dgu = true;
             RcsClient.p("rcc.14: FALLBACK, Droid-Guard left out on the first try of the " + SN[this.rung]
                     + " (owner choice), enable_droidguard_with_http_get (field 44) true, Bugle sends it here. A failed answer gets a retry w/ it");
