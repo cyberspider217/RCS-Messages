@@ -54,7 +54,7 @@ final class Mcfg {
     private Mcfg(byte[] b4, String up) throws IOException {
         this.spt = up;
         String a4 = "", f4 = "", e4 = "", r4 = "", v4 = "", o5 = "";
-        boolean t4 = false, k4 = false, g4 = false, o9 = false, b12 = false, x44 = false, m42 = false;
+        boolean t4 = false, k4 = false, g4 = false, o9 = false, b12 = false, x44 = false, m45 = false;
         int u4 = 0, s7 = b4.length == 0 ? -1 : 0, p18 = 0;
         String pf4 = "", rv4 = "";
         Pbr p5 = new Pbr(b4);
@@ -91,8 +91,8 @@ final class Mcfg {
                 x44 = p5.vi() != 0;
             } else if (p5.wt == 0 && p5.fld == 18) {
                 p18 = (int) p5.vi();
-            } else if (p5.wt == 0 && p5.fld == 42) {
-                m42 = p5.vi() != 0;
+            } else if (p5.wt == 0 && p5.fld == 45) {
+                m45 = p5.vi() != 0;
             } else {
                 p5.skip();
             }
@@ -114,7 +114,7 @@ final class Mcfg {
         this.dgx = x44;
         this.pii = p18;
         this.otp = o5;
-        this.msm = m42;
+        this.msm = m45;
     }
 
     /**

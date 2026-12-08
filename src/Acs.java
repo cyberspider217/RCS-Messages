@@ -521,7 +521,7 @@ final class Acs {
             String sn = this.mc.msm ? "" : this.t.simn(this.ctx);
             String ms4 = sn.isEmpty() ? "msisdn_source_unknown" : "msisdn_source_sim";
             hd4.put("msisdn_source", ms4);
-            RcsClient.p("rcc.14: msisdn_source " + ms4 + ", field 42 " + this.mc.msm + ", sim number " + (sn.isEmpty() ? "none" : sn));
+            RcsClient.p("rcc.14: msisdn_source " + ms4 + ", field 45 " + this.mc.msm + ", sim number " + (sn.isEmpty() ? "none" : sn));
         }
         if (!RcsClient.DGH.isEmpty() && this.rung != ATT && this.rung != RFA && this.rung != UPI) {
             if (this.dgt == null) {
