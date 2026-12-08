@@ -223,14 +223,18 @@ final class Acs {
         SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
         this.rtk = sp.getString(pky("acs_tok"), "");
         this.rvr = sp.getString(pky("acs_ver"), "1");
-        if (wts("the unsecured probe")) {
-            return null;
-        }
-        Http.Rsp rsp = this.h.get(this.aurl, pe());
-        RcsClient.blk("rcc.14 unsecured probe", rsp.head());
-        rat(rsp, "the unsecured probe");
-        if (rsp.code == 511) {
-            RcsClient.p("probe answered 511, section 2.5.2 case " + (rsp.hd("set-cookie") == null ? "b, no cookie" : "c, cookie set"));
+        if (this.mc.nhe) {
+            RcsClient.p("rcc.14: unsecured probe left out, field 21 true, Bugle's elon.h starts at the SIM step here");
+        } else {
+            if (wts("the unsecured probe")) {
+                return null;
+            }
+            Http.Rsp rsp = this.h.get(this.aurl, pe());
+            RcsClient.blk("rcc.14 unsecured probe", rsp.head());
+            rat(rsp, "the unsecured probe");
+            if (rsp.code == 511) {
+                RcsClient.p("probe answered 511, section 2.5.2 case " + (rsp.hd("set-cookie") == null ? "b, no cookie" : "c, cookie set"));
+            }
         }
         if (wts("every step")) {
             return null;
