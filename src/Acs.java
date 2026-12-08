@@ -353,7 +353,7 @@ final class Acs {
     }
 
     /**
-     * Sends the ACS request Bugle sends when the user turns RCS off (doer.c, elwd.e).
+     * Sends the ACS request Bugle sends when the user turns RCS off (doer.c, elwd.e), and keeps the token and version from a full answer.
      *
      * @param s4 the rcs_state value, -4 for RCS off in the settings
      * @return the answer code, version, and validity
@@ -374,6 +374,12 @@ final class Acs {
             Cfg c4 = once(null, false);
             if (c4 == null) {
                 return "rcs_state " + s4 + " sent, no configuration came back";
+            }
+            if (full(c4)) {
+                sav(c4);
+                sp.edit().putString(pky("acs_val"), "0").commit();
+                RcsClient.p("rcc.14: FALLBACK, stored the token and version from the rcs_state " + s4
+                        + " answer and kept validity 0 so the next switch-on refreshes. Bugle's DisableRcs worker (doer.f) reads the code alone and drops the body");
             }
             return "rcs_state " + s4 + " sent, version " + Cid.nz(c4.pick(Cfg.VKEY))
                     + ", validity " + Cid.nz(c4.pick(Cfg.WKEY)) + ", " + c4.m.size() + " values";
