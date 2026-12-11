@@ -1069,7 +1069,7 @@ final class Db extends SQLiteOpenHelper {
                 if (row == null) continue;
                 boolean ms = !c4.isNull(2);
                 long ts = ms ? c4.getLong(1) * 1000L : c4.getLong(1);
-                if (ts < ((Long) row[11]).longValue()) continue;
+                if (ts + (ms ? 1000L : 0L) < ((Long) row[11]).longValue()) continue;
                 int ty = ms ? c4.getInt(2) : c4.getInt(3);
                 row[5] = ms ? ty == Telephony.Mms.MESSAGE_BOX_INBOX ? Integer.valueOf(0)
                         : ty == Telephony.Mms.MESSAGE_BOX_SENT || ty == Telephony.Mms.MESSAGE_BOX_OUTBOX
