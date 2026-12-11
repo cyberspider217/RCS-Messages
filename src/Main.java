@@ -42,6 +42,7 @@ import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.text.format.DateUtils;
 import android.util.LruCache;
+import android.util.Patterns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -2141,14 +2142,29 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Normalizes one typed number.
+     * Normalizes one typed address: a phone number, a short code, a star code or an e-mail address.
      * @param raw the typed text
-     * @return the number with just digits and a lead plus, or null when it is not a number of 7 to 15 digits
+     * @return E.164 for a global number, the dialable portion for anything shorter, the address itself for e-mail, or null when nothing dialable is left
      */
-    private static String a4num(String raw) {
+    static String a4num(String raw) {
         String s = raw.trim();
-        String n = PhoneNumberUtils.normalizeNumber(s);
-        return s.matches("[+]?[0-9() .-]+") && n.matches("[+]?[0-9]{7,15}") ? n : null;
+        if (s.indexOf('@') > 0) {
+            return Patterns.EMAIL_ADDRESS.matcher(s).matches() ? s : null;
+        }
+        if (!PhoneNumberUtils.isWellFormedSmsAddress(s)) {
+            return null;
+        }
+        String np = PhoneNumberUtils.extractNetworkPortion(s);
+        return np.matches("[+]?[0-9]{7,15}") ? PhoneNumberUtils.normalizeNumber(np) : np;
+    }
+
+    /**
+     * Tells a global phone number apart from a short code, a star code and an e-mail address.
+     * @param ad the stored address
+     * @return true when RCS, MLS and MMS can carry it
+     */
+    static boolean a4ph(String ad) {
+        return ad != null && ad.matches("[+]?[0-9]{7,15}");
     }
 
     /**
@@ -2174,7 +2190,7 @@ public final class Main extends Activity implements Chat.Host {
         for (String v : all) {
             String n = a4num(v);
             if (n == null) {
-                terr("Check " + v + ". Use 7 to 15 digits.");
+                terr("Check " + v + ". Enter a phone number, a short code or an e-mail address.");
                 return null;
             }
             if (out.contains(n)) {
@@ -2313,7 +2329,7 @@ public final class Main extends Activity implements Chat.Host {
             rw.setOnClickListener(v -> {
                 String n = a4num(r[1]);
                 if (n == null) {
-                    terr("Check " + r[1] + ". Use 7 to 15 digits.");
+                    terr("Check " + r[1] + ". Enter a phone number, a short code or an e-mail address.");
                     return;
                 }
                 if (!to.contains(n)) to.add(n);

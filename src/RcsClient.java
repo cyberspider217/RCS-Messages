@@ -1689,6 +1689,15 @@ public class RcsClient {
             if (db.sbi(th) < 0) db.ssb(th,ln.sid);
             String[] pe = db.rec(th);
             boolean many = pe.length > 1 || db.grp(th);
+            boolean ph = pe.length > 0;
+            for (String p4 : pe) {
+                if (!Main.a4ph(p4)) ph = false;
+            }
+            if (!ph && pe.length > 0) {
+                boolean eml = pe[0].indexOf('@') > 0;
+                p("send: thread " + th + " holds an address that no RCS registration covers, going over " + (many || ur != null || eml ? "MMS" : "SMS"));
+                return xms(cx,db,th,ln,pe,tx,ur,many || ur != null || eml);
+            }
             String mg = mgok(md,fp,tk) ? mgid(cx,db,th,ln,sp) : "";
             boolean end = ended(cx,ln,mg);
             if (end) {
@@ -1773,23 +1782,43 @@ public class RcsClient {
                 return NORP;
             }
             if (id) throw new IOException("Carrier messaging needs the phone numbers for this group.");
-            if (way == RcsAuto.Way.MMS) return MmsOut.send(cx,db,th,ln,pe,tx,ur);
+            if (way == RcsAuto.Way.MMS) return xms(cx,db,th,ln,pe,tx,ur,true);
             if (way != RcsAuto.Way.SMS || pe.length != 1 || ur != null) throw new IOException("No transport for this message.");
-            long row = db.proxy(th,pe[0]);
-            db.ssb(row,ln.sid);
-            String key = db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,Db.SSEND,null,null,null,android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX);
-            p("send: thread " + th + ", sms row " + key + " in the outbox");
-            boolean ok = false;
-            try {
-                String res = sms(cx,ln,pe[0],tx,key,th);
-                ok = true;
-                return res;
-            } finally {
-                if (!ok) db.sfin(key,false,-1);
-            }
+            return xms(cx,db,th,ln,pe,tx,ur,false);
         } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
             p("send: thread " + th + " failed: " + ex);
             return "Send failed: " + Tgm.fe(cx, String.valueOf(ex.getMessage()));
+        }
+    }
+
+    /**
+     * Hands a message to the carrier transports.
+     * @param cx  any context
+     * @param db  the app database
+     * @param th  the thread id
+     * @param ln  the sending line
+     * @param pe  the recipients
+     * @param tx  the text body
+     * @param ur  the file uri, or null
+     * @param mms true to send MMS, false to send SMS
+     * @return the transport receipt
+     * @throws IOException when no sms service exists / the MMS build fails
+     */
+    private static String xms(Context cx, Db db, long th, Tel ln, String[] pe, String tx, String ur, boolean mms) throws IOException {
+        if (mms) {
+            return MmsOut.send(cx,db,th,ln,pe,tx,ur);
+        }
+        long row = db.proxy(th,pe[0]);
+        db.ssb(row,ln.sid);
+        String key = db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,Db.SSEND,null,null,null,android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX);
+        p("send: thread " + th + ", sms row " + key + " in the outbox");
+        boolean ok = false;
+        try {
+            String res = sms(cx,ln,pe[0],tx,key,th);
+            ok = true;
+            return res;
+        } finally {
+            if (!ok) db.sfin(key,false,-1);
         }
     }
 
