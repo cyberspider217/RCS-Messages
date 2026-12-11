@@ -1073,9 +1073,10 @@ final class Db extends SQLiteOpenHelper {
                 int ty = ms ? c4.getInt(2) : c4.getInt(3);
                 row[5] = ms ? ty == Telephony.Mms.MESSAGE_BOX_INBOX ? Integer.valueOf(0)
                         : ty == Telephony.Mms.MESSAGE_BOX_SENT || ty == Telephony.Mms.MESSAGE_BOX_OUTBOX
-                        ? Integer.valueOf(1) : null
+                        || ty == Telephony.Mms.MESSAGE_BOX_FAILED ? Integer.valueOf(1) : null
                         : ty == Telephony.Sms.MESSAGE_TYPE_INBOX ? Integer.valueOf(0)
                         : ty == Telephony.Sms.MESSAGE_TYPE_SENT || ty == Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                        || ty == Telephony.Sms.MESSAGE_TYPE_FAILED || ty == Telephony.Sms.MESSAGE_TYPE_QUEUED
                         ? Integer.valueOf(1) : null;
                 if (ms && !((Boolean) row[10]).booleanValue()) {
                     if (c4.getInt(5) == Mms.NTF) {
