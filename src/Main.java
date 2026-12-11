@@ -3082,6 +3082,12 @@ public final class Main extends Activity implements Chat.Host {
                 v -> sp.edit().putBoolean("noiid", v).apply()));
         bd.addView(UiHelper.switchRow(this, "Send the RCS feature tags", sp.getBoolean("ftags", true),
                 v -> sp.edit().putBoolean("ftags", v).apply()));
+        SharedPreferences rp = getSharedPreferences("rcsc", 0);
+        for (Tel t5 : RcsClient.lns(this)) {
+            String mk = "imeis:" + t5.msis;
+            bd.addView(UiHelper.switchRow(this, "Send the IMEI in setup for " + Contacts.fmt(t5.msis),
+                    rp.getBoolean(mk, false), v -> rp.edit().putBoolean(mk, v).apply()));
+        }
         side(bd, UiHelper.label(this, "Code from SMS", cd), 16);
         side(bd, cd, 4);
         grp(bd, null, chip("Verify code", "verify", cd));

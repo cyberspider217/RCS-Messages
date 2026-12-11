@@ -706,16 +706,19 @@ public class RcsClient {
             lt = nw;
             sp.edit().putLong(tk, lt).commit();
         }
+        boolean fr = Cns.FRC.contains(t4.msis);
         long rw = Acs.rwt(cx, t4.msis);
-        if (rw > 0) {
-            p("acs: " + t4.msis + " waits " + rw + " s more for the server retry-after, the Register button doesn't skip it");
+        if (rw > 0 && fr) {
+            p("acs: " + t4.msis + " FALLBACK, the Register button goes through the " + rw + " s server retry-after (owner choice, Bugle waits it out)");
+        }
+        if (rw > 0 && !fr) {
+            p("acs: " + t4.msis + " waits " + rw + " s more for the server retry-after, tap Register to go anyway");
             CharSequence cn = cx.getSystemService(android.telephony.TelephonyManager.class)
                     .createForSubscriptionId(t4.sid).getSimCarrierIdName();
             throw new AcsFail("autoconfiguration for " + t4.msis + " waits for the server retry-after, carrier \""
                     + (cn == null ? "" : cn) + "\", next try in " + rw + " s" + le, null);
         }
         long at = n == 0 ? 0L : lt + abo(n);
-        boolean fr = Cns.FRC.contains(t4.msis);
         if (nw < at && !fr) {
             throw new AcsFail("autoconfiguration failed " + n + " times for " + t4.msis + ", next try in " + (at - nw) + " s" + le, null);
         }
@@ -745,7 +748,10 @@ public class RcsClient {
                 sp.edit().putString(wk, cs).commit();
             }
             Long ra = Acs.RA.get();
-            if (ra == null) {
+            if (ra == null && !Boolean.TRUE.equals(Acs.GOT.get())) {
+                sp.edit().putLong(tk, nw).commit();
+                p("acs: " + t4.msis + " sent no request, so the back-off stays at " + n + " passes");
+            } else if (ra == null) {
                 sp.edit().putLong(tk, nw).putInt(nk, n + 1).commit();
                 p("acs: " + t4.msis + " got no rcs token, " + (n + 1) + " failed passes, next pass in " + abo(n + 1) + " s");
             } else {

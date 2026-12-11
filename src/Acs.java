@@ -83,6 +83,7 @@ final class Acs {
     static final ThreadLocal<String> WHY = new ThreadLocal<>();
     static final ThreadLocal<Long> RA = new ThreadLocal<>();
     static final ThreadLocal<java.util.ArrayList<String>> STP = ThreadLocal.withInitial(java.util.ArrayList::new);
+    static final ThreadLocal<Boolean> GOT = new ThreadLocal<>();
     static final String[] SN = {"no-auth step", "SIM step", "number step", "attestation step", "number token step", "temp token step", "refresh step", "refresh attestation step"};
 
     /**
@@ -175,6 +176,7 @@ final class Acs {
      */
     private void ans(Http.Rsp rs4) {
         this.cde = rs4.code;
+        GOT.set(Boolean.TRUE);
         if ("0".equals(this.st)) {
             rat(rs4, SN[this.rung]);
         }
@@ -221,6 +223,7 @@ final class Acs {
         this.mtk = str2;
         WHY.remove();
         RA.remove();
+        GOT.remove();
         STP.get().clear();
         SharedPreferences sp = this.ctx.getSharedPreferences("rcsc", 0);
         this.rtk = sp.getString(pky("acs_tok"), "");
@@ -1248,8 +1251,10 @@ final class Acs {
         if (this.rung >= 1 && !this.t.imsi.isEmpty()) {
             m4.put("IMSI", this.t.imsi);
         }
-        if (!this.t.imei.isEmpty()) {
+        if (!this.t.imei.isEmpty() && this.ctx.getSharedPreferences("rcsc", 0).getBoolean("imeis:" + this.t.msis, false)) {
             m4.put("IMEI", this.t.imei);
+        } else if (!this.t.imei.isEmpty()) {
+            RcsClient.p("rcc.14: FALLBACK, IMEI left out (owner choice). Bugle drops the key when getImei throws (elop.b returns \"\", elwd.f skips the add), and that shape registers");
         }
         opt(m4, "GID1", this.t.gid);
         opt(m4, "device_type", RcsClient.DTYP);

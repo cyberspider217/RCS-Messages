@@ -2830,8 +2830,11 @@ final class Tgm {
             java.util.regex.Matcher s4 = SP.matcher(rw);
             s4.find();
             long m5 = (Long.parseLong(s4.group(2)) + 59) / 60;
-            fr = (s4.group(1).isEmpty() ? "The carrier" : s4.group(1)) + "'s setup server refused setup: " + s4.group(3) + "."
-                    + (m5 == 0 ? "" : " Next try in " + (m5 >= 60 ? m5 / 60 + " h " : "") + m5 % 60 + " min.");
+            String who = s4.group(1).isEmpty() ? "the carrier" : s4.group(1);
+            String nx = m5 == 0 ? "" : " Next try in " + (m5 >= 60 ? m5 / 60 + " h " : "") + m5 % 60 + " min.";
+            fr = s4.group(3).contains("sent no request")
+                    ? "RCS setup never reached " + who + ": " + s4.group(3) + "." + nx
+                    : (s4.group(1).isEmpty() ? "The carrier" : s4.group(1)) + "'s setup server refused setup: " + s4.group(3) + "." + nx;
         } else if (rw.contains("Register needs the acs rcs token")) {
             java.util.regex.Matcher n4 = NP.matcher(rw);
             fr = "RCS setup returned no token" + (n4.find() ? " (" + n4.group(1) + ")" : "");
