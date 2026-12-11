@@ -1608,6 +1608,13 @@ public class RcsClient {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
         int md = amod(db.mode(th),fp,seen,sp.getInt("defmode",Db.AUTO));
         boolean many = db.grp(th);
+        String[] rc = db.rec(th);
+        boolean ph = rc.length > 0;
+        for (String p4 : rc) {
+            if (!Main.a4ph(p4)) ph = false;
+        }
+        if (!ph && rc.length > 0)
+            return many || rc[0].indexOf('@') > 0 ? "MMS for text and files." : "SMS for text, MMS for files.";
         try {
             Tel line = asub(cx,db,th);
             byte[] tk = areg(sp,line.msis);

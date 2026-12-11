@@ -2311,7 +2311,7 @@ public final class Main extends Activity implements Chat.Host {
         if (rs.isEmpty()) {
             String n = a4num(q);
             sg.addView(UiHelper.text(this, q.isEmpty() ? "Contacts with a phone number show here."
-                    : n != null ? "No contact has this number. Tap Start chat to text it."
+                    : n != null ? "No contact has this address. Tap Start chat to send to it."
                     : "No contact matches \"" + q + "\".", UiHelper.DIM, false));
             return;
         }
