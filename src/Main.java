@@ -200,6 +200,18 @@ public final class Main extends Activity implements Chat.Host {
             phs.evictAll();
         }
     };
+    /** True while {@code sbw} watches the SIM list. */
+    private boolean subw;
+    private final SubscriptionManager.OnSubscriptionsChangedListener sbw =
+            new SubscriptionManager.OnSubscriptionsChangedListener() {
+        /** Redraws the screen and starts the RCS keeper when a SIM comes or goes. */
+        @Override
+        public void onSubscriptionsChanged() {
+            RcsClient.p("sim list changed, default sms sub " + SubscriptionManager.getDefaultSmsSubscriptionId());
+            rlq();
+            RcsKeep.start(getApplicationContext());
+        }
+    };
     /** True while {@code prw} watches the SMS and MMS provider. */
     private boolean prov;
     private final ContentObserver prw = new ContentObserver(hd) {
@@ -389,6 +401,10 @@ public final class Main extends Activity implements Chat.Host {
             getContentResolver().registerContentObserver(android.provider.Telephony.MmsSms.CONTENT_URI, true, prw);
             prov = true;
         }
+        if (!subw) {
+            getSystemService(SubscriptionManager.class).addOnSubscriptionsChangedListener(work, sbw);
+            subw = true;
+        }
         RcsKeep.lsn(() -> hd.post(() -> {
             if (vw == SETTINGS && sco != null && !isDestroyed()) lines(sco);
         }));
@@ -437,6 +453,7 @@ public final class Main extends Activity implements Chat.Host {
     protected void onDestroy() {
         if (chat != null) chat.close();
         chat = null;
+        if (subw) getSystemService(SubscriptionManager.class).removeOnSubscriptionsChangedListener(sbw);
         work.shutdown();
         if (phon) getContentResolver().unregisterContentObserver(phw);
         if (prov) getContentResolver().unregisterContentObserver(prw);
