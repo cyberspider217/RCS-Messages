@@ -138,6 +138,7 @@ public final class Main extends Activity implements Chat.Host {
     private int nsub = -1;
     private String fwdText;
     private String fwdUri;
+    private final ArrayList<String> fwdq = new ArrayList<>();
     private String sect = "";
     private TextView res;
     private LinearLayout sco;
@@ -511,6 +512,16 @@ public final class Main extends Activity implements Chat.Host {
             });
             return true;
         }
+        if (Intent.ACTION_SEND_MULTIPLE.equals(it.getAction())) {
+            ArrayList<Uri> us = it.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+            if (us == null || us.isEmpty()) {
+                RcsClient.p("share of many files without a stream list: " + it);
+                return false;
+            }
+            if (vw < 0) inbox();
+            shcm(us, Cid.nz(it.getStringExtra(Intent.EXTRA_TEXT)));
+            return true;
+        }
         if (Intent.ACTION_SEND.equals(it.getAction())) {
             String mt = it.getType();
             Uri u = it.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
@@ -562,20 +573,9 @@ public final class Main extends Activity implements Chat.Host {
         Context ap = getApplicationContext();
         work.execute(() -> {
             String out = null, er = null;
-            java.io.File f = null;
             try {
-                String dn = Shared.displayName(ap, u);
-                int dt = dn.lastIndexOf('.');
-                String ext = dt > 0 ? dn.substring(dt + 1) : "";
-                if (!ext.matches("[A-Za-z0-9]{1,10}")) ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(ap.getContentResolver().getType(u));
-                f = Shared.make(ap, "share", ext == null ? "bin" : ext);
-                try (java.io.InputStream in = ap.getContentResolver().openInputStream(u)) {
-                    if (in == null) throw new IOException("no stream for " + u);
-                    java.nio.file.Files.copy(in, f.toPath());
-                }
-                out = Shared.uri(ap, f).toString();
+                out = cpsh(ap, u);
             } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException ex) {
-                if (f != null && f.exists() && !f.delete()) RcsClient.p("error deleting partial share copy " + f);
                 er = "error copying shared file: " + ex;
             }
             String o2 = out, e2 = er;
@@ -583,6 +583,68 @@ public final class Main extends Activity implements Chat.Host {
                 if (isDestroyed()) return;
                 if (e2 != null) notice(e2);
                 else forward(tx, o2);
+            });
+        });
+    }
+
+    /**
+     * Copies a shared file into the app share folder.
+     * @param ap the app context
+     * @param u  the shared file
+     * @return the uri of the copy, as a string
+     * @throws IOException              when the stream won't open or the copy fails
+     * @throws IllegalArgumentException when the provider rejects the uri
+     * @throws SecurityException        when the grant doesn't cover the uri
+     */
+    private static String cpsh(Context ap, Uri u) throws IOException {
+        java.io.File f = null;
+        try {
+            String dn = Shared.displayName(ap, u);
+            int dt = dn.lastIndexOf('.');
+            String ext = dt > 0 ? dn.substring(dt + 1) : "";
+            if (!ext.matches("[A-Za-z0-9]{1,10}")) ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(ap.getContentResolver().getType(u));
+            f = Shared.make(ap, "share", ext == null ? "bin" : ext);
+            try (java.io.InputStream in = ap.getContentResolver().openInputStream(u)) {
+                if (in == null) throw new IOException("no stream for " + u);
+                java.nio.file.Files.copy(in, f.toPath());
+            }
+            return Shared.uri(ap, f).toString();
+        } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException ex) {
+            if (f != null && f.exists() && !f.delete()) RcsClient.p("error deleting partial share copy " + f);
+            throw ex;
+        }
+    }
+
+    /**
+     * Takes a share of many files.
+     * The first file opens the picker. The rest wait in {@code fwdq} and go out as separate
+     * messages right after the first send.
+     * @param us the shared files
+     * @param tx the shared text, or an empty string
+     */
+    private void shcm(ArrayList<Uri> us, String tx) {
+        Context ap = getApplicationContext();
+        work.execute(() -> {
+            ArrayList<String> out = new ArrayList<>();
+            String er = null;
+            for (Uri u : us) {
+                try {
+                    out.add(cpsh(ap, u));
+                } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException ex) {
+                    er = "error copying shared file " + u + ": " + ex;
+                    break;
+                }
+            }
+            String e2 = er;
+            hd.post(() -> {
+                if (isDestroyed()) return;
+                if (e2 != null) {
+                    notice(e2);
+                    return;
+                }
+                RcsClient.p("share of " + out.size() + " files, the first one opens the picker and " + (out.size() - 1) + " wait for the send");
+                forward(tx, out.get(0));
+                fwdq.addAll(out.subList(1, out.size()));
             });
         });
     }
@@ -2242,10 +2304,12 @@ public final class Main extends Activity implements Chat.Host {
             if (!tx.isEmpty()) to.add(tx);
         }
         ArrayList<String> kept = new ArrayList<>(to);
+        ArrayList<String> kq4 = new ArrayList<>(fwdq);
         String ft2 = fwdText, fu2 = fwdUri;
         to.clear();
         fwdText = null;
         fwdUri = null;
+        fwdq.clear();
         inbox();
         if (kept.isEmpty() && ft2 == null && fu2 == null) return;
         Chat.undo(notes, "Recipient list cleared.", () -> {
@@ -2253,6 +2317,7 @@ public final class Main extends Activity implements Chat.Host {
             fwdText = ft2;
             fwdUri = fu2;
             newChat();
+            fwdq.addAll(kq4);
         }, () -> { });
     }
 
@@ -2348,6 +2413,7 @@ public final class Main extends Activity implements Chat.Host {
     public void forward(String text, String uri) {
         fwdText = text;
         fwdUri = uri;
+        fwdq.clear();
         to.clear();
         newChat();
     }
@@ -3478,7 +3544,7 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Sends a message over the line that fits the thread.
+     * Sends a message over the line that fits the thread, and the files a share of many files queued.
      * @param t    the thread id
      * @param text the text, or empty
      * @param uri  the attachment uri, or null
@@ -3488,7 +3554,14 @@ public final class Main extends Activity implements Chat.Host {
      */
     @Override
     public String send(long t, String text, String uri, String rq, String wi) {
-        return RcsClient.send(getApplicationContext(), db, t, text, uri, rq, wi);
+        String r4 = RcsClient.send(getApplicationContext(), db, t, text, uri, rq, wi);
+        ArrayList<String> q4 = new ArrayList<>(fwdq);
+        fwdq.clear();
+        for (String u4 : q4) {
+            RcsClient.p("share of many files: sending the queued file " + u4);
+            RcsClient.send(getApplicationContext(), db, t, "", u4, "", "");
+        }
+        return r4;
     }
 
     /**
