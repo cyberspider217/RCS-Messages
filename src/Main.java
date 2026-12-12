@@ -3941,6 +3941,12 @@ public final class Main extends Activity implements Chat.Host {
                 stopSelf(id);
                 return START_NOT_STICKY;
             }
+            String sj = it.getStringExtra(Intent.EXTRA_SUBJECT);
+            if (sj != null && !sj.trim().isEmpty()) {
+                RcsClient.p("respond via message carries the subject \"" + sj.trim() + "\", sending it as the first line");
+                tx = sj.trim() + "\n" + tx;
+            }
+            final String bd = tx;
             ArrayList<String> ns = new ArrayList<>();
             for (String p : d.getSchemeSpecificPart().replaceFirst("^//", "").replaceFirst("\\?.*$", "").split("[,;]")) {
                 String n = a4num(p);
@@ -3956,7 +3962,7 @@ public final class Main extends Activity implements Chat.Host {
                 Db db = Db.one(cx);
                 try {
                     long t = db.lnew(String.join(", ", ns), ns.toArray(new String[0]), false);
-                    String r = RcsClient.send(cx, db, t, tx, null, "", "");
+                    String r = RcsClient.send(cx, db, t, bd, null, "", "");
                     if (!Later.sent(r)) Notify.failed(cx, t, r);
                 } finally {
                     stopSelf(id);
