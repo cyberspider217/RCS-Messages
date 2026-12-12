@@ -253,6 +253,19 @@ final class Http {
     }
 
     /**
+     * Checks that a host did not resolve to a loopback address.
+     * @param hs the host name from the url
+     * @param ia the address the resolver gave
+     * @throws IOException when a remote host resolves to loopback, which a DNS blocker does
+     */
+    static void lbk(String hs, InetAddress ia) throws IOException {
+        if (!ia.isLoopbackAddress() || hs.equals("localhost") || hs.startsWith("127.") || hs.equals("::1")) {
+            return;
+        }
+        throw new IOException("a DNS blocker is blocking registration: " + hs + " resolves to " + ia.getHostAddress());
+    }
+
+    /**
      * Sends a request and reads the response, storing any cookies it sets.
      * @param str           the method
      * @param str2          the url
@@ -271,6 +284,7 @@ final class Http {
                 this.net.bindSocket(raw);
                 InetAddress ia = this.net.getByName(url.host);
                 RcsClient.p("http: " + url.host + " over " + this.net + " at " + ia.getHostAddress());
+                lbk(url.host, ia);
                 raw.connect(new InetSocketAddress(ia, url.port), this.tmo);
                 raw.setSoTimeout(this.tmo);
                 socket = raw;
@@ -285,7 +299,9 @@ final class Http {
                 }
             } else if (url.tls) {
                 SSLSocket sSLSocket = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
-                sSLSocket.connect(new InetSocketAddress(addr(url.host), url.port), this.tmo);
+                InetAddress ia = addr(url.host);
+                lbk(url.host, ia);
+                sSLSocket.connect(new InetSocketAddress(ia, url.port), this.tmo);
                 sSLSocket.setSoTimeout(this.tmo);
                 SSLParameters sp = sSLSocket.getSSLParameters();
                 sp.setServerNames(Collections.singletonList(new SNIHostName(url.host)));
@@ -295,7 +311,9 @@ final class Http {
                 socket = sSLSocket;
             } else {
                 socket = new Socket();
-                socket.connect(new InetSocketAddress(addr(url.host), url.port), this.tmo);
+                InetAddress ia = addr(url.host);
+                lbk(url.host, ia);
+                socket.connect(new InetSocketAddress(ia, url.port), this.tmo);
                 socket.setSoTimeout(this.tmo);
             }
             StringBuilder sb = new StringBuilder();
