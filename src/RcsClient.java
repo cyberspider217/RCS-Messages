@@ -1823,7 +1823,8 @@ public class RcsClient {
         }
         long row = db.proxy(th,pe[0]);
         db.ssb(row,ln.sid);
-        String key = db.add(row,1,tx,System.currentTimeMillis(),Db.WSMS,Db.SSEND,null,null,null,android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX);
+        long nw4 = System.currentTimeMillis();
+        String key = db.add(row,1,tx,nw4,Db.WSMS,Db.SSEND,null,null,null,android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX,nw4);
         p("send: thread " + th + ", sms row " + key + " in the outbox");
         boolean ok = false;
         try {

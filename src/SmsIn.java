@@ -34,10 +34,14 @@ final class SmsIn {
         }
         StringBuilder sb = new StringBuilder();
         String ad = "?";
+        long sn = 0L;
         boolean got = false;
         for (SmsMessage s4 : m4) {
             if (s4 == null) {
                 continue;
+            }
+            if (sn == 0L) {
+                sn = s4.getTimestampMillis();
             }
             RcsClient.p("sms_deliver from " + s4.getOriginatingAddress()
                     + " at " + s4.getTimestampMillis());
@@ -59,7 +63,8 @@ final class SmsIn {
         if (sn4 >= 0) {
             d4.ssb(th, sn4);
         }
-        String id = d4.add(th, 0, bd, ts, Db.WSMS, 0, null, null, null);
+        String id = d4.add(th, 0, bd, ts, Db.WSMS, 0, null, null, null,
+                android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX, sn == 0L ? ts : sn);
         String[] rx = Tgm.smsReaction(bd);
         if (rx != null) d4.reactText(th, id, ad, rx[0], rx[1], "1".equals(rx[2]), ts);
         boolean kp = RcsKeep.onSms(cx, ad, bd, sn4);

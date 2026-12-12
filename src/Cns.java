@@ -1593,7 +1593,8 @@ final class Cns {
         Db d4 = Db.one(this.ctx);
         long th = d4.tid(strDest, 0);
         if (this.t.sid >= 0) d4.ssb(th, this.t.sid);
-        String k4 = d4.add(th, 1, iPort >= 0 ? strBody : strSend, System.currentTimeMillis(), Db.WSMS, Db.SSEND, null, null, null, android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX);
+        long nw4 = System.currentTimeMillis();
+        String k4 = d4.add(th, 1, iPort >= 0 ? strBody : strSend, nw4, Db.WSMS, Db.SSEND, null, null, null, android.provider.Telephony.Sms.MESSAGE_TYPE_OUTBOX, nw4);
         d4.sv("vc:" + th, "1");
         android.app.PendingIntent pi = RcsClient.Srx.spi(this.ctx, RcsClient.Srx.SNT, k4, 0, th);
         this.mtg = k4;

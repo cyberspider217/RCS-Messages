@@ -1721,7 +1721,7 @@ final class Db extends SQLiteOpenHelper {
      */
     String add(long t4, int dr, String bd, long ts, int x4, int st, String ur, String mt, String fr) {
         return add(t4, dr, bd, ts, x4, st, ur, mt, fr, dr == 1
-                ? Telephony.Sms.MESSAGE_TYPE_SENT : Telephony.Sms.MESSAGE_TYPE_INBOX);
+                ? Telephony.Sms.MESSAGE_TYPE_SENT : Telephony.Sms.MESSAGE_TYPE_INBOX, ts);
     }
 
     /**
@@ -1736,10 +1736,11 @@ final class Db extends SQLiteOpenHelper {
      * @param mt the attachment mime type, or null
      * @param fr the sender of an inbound RCS row in E.164, or null to use the thread address
      * @param ty the {@code Telephony.Sms} type of an SMS row, for example OUTBOX for a send that waits on the radio
+     * @param sn the time the network says the message left the sender, in milliseconds
      * @return the key value key of the row
      * @throws IllegalStateException when the provider refuses the insert
      */
-    String add(long t4, int dr, String bd, long ts, int x4, int st, String ur, String mt, String fr, int ty) {
+    String add(long t4, int dr, String bd, long ts, int x4, int st, String ur, String mt, String fr, int ty, long sn) {
         if (loc(t4)) {
             throw new IllegalStateException("local threads do not use the telephony provider");
         }
@@ -1779,7 +1780,7 @@ final class Db extends SQLiteOpenHelper {
         cv.put(Telephony.Sms.ADDRESS, addr(t4));
         cv.put(Telephony.Sms.BODY, bd);
         cv.put(Telephony.Sms.DATE, Long.valueOf(ts));
-        cv.put(Telephony.Sms.DATE_SENT, Long.valueOf(ts));
+        cv.put(Telephony.Sms.DATE_SENT, Long.valueOf(sn));
         cv.put(Telephony.Sms.READ, Integer.valueOf(dr == 1 ? 1 : 0));
         cv.put(Telephony.Sms.SEEN, Integer.valueOf(dr == 1 ? 1 : 0));
         cv.put(Telephony.Sms.TYPE, Integer.valueOf(ty));
