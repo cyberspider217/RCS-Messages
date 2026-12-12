@@ -1,8 +1,11 @@
 # JivingJibe
-
 JivingJibe is an SMS, MMS, and RCS messaging app for Android. It can register with Google's Jibe RCS backend, so you get RCS (and e2ee MLS chats) with Google Messages / Crapple users, all w/o Google Messages or Play services on the phone.
 
 RCS messages get stored in the android SMS/MMS database and get tagged, so this should work cross-profile (for Graphene users, this is assuming your secondary user has access to sms/calling).
+
+## Compatibility
+Some carriers like Tracfone are currently known to be incompatible. I am working in figuring out why this is happening, and hopefully fixing it.
+This project was made and tested on GrapheneOS and Cape; this combo will get you the best support from me.
 
 ## Build
 First, set ANDROID_HOME and ANDROID_NDK. Then, run:
@@ -11,10 +14,9 @@ First, set ANDROID_HOME and ANDROID_NDK. Then, run:
 ```
 
 ### Droidbard
-DroidGuard is required by Jibe to register. In Messages, DG runs inside droidbard, which you can find here: https://oddbyte.dev/git/oddbyte/droidbard.git
+DroidGuard is required by Jibe to register. In Messages, DG runs inside my droidbard project, which you can find here: https://oddbyte.dev/git/oddbyte/droidbard.git
 
-The build script clones droidbard, builds libdroidbard.so, builds the MLS engine in `mls/` (Rust, mls-rs 0.58.0), and packs signed APKs (for arm64-v8a, armeabi-v7a, x86_64, x86) into `out/`.
+The build script builds droidbard, the MLS engine in `mls/` (Rust, mls-rs 0.58.0), and packs signed APKs (for arm64-v8a, armeabi-v7a, x86_64, x86) into `out/`.
 
 ## License
-
 GPL-2.0-or-later. The full text is in COPYING. See LICENSE-NOTES.md for the third-party parts.
