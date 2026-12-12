@@ -427,7 +427,12 @@ final class Acs {
             RcsClient.p("rcc.14: otp step Droid-Guard attached, keys " + m4.keySet());
         }
         String b5 = this.aurl.startsWith("http:") ? "https:" + this.aurl.substring(5) : this.aurl;
-        String u4 = b5 + "?" + Http.qs(new LinkedHashMap<>(java.util.Collections.singletonMap("OTP", cd)));
+        this.rung = 1;
+        LinkedHashMap<String, String> q4 = pars(null, false, iit(false));
+        q4.put("OTP", cd);
+        RcsClient.p("rcc.14: otp step carries the whole SIM step query plus OTP, the way Bugle's VerifyOtpState builds it"
+                + " (elqy L648 \"Using OTP authenticated config server query\", the query comes from elwd.a)");
+        String u4 = b5 + "?" + Http.qs(q4);
         long t0 = System.currentTimeMillis();
         Http.Rsp rs4 = this.h.get(u4, hd4);
         RcsClient.p("rcc.14: otp step answered " + rs4.code + " in " + (System.currentTimeMillis() - t0) + " ms");
