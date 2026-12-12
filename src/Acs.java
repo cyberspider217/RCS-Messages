@@ -67,6 +67,7 @@ final class Acs {
     static final int REFR = 6;
     static final int RFA = 7;
     private int rung;
+    private boolean otw;
     private String rtk = "";
     private String non = "";
     private String rvr = "1";
@@ -500,6 +501,11 @@ final class Acs {
         if (!this.dgu || (c4 != null && full(c4))) {
             return c4;
         }
+        if (this.otw && c4 == null) {
+            RcsClient.p("rcc.14: " + SN[this.rung] + " answered " + this.cde + " w/ a session cookie and no configuration,"
+                    + " so the carrier wants a sign-in code. No Droid-Guard retry, Bugle's elon.h waits for the code here");
+            return c4;
+        }
         if (this.cde == 503 || this.cde == 429 || wts(SN[this.rung] + " retry w/ Droid-Guard")) {
             RcsClient.p("rcc.14: " + SN[this.rung] + " answered " + this.cde + " w/o Droid-Guard, no retry w/ it, the server asked for a wait");
             return c4;
@@ -653,7 +659,8 @@ final class Acs {
         RcsClient.blk("rcc.14 config answer", rs4.head());
         RcsClient.blk("rcc.14 config body", rs4.text());
         Tgm.dmp("acs-" + this.rung + ".txt", (str3 + "\n" + rs4.head() + "\n" + rs4.text()).getBytes(StandardCharsets.UTF_8));
-        if (rs4.hd("set-cookie") != null) {
+        this.otw = rs4.hd("set-cookie") != null;
+        if (this.otw) {
             this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_ck"), this.h.ckh()).commit();
             RcsClient.p("rcc.14: stored the ACS cookie for the otp step");
         }
