@@ -68,6 +68,41 @@ final class SmsIn {
     }
 
     /**
+     * Takes the provider change broadcasts that the default SMS app gets.
+     */
+    public static final class Prv extends android.content.BroadcastReceiver {
+        /**
+         * Logs the change and wakes the store listener, so a live screen draws the provider again.
+         * @param cx the context
+         * @param it the broadcast intent
+         */
+        @Override
+        public void onReceive(Context cx, Intent it) {
+            RcsClient.p("provider change: " + it.getAction() + " uri " + it.getDataString()
+                    + " deleted " + it.getStringExtra(Telephony.Mms.Intents.DELETED_CONTENTS));
+            Db.fire();
+        }
+    }
+
+    /**
+     * Takes the SIM storage full broadcast.
+     */
+    public static final class Full extends android.content.BroadcastReceiver {
+        /**
+         * Logs the SIM storage state and tells the user that the SIM holds no more messages.
+         * @param cx the context
+         * @param it the broadcast intent
+         */
+        @Override
+        public void onReceive(Context cx, Intent it) {
+            RcsClient.p("sim storage full on sub " + it.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+                    SubscriptionManager.INVALID_SUBSCRIPTION_ID) + ", the radio stores no more class 2 messages");
+            Notify.simFull(cx, it.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+                    SubscriptionManager.INVALID_SUBSCRIPTION_ID));
+        }
+    }
+
+    /**
      * Logs every SMS_RECEIVED and DATA_SMS_RECEIVED broadcast (any port), and hands SMS_RECEIVED text to the RCS keeper and to a Constellation MT check.
      */
     public static final class Raw extends android.content.BroadcastReceiver {

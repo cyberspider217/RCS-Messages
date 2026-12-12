@@ -372,7 +372,7 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /** Runs the listener that watch set, when one is set. */
-    private static void fire() {
+    static void fire() {
         Runnable r = WT;
         if (r != null) r.run();
     }

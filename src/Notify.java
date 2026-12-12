@@ -41,6 +41,7 @@ final class Notify {
     static final String EXTRA_LIST = "list";
     private static final String LATE = "undelivered";
     private static final String TLATE = "late";
+    private static final String SIMF = "simfull";
 
     private static final String GROUP = "jj_messages";
     private static final String FGRP = "folders";
@@ -343,6 +344,31 @@ final class Notify {
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .setContentIntent(PendingIntent.getActivity(cx, 0, in,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
+    }
+
+    /**
+     * Tells the user that the SIM of a line holds no more messages.
+     * @param cx any context
+     * @param sb the subscription id of the line, or {@code INVALID_SUBSCRIPTION_ID}
+     */
+    static void simFull(Context cx, int sb) {
+        NotificationManager nm = cx.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(SIMF, "SIM storage full",
+                NotificationManager.IMPORTANCE_DEFAULT));
+        String ln = sb < 0 ? "" : Cid.nz(new Tel(cx, sb).msis);
+        nm.notify(SIMF, ID, new Notification.Builder(cx, SIMF)
+                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setColor(PURPLE)
+                .setContentTitle("SIM storage full")
+                .setContentText(ln.isEmpty() ? "Delete messages stored on the SIM to receive more."
+                        : "Delete messages stored on the SIM of " + ln + " to receive more.")
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(cx, 0,
+                        new Intent(cx, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                .setData(Uri.parse("jj://simfull/" + sb)),
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build());
     }

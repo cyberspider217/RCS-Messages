@@ -130,6 +130,24 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name="dev.oddbyte.jivingjibe.SmsIn$Prv"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.provider.action.EXTERNAL_PROVIDER_CHANGE" />
+                <action android:name="android.intent.action.CONTENT_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name="dev.oddbyte.jivingjibe.SmsIn$Full"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SIM_FULL" />
+            </intent-filter>
+        </receiver>
+
         <receiver android:name="dev.oddbyte.jivingjibe.NotifyActions" android:exported="false" />
         <receiver android:name="dev.oddbyte.jivingjibe.MmsIn$Rx" android:exported="false" />
         <receiver android:name="dev.oddbyte.jivingjibe.RcsClient$Srx" android:exported="false" />

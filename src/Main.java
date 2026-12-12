@@ -200,6 +200,18 @@ public final class Main extends Activity implements Chat.Host {
             phs.evictAll();
         }
     };
+    /** True while {@code prw} watches the SMS and MMS provider. */
+    private boolean prov;
+    private final ContentObserver prw = new ContentObserver(hd) {
+        /**
+         * Queues a redraw when the SMS or MMS provider changes under the app.
+         * @param self the flag the framework passes (unused)
+         */
+        @Override
+        public void onChange(boolean self) {
+            rlq();
+        }
+    };
 
     /**
      * Sets up the fonts, the store and the first screen.
@@ -373,6 +385,10 @@ public final class Main extends Activity implements Chat.Host {
             }
         });
         Db.watch(() -> hd.post(this::rlq));
+        if (!prov) {
+            getContentResolver().registerContentObserver(android.provider.Telephony.MmsSms.CONTENT_URI, true, prw);
+            prov = true;
+        }
         RcsKeep.lsn(() -> hd.post(() -> {
             if (vw == SETTINGS && sco != null && !isDestroyed()) lines(sco);
         }));
@@ -423,6 +439,7 @@ public final class Main extends Activity implements Chat.Host {
         chat = null;
         work.shutdown();
         if (phon) getContentResolver().unregisterContentObserver(phw);
+        if (prov) getContentResolver().unregisterContentObserver(prw);
         super.onDestroy();
     }
 
