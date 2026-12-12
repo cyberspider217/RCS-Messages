@@ -1,4 +1,7 @@
 # JivingJibe
+
+[<img src="docs/badge_obtainium.png" alt="Get it on Obtainium" height="48">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.oddbyte.jivingjibe%22%2C%22url%22%3A%22https%3A%2F%2Foddbyte.dev%2Fgit%2Foddbyte%2Fjivingjibe%22%2C%22author%22%3A%22oddbyte%22%2C%22name%22%3A%22JivingJibe%22%2C%22overrideSource%22%3A%22GitHub%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Atrue%7D%22%7D)
+
 JivingJibe is an SMS, MMS, and RCS messaging app for Android. It can register with Google's Jibe RCS backend, so you get RCS (and e2ee MLS chats) with Google Messages / Crapple users, all w/o Google Messages or Play services on the phone.
 
 RCS messages get stored in the android SMS/MMS database and get tagged, so this should work cross-profile (for Graphene users, this is assuming your secondary user has access to sms/calling).
