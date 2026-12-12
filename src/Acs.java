@@ -131,11 +131,16 @@ final class Acs {
     /**
      * Checks the retry-after wait of the line before the next request and logs a stop.
      * @param w4 the next request, for the log line
-     * @return true when the pass has to stop and wait
+     * @return true when the pass has to stop and wait, false when the Register button forced the pass
      */
     private boolean wts(String w4) {
         long s4 = rwt(this.ctx, this.t.msis);
         if (s4 <= 0) {
+            return false;
+        }
+        if (Cns.FRC.contains(this.t.msis)) {
+            RcsClient.p("rcc.14: FALLBACK, " + w4 + " runs inside the " + s4
+                    + " s server retry-after, the Register button forced the pass (Bugle waits it out)");
             return false;
         }
         long e5 = System.currentTimeMillis() / 1000L + s4;
