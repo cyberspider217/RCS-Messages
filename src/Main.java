@@ -838,15 +838,16 @@ public final class Main extends Activity implements Chat.Host {
     private void route() {
         SharedPreferences sp = prefs();
         boolean off = sp.getBoolean("norcs", false);
-        if (!smsOwned()) welcome();
-        else if (!off && RcsKeep.need(this)) rcsPage();
+        if (!smsOwned()) {
+            welcome();
+            return;
+        }
+        asks();
+        if (!off && RcsKeep.need(this)) rcsPage();
         else if (!off && Dcl.blocked(this)) dclPage();
         else if (!sp.getBoolean("bubseen", false)
                 && bubp() == NotificationManager.BUBBLE_PREFERENCE_NONE) bubblePage();
-        else {
-            asks();
-            inbox();
-        }
+        else inbox();
     }
 
     /** Asks once for the notification, contacts, and phone number perms that the SMS role didn't grant. */
