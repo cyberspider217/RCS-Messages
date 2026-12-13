@@ -148,6 +148,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name="dev.oddbyte.jivingjibe.SmsIn$Cb"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_CB_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
         <receiver android:name="dev.oddbyte.jivingjibe.NotifyActions" android:exported="false" />
         <receiver android:name="dev.oddbyte.jivingjibe.MmsIn$Rx" android:exported="false" />
         <receiver android:name="dev.oddbyte.jivingjibe.RcsClient$Srx" android:exported="false" />
