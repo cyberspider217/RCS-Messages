@@ -2718,7 +2718,7 @@ final class Tgm {
             case 31: return "Silent sign-in conflict";
             case 32: return "Identity proof rejected";
             case 33: return "Can't join group without a contact";
-            case 34: return "RCS setup must be redone";
+            case 34: return "RCS setup is no longer valid, tap Register";
             case 35: return "Group not found";
             case 36: return "Not a member of this group";
             case 37: return "Group admin only";

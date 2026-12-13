@@ -601,6 +601,8 @@ public final class RcsKeep {
             return;
         }
         if (!frc && nw - sp.getLong(rk, 0L) < WAIT) {
+            RcsClient.p("keep: " + ms + " RCS sign-in waits " + (WAIT - (nw - sp.getLong(rk, 0L)))
+                    + " s more, because each try costs Constellation calls. The Register button skips this gap");
             return;
         }
         Tgm.RAP = Tgm.APP;
