@@ -42,6 +42,7 @@ final class Notify {
     private static final String LATE = "undelivered";
     private static final String TLATE = "late";
     private static final String SIMF = "simfull";
+    private static final String AREA = "areamsg";
 
     private static final String GROUP = "jj_messages";
     private static final String FGRP = "folders";
@@ -370,6 +371,27 @@ final class Notify {
                         new Intent(cx, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                                 .setData(Uri.parse("jj://simfull/" + sb)),
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
+    }
+
+    /**
+     * Posts a quiet notice for a normal cell broadcast.
+     * @param cx     any context
+     * @param serial the broadcast serial number, used as the notification id
+     * @param body   the broadcast text
+     */
+    static void area(Context cx, int serial, String body) {
+        NotificationManager nm = cx.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(AREA, "Area messages",
+                NotificationManager.IMPORTANCE_LOW));
+        nm.notify(AREA, serial, new Notification.Builder(cx, AREA)
+                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setColor(PURPLE)
+                .setContentTitle("Area message")
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
                 .build());
     }
 
