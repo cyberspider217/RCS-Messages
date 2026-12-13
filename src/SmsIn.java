@@ -153,4 +153,33 @@ final class SmsIn {
             }
         }
     }
+
+    /** Posts a quiet notice for a normal cell broadcast (the system handles emergency alerts). */
+    public static final class Cb extends android.content.BroadcastReceiver {
+        /**
+         * Posts a quiet area notice for a non-emergency cell broadcast, read by reflection because {@code SmsCbMessage} is a system api.
+         * @param cx the context
+         * @param it the broadcast intent, with the cell broadcast message in the {@code "message"} extra
+         */
+        @Override
+        public void onReceive(Context cx, Intent it) {
+            android.os.Parcelable p4 = it.getParcelableExtra("message");
+            if (p4 == null) {
+                RcsClient.p("cell broadcast received with no message extra");
+                return;
+            }
+            try {
+                Class<?> c4 = p4.getClass();
+                boolean em = (Boolean) c4.getMethod("isEmergencyMessage").invoke(p4);
+                int sn = (Integer) c4.getMethod("getSerialNumber").invoke(p4);
+                int sc = (Integer) c4.getMethod("getServiceCategory").invoke(p4);
+                String bd = (String) c4.getMethod("getMessageBody").invoke(p4);
+                RcsClient.p("cell broadcast serial " + sn + " category " + sc + " emergency " + em);
+                if (em || bd == null || bd.isEmpty()) return;
+                Notify.area(cx, sn, bd);
+            } catch (ReflectiveOperationException | ClassCastException e4) {
+                RcsClient.err("error reading the cell broadcast message", e4);
+            }
+        }
+    }
 }
