@@ -551,7 +551,8 @@ public class RcsClient {
             }
             long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
             if (!frc && nw < at) {
-                throw new IOException("refresh failed, " + n + " failed Register tries, next Register try in " + (at - nw) + " s", e4);
+                throw new IOException((ns ? "no registration yet, " : "refresh failed, ") + n
+                        + " failed Register tries, next Register try in " + (at - nw) + " s", e4);
             }
             err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", registering again", e4);
             try {

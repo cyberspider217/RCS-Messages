@@ -2838,6 +2838,8 @@ final class Tgm {
         } else if (rw.contains("Register needs the acs rcs token")) {
             java.util.regex.Matcher n4 = NP.matcher(rw);
             fr = "RCS setup returned no token" + (n4.find() ? " (" + n4.group(1) + ")" : "");
+        } else if (rw.contains("no registration yet") || rw.contains("RegisterRefresh skipped")) {
+            fr = "Register failed";
         } else if (rw.contains("refresh failed")) {
             fr = "Renew failed";
         } else if (rw.contains("rst_stream") || rw.contains("goaway")) {
