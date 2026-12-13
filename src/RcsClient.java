@@ -988,7 +988,7 @@ public class RcsClient {
         try {
             byte[] nt = rfr(cx, g4, t4, System.currentTimeMillis() * 1000L, true);
             if (ap) {
-                boolean et = has(Tgm.cvals("cap09", new long[0]), 1L) || has(Tgm.cvals("cap30", new long[0]), 1L);
+                boolean et = has(Tgm.cvals("cap09", new long[0]), 1L) || has(Tgm.cvals("cap30", Tgm.C30), 1L);
                 sp.edit().putInt(sk, et || sp.getInt(sk, 0) == 3 ? 3 : 2).commit();
             }
             return nt;
@@ -4035,7 +4035,7 @@ public class RcsClient {
                 : ct.length() + " chars, " + hms(pl(ce, 0L) - nw));
         sb.append("\nfield 16       ").append(lst(Tgm.cvals("cap16", Tgm.C16)));
         sb.append("\nfield 9        ").append(lst(Tgm.cvals("cap09", new long[0])));
-        sb.append("\nfield 30       ").append(lst(Tgm.cvals("cap30", new long[0])));
+        sb.append("\nfield 30       ").append(lst(Tgm.cvals("cap30", Tgm.C30)));
         return sb.toString();
     }
 
@@ -4079,7 +4079,7 @@ public class RcsClient {
         sb.append("capabilities declared at register\n");
         sb.append("  field 16  ").append(lst(Tgm.cvals("cap16", Tgm.C16))).append('\n');
         sb.append("  field 9   dropped, no writer in bugle\n");
-        sb.append("  field 30  ").append(lst(Tgm.cvals("cap30", new long[0]))).append('\n');
+        sb.append("  field 30  ").append(lst(Tgm.cvals("cap30", Tgm.C30))).append('\n');
         sb.append('\n');
         sb.append("last grpc-status per method\n");
         if (Tgm.ST.isEmpty()) {

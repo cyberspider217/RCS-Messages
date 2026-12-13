@@ -3228,7 +3228,7 @@ public final class Main extends Activity implements Chat.Host {
                 v -> sp.edit().putBoolean("rawerr", v).apply()));
         caps(bd, "Sign-in features, fixed after Register", "cap16", RcsClient.XV, RcsClient.XN, Tgm.C16);
         caps(bd, "Device features, first list", "cap09", RcsClient.FV, RcsClient.FN, new long[0]);
-        caps(bd, "Device features, second list", "cap30", RcsClient.FV, RcsClient.FN, new long[0]);
+        caps(bd, "Device features, second list", "cap30", RcsClient.FV, RcsClient.FN, Tgm.C30);
         cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(ADV, cl);
     }

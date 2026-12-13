@@ -768,6 +768,7 @@ final class Tgm {
     }
 
     static final long[] C16 = {6L, 15L, 16L, 17L};
+    static final long[] C30 = {1L, 2L, 5L};
 
     static final String[][] FTAG = {
         {"+g.3gpp.icsi-ref", "urn:urn-7:3gpp-service.ims.icsi.oma.cpm.session.group"},
@@ -933,7 +934,7 @@ final class Tgm {
         if (this.pks != null && !ox(28)) {
             p4.raw(28, this.pks);
         }
-        long[] c30 = cvals("cap30", new long[0]);
+        long[] c30 = cvals("cap30", C30);
         Pbw q30 = new Pbw();
         if (c30.length > 0) {
             Pbw g30 = new Pbw();
