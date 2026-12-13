@@ -97,6 +97,11 @@ final class MmsIn {
             RcsClient.p("mms report type=0x" + Integer.toHexString(m4.ty) + " mid=" + m4.mid
                     + " status=0x" + Integer.toHexString(m4.ss) + " to=" + m4.to + " from=" + m4.fr
                     + " date=" + m4.dt + ", no download");
+            if (m4.ty == Mms.DLV && m4.ss == 0x81 && m4.mid != null && !m4.mid.isEmpty()) {
+                boolean hit = Db.one(cx).mdlv(m4.mid);
+                RcsClient.p("mms delivery report m_id " + m4.mid
+                        + (hit ? " marked the sent row delivered" : " matched no sent row"));
+            }
             MmsPduProvider.drop(pf);
             return;
         }
