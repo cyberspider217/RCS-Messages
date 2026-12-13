@@ -2101,6 +2101,21 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Marks the sent MMS that an M-Delivery.ind names as delivered, matched by its Message-ID.
+     * @param mid the Message-ID from the delivery report
+     * @return true when a sent row carried that Message-ID
+     */
+    boolean mdlv(String mid) {
+        try (Cursor c4 = this.cx.getContentResolver().query(MM, new String[]{"_id"},
+                "m_id=? AND msg_box=?",
+                new String[]{mid, Integer.toString(Telephony.Mms.MESSAGE_BOX_SENT)}, null)) {
+            if (c4 == null || !c4.moveToFirst()) return false;
+            urk("n:" + c4.getLong(0), RDLV);
+            return true;
+        }
+    }
+
+    /**
      * Sets the transport and the send state of a row, and calls the watch listener.
      * @param k4 the row key
      * @param x4 the W value, or 0 to keep the transport
