@@ -31,6 +31,7 @@ final class Cns {
     static final int SDONE = 3;
     static final int SNONE = 1;
     static final int SPEND = 2;
+    static final String[] SNAM = {"UNKNOWN", "NONE", "PENDING", "VERIFIED"};
     /** Wait in seconds after a run that gave no token (the GMS fallback sync gap). */
     static final long WAIT = 7200L;
     /** Msisdns that skip the wait (the Register button). */
@@ -59,6 +60,7 @@ final class Cns {
     int lc;
     /** Retry-after time from the last reason record, in epoch seconds. */
     private long ra;
+    private long gap;
     private String sid = UUID.randomUUID().toString();
     private final Srv sv;
     private final Tel t;
@@ -93,8 +95,8 @@ final class Cns {
 
     /**
      * Runs the verification, reusing a stored verification that matches the SIM.
-     * @return the token for the verified number
-     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
+     * @return the token for the verified number, or null when the server holds no challenge and no number
+     * @throws IOException when the line still waits after a run with no token / a call fails / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
      */
     String run() throws IOException {
         return run(false);
@@ -103,8 +105,8 @@ final class Cns {
     /**
      * Runs the verification w/ the fresh flag from the caller, a run per line at a time.
      * @param fr true to seed a new verification even when the stored one matches the SIM
-     * @return the token for the verified number
-     * @throws IOException when the line still waits after a run with no token / a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
+     * @return the token for the verified number, or null when the server holds no challenge and no number
+     * @throws IOException when the line still waits after a run with no token / a call fails / verification doesn't finish / the verified number list is invalid / a wait gets interrupted
      */
     String run(boolean fr) throws IOException {
         synchronized (LCK.computeIfAbsent(this.t.msis, m4 -> new Object())) {
@@ -136,8 +138,8 @@ final class Cns {
     /**
      * Runs a Constellation verification pass.
      * @param fr true to seed a new verification even when the stored one matches the SIM
-     * @return the token for the verified number
-     * @throws IOException when a call fails / the server issues no challenge / verification doesn't finish / the verified number list is invalid / a wait gets interrupted / the server still waits on an MO challenge after 3 failed sends
+     * @return the token for the verified number, or null when the server holds no challenge and no number
+     * @throws IOException when a call fails / verification doesn't finish / the verified number list is invalid / a wait gets interrupted / the server still waits on an MO challenge after 3 failed sends
      */
     private String rn(boolean fr) throws IOException {
         this.c.ready(this.h);
@@ -204,14 +206,19 @@ final class Cns {
             }
             if (iState != SPEND) {
                 this.ra = why(bArrRec);
-                RcsClient.p("constellation: token route 1 (Sync record id_token param) gave nothing at state " + iState + ", FALLBACK to route 2 (GetVerifiedPhoneNumbers, not the GMS way for UPI)");
+                RcsClient.p("constellation: token route 1 (Sync record id_token param) gave nothing at state " + iState + " " + snm(iState) + ", FALLBACK to route 2 (GetVerifiedPhoneNumbers, not the GMS way for UPI)");
                 String t5 = tok();
                 if (t5 != null) {
                     RcsClient.p("constellation: no challenge came, and the server already holds a verified number for this line");
                     mark();
                     return t5;
                 }
-                throw new IOException("the server issued no challenge and left the record at state " + iState);
+                if (this.ra == 0L && this.gap > 0L) {
+                    this.ra = System.currentTimeMillis() / 1000L + this.gap;
+                }
+                RcsClient.p("constellation: state " + iState + " " + snm(iState) + " carries no challenge, so this pass ends w/o a token."
+                        + " GMS ends the same way (bsea.d 6994 logs \"No challenge issued due to state\" and sends no further rpc)");
+                return null;
             }
             byte[] bArrInstr = instr(bArrRec);
             if (bArrInstr == null) {
@@ -362,7 +369,7 @@ final class Cns {
         pbw.sub(4, hveh(TAPI));
         byte[] bArrCall = call(SVC, "Sync", pbw.out());
         RcsClient.blk("sync answer, hex", Sip.hex(bArrCall));
-        dead(bArrCall);
+        this.gap = dead(bArrCall);
         return pick(bArrCall);
     }
 
@@ -814,6 +821,15 @@ final class Cns {
         } else if (i == 21) {
             linkedHashMap.put("old_terminal_iccid", str);
         }
+    }
+
+    /**
+     * Names a record state the way GMS does.
+     * @param s4 the state the record carries
+     * @return the GMS name (jtbx.a 5-55), or UNRECOGNIZED
+     */
+    static String snm(int s4) {
+        return s4 < 0 || s4 >= SNAM.length ? "UNRECOGNIZED" : SNAM[s4];
     }
 
     /**
@@ -1290,16 +1306,18 @@ final class Cns {
     }
 
     /**
-     * Logs the deadlines from a Sync answer.
+     * Reads the sync schedule from a Sync answer and logs it.
      * @param bArr the answer
+     * @return the seconds the server wants before the next Sync, or 0 when the answer carries none
      */
-    static void dead(byte[] bArr) {
+    static long dead(byte[] bArr) {
         try {
             Pbr pbr = new Pbr(bArr);
             while (pbr.more()) {
                 pbr.next();
                 if (pbr.fld == 2 && pbr.wt == 2) {
                     Pbr pbr2 = new Pbr(pbr.blob());
+                    long[] jArrTs = new long[2];
                     while (pbr2.more()) {
                         pbr2.next();
                         if (pbr2.wt == 2) {
@@ -1313,18 +1331,25 @@ final class Cns {
                                     pbr3.skip();
                                 }
                             }
-                            RcsClient.p("constellation: deadline field " + pbr2.fld + " at " + jVi + ", " + (jVi - (System.currentTimeMillis() / 1000)) + "s from now");
+                            if (pbr2.fld == 1 || pbr2.fld == 2) {
+                                jArrTs[pbr2.fld - 1] = jVi;
+                            }
+                            RcsClient.p("constellation: sync timestamp " + pbr2.fld + " at " + jVi);
                         } else {
                             pbr2.skip();
                         }
                     }
-                    return;
+                    long jGap = jArrTs[0] - jArrTs[1];
+                    RcsClient.p("constellation: the server wants the next sync in " + jGap
+                            + " s. GMS reads the pair as a gap, not as two deadlines (bsea.k 12508-12621, btap.b 126-163)");
+                    return jGap > 0 ? jGap : 0L;
                 }
                 pbr.skip();
             }
         } catch (IOException e) {
             RcsClient.p("constellation: deadline did not decode: " + String.valueOf(e));
         }
+        return 0L;
     }
 
     /**
