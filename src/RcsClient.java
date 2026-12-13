@@ -589,6 +589,7 @@ public class RcsClient {
      * Renews a registration token with a fresh Register call.
      * The server authenticates the refresh signature and then denies the caller, so a new
      * Register is the renewal that works. Field 34 carries the GMS IID token.
+     * Before the Register it drops the saved registration of this scope, so the server keeps one slot.
      * Field 26 carries the ACS RCS token for Id app Bugle, Id app RCS sends none (the server answers gRPC 7 when it's there). An answer with field 2 false
      * holds a token that just Verify takes, so it goes to the pending key and the stored
      * registration stays as it is.
@@ -644,6 +645,14 @@ public class RcsClient {
             }
             throw new AcsFail("Register needs the acs rcs token for " + t4.msis
                     + ", autoconfiguration returned none" + (w4 == null ? "" : " (" + w4 + ")") + s6, null);
+        }
+        String ot = sq.getString(Tgm.ck("reg_tok"), "");
+        if (!ot.isEmpty()) {
+            try {
+                unrg(cx, g4, t4);
+            } catch (IOException e4) {
+                err("register: " + t4.msis + " the saved registration drop before the new Register did not go through", e4);
+            }
         }
         boolean f26 = !Tgm.APP.equals(Tgm.RIP);
         p(f26 ? "register: acs rcs token " + a6.length() + " chars for field 26" : "register: no field 26");
