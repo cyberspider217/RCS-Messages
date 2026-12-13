@@ -48,7 +48,7 @@ rm -rf "$T"
 mkdir -p "$T/cls" "$T/dex" "$T/gen"
 "$BT/aapt2" compile --dir src/res -o "$T/res.zip"
 "$BT/aapt2" link -I "$AJ" --manifest src/AndroidManifest.xml -o "$T/base.apk" --java "$T/gen" \
-    --min-sdk-version 30 --target-sdk-version 36 --version-code "${VERSION_CODE:-1}" --version-name "${VERSION_NAME:-0}" \
+    --min-sdk-version 30 --target-sdk-version 36 --version-code "${VERSION_CODE:-3}" --version-name "${VERSION_NAME:-0.3}" \
     -A src/assets "$T/res.zip"
 mapfile -t JS < <({ ls src/*.java; find "$DB/java" "$T/gen" -name '*.java'; } | LC_ALL=C sort)
 javac -nowarn --release 17 -cp "$AJ" -d "$T/cls" "${JS[@]}"
