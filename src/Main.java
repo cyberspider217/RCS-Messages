@@ -2839,26 +2839,6 @@ public final class Main extends Activity implements Chat.Host {
         });
     }
 
-    /**
-     * Gives a copy of a choice list with the client wording "automagic" in place of "automatic".
-     * @param src the list
-     * @return the copy
-     */
-    private static String[] magic(String[] src) {
-        String[] out = src.clone();
-        for (int k = 0; k < out.length; k++) out[k] = magic(out[k]);
-        return out;
-    }
-
-    /**
-     * Swaps "automatic" for "automagic" in client text, in each form.
-     * @param s the text
-     * @return the text with the client wording
-     */
-    private static String magic(String s) {
-        return "Auto".equals(s) ? "Automagic" : s.replace("utomatic", "utomagic");
-    }
-
     /** Shows Settings. */
     private void settings() {
         if (!spg.isEmpty()) {
@@ -2972,7 +2952,7 @@ public final class Main extends Activity implements Chat.Host {
                     if (v && RcsKeep.need(this)) rcsPage();
                     else settings();
                 }));
-                bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)",
+                bd.addView(UiHelper.switchRow(this, "Automagically resend as text (SMS/MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {
                             sp.edit().putBoolean(RcsAuto.AFB, v).apply();
                             RcsAuto.plan(getApplicationContext(), db);
@@ -3629,7 +3609,7 @@ public final class Main extends Activity implements Chat.Host {
             }
             grp(bd, "Carrier sign-in test (TS.43)", tv);
         }
-        put(bd, UiHelper.choiceRow(this, "Default transport", magic(Db.XN), sp.getInt("defmode", Db.AUTO),
+        put(bd, UiHelper.choiceRow(this, "Default transport", Db.XN, sp.getInt("defmode", Db.AUTO),
                 k -> sp.edit().putInt("defmode", k).apply()), 16, true);
         bd.addView(UiHelper.switchRow(this, "Show encryption pathway", Db.fpon(this),
                 v -> sp.edit().putBoolean("fpshow", v).apply()));
@@ -3847,11 +3827,11 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout sec = UiHelper.across(this);
         sec.setPadding(16 * u, 12 * u, 16 * u, 12 * u);
         if (prefs().getBoolean("adv", false)) {
-            bd.addView(UiHelper.choiceRow(this, "Transport", magic(Db.XN), dv.md, k -> {
+            bd.addView(UiHelper.choiceRow(this, "Transport", Db.XN, dv.md, k -> {
                 db.smod(t, k);
                 foot(sec, t);
             }));
-            if (Db.fpon(this)) bd.addView(UiHelper.choiceRow(this, "Encryption pathway", magic(Db.PN), dv.fp, k -> {
+            if (Db.fpon(this)) bd.addView(UiHelper.choiceRow(this, "Encryption pathway", Db.PN, dv.fp, k -> {
                 db.sfp(t, k);
                 foot(sec, t);
             }));
@@ -3923,7 +3903,7 @@ public final class Main extends Activity implements Chat.Host {
             st.setPadding(8 * UiHelper.unit(this), 0, 0, 0);
             sec.addView(st);
         } else {
-            sec.addView(UiHelper.text(this, "Not end-to-end encrypted. " + magic(h), UiHelper.DIM, false));
+            sec.addView(UiHelper.text(this, "Not end-to-end encrypted. " + h, UiHelper.DIM, false));
         }
     }
 
@@ -4062,7 +4042,7 @@ public final class Main extends Activity implements Chat.Host {
      */
     @Override
     public String hint(long t) {
-        return magic(RcsClient.hint(this, db, t));
+        return RcsClient.hint(this, db, t);
     }
 
     /**
