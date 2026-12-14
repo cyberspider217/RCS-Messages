@@ -625,8 +625,9 @@ final class Acs {
         }
         LinkedHashMap<String, String> hh4 = hd4;
         boolean zUpi = (this.rung == UPI || this.rung == REFR) && !this.non.isEmpty() && strTok != null && !strTok.isEmpty();
+        boolean zKey = zUpi || this.rung == REFR && !this.non.isEmpty();
         String base = rurl() + "?"
-                + Http.qs(pars(str, false, ii)) + (zUpi ? mpar(this.non) : "");
+                + Http.qs(pars(str, false, ii)) + (zKey ? mpar(this.non) : "");
         String str3 = base;
         byte[] bod4 = new byte[0];
         String strCty = null;
@@ -665,7 +666,7 @@ final class Acs {
             RcsClient.p("rcc.14: stored the ACS cookie for the otp step");
         }
         ans(rs4);
-        if (zUpi) {
+        if (zKey) {
             this.non = "";
             RcsClient.p("upi: the nonce is single use, cleared");
         }
