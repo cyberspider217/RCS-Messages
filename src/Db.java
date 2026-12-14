@@ -2443,15 +2443,45 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Moves a chat to the trash, or takes it back out.
+     * @param t4 the system thread id
+     * @param ts the trash time in ms, 0 to take the chat back
+     */
+    void strash(long t4, long ts) {
+        if (ts == 0) del("tr:" + t4);
+        else sv("tr:" + t4, Long.toString(ts));
+    }
+
+    /**
+     * Deletes the messages of every chat that went to the trash before a cutoff.
+     * @param cut the oldest trash time to keep, in ms
+     * @return the count of chats the purge deleted
+     * @throws SecurityException when the app is not the default SMS app
+     */
+    int purge(long cut) {
+        int n4 = 0;
+        for (java.util.Map.Entry<String, String> e4 : kvm("tr:").entrySet()) {
+            if (RcsClient.pl(e4.getValue(), 0L) >= cut) {
+                continue;
+            }
+            long t4 = Long.parseLong(e4.getKey().substring(3));
+            tdel(t4);
+            del("tr:" + t4);
+            n4++;
+        }
+        return n4;
+    }
+
+    /**
      * Reads the inbox flags of every chat that has one.
-     * @return thread id to {pin time in ms, archive time in ms, 1 when forced unread}, 0 for a flag that isn't set
+     * @return thread id to {pin time in ms, archive time in ms, 1 when forced unread, trash time in ms}, 0 for a flag that isn't set
      */
     java.util.HashMap<Long, long[]> tfl() {
         java.util.HashMap<Long, long[]> m4 = new java.util.HashMap<>();
-        String[] pf = {"pn:", "ar:", "ur:"};
+        String[] pf = {"pn:", "ar:", "ur:", "tr:"};
         for (int n = 0; n < pf.length; n++) {
             for (java.util.Map.Entry<String, String> e4 : kvm(pf[n]).entrySet()) {
-                long[] f4 = m4.computeIfAbsent(Long.parseLong(e4.getKey().substring(3)), k4 -> new long[3]);
+                long[] f4 = m4.computeIfAbsent(Long.parseLong(e4.getKey().substring(3)), k4 -> new long[4]);
                 f4[n] = n == 2 ? 1 : RcsClient.pl(e4.getValue(), 0L);
             }
         }
@@ -2509,7 +2539,7 @@ final class Db extends SQLiteOpenHelper {
         if (l4) n4 += d4.delete("local_msg", "tid=?", new String[]{Long.toString(t4)});
         for (long x : ts) {
             for (String pf : new String[]{"lc:", "ad:", "pr:", "md:", "fp:", "nm:", "se:", "sb:", "rq:", "dr:", "du:",
-                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "mp:"}) ks.add(pf + x);
+                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "tr:", "mp:"}) ks.add(pf + x);
         }
         d4.beginTransaction();
         try {
