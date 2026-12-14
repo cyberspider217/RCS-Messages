@@ -2152,7 +2152,7 @@ public final class Main extends Activity implements Chat.Host {
         side(bd, pk, 8);
         trows(pk);
         put(bd, sims(NEW, 0, "With", this::newChat), 8, true);
-        UiHelper.Press go = UiHelper.button(this, "Start chat", null, UiHelper.PRIMARY, UiHelper.LINK, this::start);
+        UiHelper.Press go = UiHelper.button(this, fwdText != null || fwdUri != null ? "Send" : "Start chat", null, UiHelper.PRIMARY, UiHelper.LINK, this::start);
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
         gp.topMargin = 16 * u;
         gp.setMarginStart(16 * u);
@@ -2312,6 +2312,10 @@ public final class Main extends Activity implements Chat.Host {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(toField.getWindowToken(), 0);
         int sub4 = nsub;
         String fwt4 = fwdText, fwu4 = fwdUri;
+        if ((fwt4 != null || fwu4 != null) && ns.size() > 1) {
+            shareEach(ns, sub4, fwt4, fwu4, new ArrayList<>(fwdq));
+            return;
+        }
         work.execute(() -> {
             try {
                 long t = db.lnew(String.join(", ", ns), ns.toArray(new String[0]), false);
@@ -2328,6 +2332,46 @@ public final class Main extends Activity implements Chat.Host {
             } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
                 hd.post(() -> notice("error starting chat with " + String.join(", ", ns) + ": " + ex));
             }
+        });
+    }
+
+    /**
+     * Sends the shared content to each recipient as a separate chat.
+     * @param ns  the recipient numbers
+     * @param sb  the chosen subscription id, or -1
+     * @param tx  the shared text, or null
+     * @param ur  the shared file uri, or null
+     * @param fq  the queued extra files
+     */
+    private void shareEach(ArrayList<String> ns, int sb, String tx, String ur, ArrayList<String> fq) {
+        to.clear();
+        nsub = -1;
+        fwdText = null;
+        fwdUri = null;
+        fwdq.clear();
+        inbox();
+        work.execute(() -> {
+            int ok = 0;
+            String er = null;
+            try {
+                for (String n : ns) {
+                    long t = db.lnew(n, new String[]{n}, false);
+                    if (sb >= 0) db.ssb(t, sb);
+                    String r = RcsClient.send(this, db, t, tx == null ? "" : tx, ur, "", "");
+                    if (!Later.sent(r)) {
+                        er = r;
+                        continue;
+                    }
+                    for (String u : fq) RcsClient.send(this, db, t, "", u, "", "");
+                    ok++;
+                }
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                er = String.valueOf(ex);
+            }
+            int done = ok;
+            String e4 = er;
+            hd.post(() -> notice(e4 == null ? "Shared to " + done + " chats."
+                    : "Shared to " + done + " chats. One or more did not send: " + e4));
         });
     }
 
