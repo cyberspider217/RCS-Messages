@@ -297,6 +297,14 @@ final class Chat {
         String tint(long tid);
 
         /**
+         * Builds the safety code of the encrypted channel of a thread.
+         * @param tid the thread id
+         * @return 60 digits, in 12 groups of 5 separated by a space
+         * @throws IOException when the thread has no accepted encrypted channel
+         */
+        String safety(long tid) throws IOException;
+
+        /**
          * Reads the saved background choice of a thread.
          * @param tid the thread id
          * @return the stored choice, or "" when the thread keeps the theme ground
@@ -898,7 +906,7 @@ final class Chat {
         FrameLayout ly = new FrameLayout(ac);
         ly.setClickable(true);
         ly.setOnClickListener(vw -> unpop());
-        String[] it = rcs ? new String[]{"Details", "Colour", "Background"}
+        String[] it = rcs ? new String[]{"Details", "Colour", "Background", "Safety code"}
                 : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject", "Colour",
                         "Background"};
         View mn = UiHelper.menu(ac, it, ix -> {
@@ -908,6 +916,8 @@ final class Chat {
                 root.post(this::colourPick);
             } else if (lb.equals("Background")) {
                 root.post(this::wallPick);
+            } else if (lb.equals("Safety code")) {
+                root.post(this::safety);
             } else if (lb.equals("Details")) {
                 host.details(tid);
             } else {
@@ -928,6 +938,40 @@ final class Chat {
     private void unpop() {
         root.removeView(pop);
         pop = null;
+    }
+
+    /** Opens the safety code panel for this thread. */
+    private void safety() {
+        FrameLayout ly = new FrameLayout(ac);
+        ly.setClickable(true);
+        ly.setOnClickListener(vw -> unpop());
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, true));
+        cl.setPadding(12 * unit, 12 * unit, 12 * unit, 12 * unit);
+        cl.addView(UiHelper.line(ac, "Safety code", UiHelper.TEXT, true));
+        try {
+            String[] gp = host.safety(tid).split(" ");
+            for (int rw = 0; rw < 3; rw++) {
+                StringBuilder sb = new StringBuilder();
+                for (int cn = 0; cn < 4; cn++) sb.append(cn == 0 ? "" : "  ").append(gp[rw * 4 + cn]);
+                TextView tv = UiHelper.line(ac, sb.toString(), UiHelper.TEXT, false);
+                tv.setTypeface(UiHelper.mono());
+                cl.addView(tv, gap(-2, rw == 0 ? 10 : 4));
+            }
+            cl.addView(UiHelper.text(ac, "Read the digits to the other person. Matching codes mean no one sits in "
+                    + "the middle of this chat.", UiHelper.DIM, false), gap(-1, 10));
+            cl.addView(UiHelper.text(ac, "JJ builds this code from the keys of the group. Other apps build theirs "
+                    + "another way, so the two do not match.", UiHelper.DIM, false), gap(-1, 6));
+        } catch (IOException ex) {
+            cl.addView(UiHelper.text(ac, String.valueOf(ex.getMessage()), UiHelper.ERROR, false), gap(-1, 10));
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.END);
+        lp.topMargin = 48 * unit;
+        lp.rightMargin = 8 * unit;
+        lp.leftMargin = 8 * unit;
+        ly.addView(cl, lp);
+        pop = ly;
+        root.addView(ly, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
     }
 
     /** Opens the background picker for this thread. */
