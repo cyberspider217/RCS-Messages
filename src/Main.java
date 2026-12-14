@@ -23,6 +23,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Insets;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -140,6 +142,7 @@ public final class Main extends Activity implements Chat.Host {
     private String fwdUri;
     private final ArrayList<String> fwdq = new ArrayList<>();
     private String sect = "";
+    private String spg = "";
     private TextView res;
     private LinearLayout sco;
     private String pnum;
@@ -234,6 +237,7 @@ public final class Main extends Activity implements Chat.Host {
     @Override
     protected void onCreate(Bundle st) {
         super.onCreate(st);
+        skin();
         UiHelper.window(this);
         String fe = fonts();
         db = Db.one(this);
@@ -248,6 +252,7 @@ public final class Main extends Activity implements Chat.Host {
             if (pe != null) to.addAll(Arrays.asList(pe));
             nsub = st.getInt("nsub", -1);
             sect = st.getString("sect", "");
+            spg = st.getString("spg", "");
             fwdText = st.getString("fwdt");
             fwdUri = st.getString("fwdu");
             pnum = st.getString("pnum");
@@ -285,10 +290,43 @@ public final class Main extends Activity implements Chat.Host {
      * Loads the saved font choice into UiHelper.
      * @return  the error text when the custom font doesn't load (the pixel font gets used), else null
      */
+    /**
+     * Gives the chosen theme, falling back to the pixel theme.
+     * @return the theme name
+     */
+    String theme() {
+        String t4 = prefs().getString("theme", Theme.PIX);
+        return Theme.known(t4) ? t4 : Theme.PIX;
+    }
+
+    /** Loads the palette of the chosen theme for the dark mode the system reports. */
+    private void skin() {
+        Theme.load(theme(), Theme.dark(this));
+        int tz = prefs().getInt("tsz", 1);
+        UiHelper.MSGS = tz == 0 ? 2 / 3f : tz == 2 ? 4 / 3f : 1f;
+        String s4 = prefs().getString("shape", "");
+        if (s4.equals("sq")) {
+            UiHelper.RAD = 0;
+            UiHelper.EDG = true;
+        } else if (s4.equals("tl")) {
+            UiHelper.RAD = 18;
+            UiHelper.EDG = false;
+        }
+    }
+
+    /**
+     * Saves a theme, clears the font choice so the new theme supplies the default, and draws the app again.
+     * @param t4 the theme name
+     */
+    void thset(String t4) {
+        prefs().edit().putString("theme", t4).remove("font").apply();
+        recreate();
+    }
+
     private String fonts() {
         Typeface m = face("pixel_operator_mono.ttf");
         Typeface po = face("pixel_operator.ttf");
-        String k = prefs().getString("font", "px");
+        String k = prefs().getString("font", Theme.font(theme()));
         if (k.equals("sys")) {
             UiHelper.init(Typeface.DEFAULT, Typeface.DEFAULT_BOLD, m, false, UiHelper.cap(po) / UiHelper.cap(Typeface.DEFAULT));
             return null;
@@ -344,6 +382,7 @@ public final class Main extends Activity implements Chat.Host {
         out.putStringArray("to", to.toArray(new String[0]));
         out.putInt("nsub", nsub);
         out.putString("sect", sect);
+        out.putString("spg", spg);
         out.putString("fwdt", fwdText);
         out.putString("fwdu", fwdUri);
         out.putString("pnum", pnum);
@@ -826,6 +865,13 @@ public final class Main extends Activity implements Chat.Host {
                 if (pfr == DETAILS) details(tid);
                 else chat(tid);
                 break;
+            case SETTINGS:
+                if (spg.isEmpty()) inbox();
+                else {
+                    spg = "";
+                    settings();
+                }
+                break;
             case INFO: advanced(sect); break;
             case ADV:
             case FOLD:
@@ -853,7 +899,8 @@ public final class Main extends Activity implements Chat.Host {
             return;
         }
         asks();
-        if (!off && RcsKeep.need(this)) rcsPage();
+        if (!sp.getBoolean("thseen", false)) themePage();
+        else if (!off && RcsKeep.need(this)) rcsPage();
         else if (!off && Dcl.blocked(this)) dclPage();
         else if (!sp.getBoolean("bubseen", false)
                 && bubp() == NotificationManager.BUBBLE_PREFERENCE_NONE) bubblePage();
@@ -1101,6 +1148,133 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /** Shows the one-time chat bubbles page. */
+    /** Shows both halves of a theme at once, light above the diagonal and dark below it. */
+    private static final class Split extends View {
+        private final Paint pt = new Paint();
+        private final String nm;
+        private final int u;
+
+        /**
+         * Creates the strip of a theme.
+         * @param cx the activity
+         * @param n4 the theme name
+         */
+        Split(Context cx, String n4) {
+            super(cx);
+            nm = n4;
+            u = UiHelper.unit(cx);
+            pt.setAntiAlias(false);
+        }
+
+        /**
+         * Paints a row of bubbles for each half, then the seam between them.
+         * @param c4 the canvas
+         */
+        @Override
+        protected void onDraw(Canvas c4) {
+            int w = getWidth(), h = getHeight();
+            int[] keep = UiHelper.snap();
+            for (int k = 0; k < 2; k++) {
+                c4.save();
+                Path p4 = new Path();
+                if (k == 0) p4.moveTo(0, 0);
+                else p4.moveTo(w, h);
+                p4.lineTo(w, 0);
+                p4.lineTo(0, h);
+                p4.close();
+                c4.clipPath(p4);
+                Theme.load(nm, k == 1);
+                half(c4, w, h);
+                c4.restore();
+            }
+            UiHelper.rest(keep);
+            pt.setColor(UiHelper.BORDER);
+            c4.save();
+            c4.translate(w / 2f, h / 2f);
+            c4.rotate((float) Math.toDegrees(Math.atan2(-h, w)));
+            float dg = (float) Math.hypot(w, h);
+            c4.drawRect(-dg / 2, -u / 2f, dg / 2, u / 2f, pt);
+            c4.restore();
+        }
+
+        /**
+         * Paints the ground and two bubbles of the palette that is loaded.
+         * @param c4 the canvas
+         * @param w  the width
+         * @param h  the height
+         */
+        private void half(Canvas c4, int w, int h) {
+            pt.setColor(UiHelper.GROUND);
+            c4.drawRect(0, 0, w, h, pt);
+            pt.setColor(UiHelper.THEM);
+            rr(c4, 8 * u, 10 * u, 8 * u + 52 * u, 10 * u + 18 * u, 2);
+            pt.setColor(UiHelper.MINE);
+            rr(c4, w - 8f * u - 60 * u, 36 * u, w - 8f * u, 36 * u + 18 * u, 1);
+        }
+
+        /**
+         * Paints a bubble in the shape of the theme, w/ the tail corner kept square.
+         * @param c4   the canvas
+         * @param l4   the left edge
+         * @param t4   the top edge
+         * @param r4   the right edge
+         * @param b4   the bottom edge
+         * @param side 1 for the sent side, 2 for the received side
+         */
+        private void rr(Canvas c4, float l4, float t4, float r4, float b4, int side) {
+            float ar = Math.min(UiHelper.RAD * u, (b4 - t4) / 2f);
+            if (ar <= 0) {
+                c4.drawRect(l4, t4, r4, b4, pt);
+                return;
+            }
+            float[] f4 = {ar, ar, ar, ar, ar, ar, ar, ar};
+            int fl = side == 1 ? 4 : 6;
+            f4[fl] = 0;
+            f4[fl + 1] = 0;
+            Path p4 = new Path();
+            p4.addRoundRect(new RectF(l4, t4, r4, b4), f4, Path.Direction.CW);
+            c4.drawPath(p4, pt);
+        }
+    }
+
+    /** Shows the theme choice once, on the first run. */
+    private void themePage() {
+        LinearLayout cl = page();
+        put(cl, UiHelper.title(this, "Pick a look"), 24, false);
+        put(cl, para("Both looks follow the dark or light mode of the phone. "
+                + "You can change this later in Settings, under Appearance."), 16, true);
+        put(cl, thcard(Theme.PIX, "Pixel", "Pixel font, square bubbles"), 24, true);
+        put(cl, thcard(Theme.NRM, "Normal", "System font, rounded bubbles"), 16, true);
+        put(cl, UiHelper.link(this, "Skip", () -> {
+            prefs().edit().putBoolean("thseen", true).apply();
+            route();
+        }), 16, false);
+        show(BUBBLES, UiHelper.scroll(this, cl));
+    }
+
+    /**
+     * Builds a theme choice: a name, a line of detail, and a strip that shows the two halves split.
+     * @param nm  the theme name
+     * @param ttl the label
+     * @param sub the detail line
+     * @return the choice
+     */
+    private View thcard(String nm, String ttl, String sub) {
+        int u = UiHelper.unit(this);
+        LinearLayout cl = UiHelper.column(this);
+        cl.setBackground(new UiHelper.Box(this, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, true));
+        cl.setPadding(12 * u, 12 * u, 12 * u, 12 * u);
+        cl.setOnClickListener(v -> {
+            prefs().edit().putBoolean("thseen", true).apply();
+            thset(nm);
+        });
+        cl.setContentDescription(ttl + ". " + sub);
+        cl.addView(new Split(this, nm), new LinearLayout.LayoutParams(-1, 64 * u));
+        put(cl, UiHelper.line(this, ttl, UiHelper.TEXT, true), 8, false);
+        cl.addView(UiHelper.line(this, sub, UiHelper.DIM, false));
+        return cl;
+    }
+
     private void bubblePage() {
         LinearLayout cl = page();
         cl.addView(logo(4));
@@ -2687,65 +2861,169 @@ public final class Main extends Activity implements Chat.Host {
 
     /** Shows Settings. */
     private void settings() {
-        SharedPreferences sp = prefs();
+        if (!spg.isEmpty()) {
+            spage();
+            return;
+        }
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.bar(this, this::back, "Back", null, "Settings"));
         LinearLayout bd = UiHelper.column(this);
-        bd.addView(UiHelper.switchRow(this, "Send read receipts", Tgm.rcon(this, 2, ""), v -> Tgm.rcst(this, 2, "", v)));
-        bd.addView(UiHelper.switchRow(this, "Send typing indicators", Tgm.typingGlobal(this, true), v -> Tgm.typingSet(this, true, v)));
-        bd.addView(UiHelper.switchRow(this, "Receive typing indicators", Tgm.typingGlobal(this, false), v -> Tgm.typingSet(this, false, v)));
-        bd.addView(UiHelper.header(this, "SIM cards"));
-        LinearLayout sims = UiHelper.column(this);
-        sims.addView(UiHelper.row(this, "Checking SIM cards", null, null, null));
-        bd.addView(sims);
-        sco = sims;
-        bd.addView(sims(SETTINGS, 0, "New chats use", this::settings));
-        int bp = bubp();
-        bd.addView(UiHelper.row(this, "Chat bubbles", bp == NotificationManager.BUBBLE_PREFERENCE_ALL ? "All chats"
-                : bp == NotificationManager.BUBBLE_PREFERENCE_SELECTED ? "Selected chats" : "Off",
-                UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), () -> startActivity(bubbles())));
-        bd.addView(UiHelper.row(this, "Sticker packs", null, UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), this::stickers));
-        bd.addView(UiHelper.row(this, "Reactions", null, chev(), this::reacts));
-        bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false), v -> {
-            sp.edit().putBoolean("norcs", !v).apply();
-            RcsKeep.start(getApplicationContext());
-            if (!v) RcsKeep.disr(getApplicationContext());
-            if (v && RcsKeep.need(this)) rcsPage();
-            else settings();
-        }));
-        bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)", sp.getBoolean(RcsAuto.AFB, false), v -> {
-            sp.edit().putBoolean(RcsAuto.AFB, v).apply();
-            RcsAuto.plan(getApplicationContext(), db);
-        }));
-        side(bd, UiHelper.text(this, "Text messages (SMS) aren't end-to-end encrypted and don't preserve media clarity. "
-                + "Carrier charges may apply.", UiHelper.WARNING, false), 0);
-        bd.addView(UiHelper.row(this, "Folders", null, chev(), this::flist));
-        bd.addView(UiHelper.header(this, "Privacy"));
-        bd.addView(UiHelper.switchRow(this, "Spoof device identifiers", Tel.spoofOn(this), v -> Tel.setSpoof(this, v)));
-        bd.addView(UiHelper.header(this, "Look"));
-        String fk = sp.getString("font", "px");
-        bd.addView(UiHelper.row(this, "Font", fk.equals("sys") ? "System font" : fk.equals("file") ? sp.getString("fontn", "Custom font") : "Pixel Operator",
-                UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), this::fpick));
-        bd.addView(UiHelper.divider(this));
-        bd.addView(UiHelper.header(this, "Advanced"));
-        boolean adv = sp.getBoolean("adv", false);
-        bd.addView(UiHelper.switchRow(this, "Show advanced options", adv, v -> {
-            sp.edit().putBoolean("adv", v).apply();
-            settings();
-        }));
-        if (adv) bd.addView(UiHelper.row(this, "Advanced options", null,
-                UiHelper.glyphView(this, "chevron", UiHelper.DIM, 1), () -> advanced(sect)));
-        bd.addView(UiHelper.divider(this));
-        bd.addView(UiHelper.row(this, "Save a bug report", null, null, () -> {
-            Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/zip")
-                    .putExtra(Intent.EXTRA_TITLE, "messages-dump-" + System.currentTimeMillis() / 1000L + ".zip");
-            startActivityForResult(it, DUMP);
-        }));
+        bd.addView(srow("Appearance", "Theme, bubbles, font", () -> sopen("look")));
+        bd.addView(srow("Chats", "Receipts, typing, folders", () -> sopen("chat")));
+        bd.addView(srow("Notifications", "Chat bubbles", () -> sopen("note")));
+        bd.addView(srow("Messaging", "SIM cards, RCS, resend as text", () -> sopen("send")));
+        bd.addView(srow("Stickers and reactions", "Packs and quick reactions", () -> sopen("stik")));
+        bd.addView(srow("Privacy and safety", "Device identifiers", () -> sopen("priv")));
+        bd.addView(srow("Advanced", "Registration, keys, diagnostics", () -> advanced(sect)));
+        bd.addView(srow("About", "Version and bug report", () -> sopen("abot")));
         if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
         cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(SETTINGS, cl);
-        lines(sims);
+    }
+
+    /**
+     * Opens one settings page.
+     * @param p the page key
+     */
+    private void sopen(String p) {
+        spg = p;
+        settings();
+    }
+
+    /**
+     * Builds a settings row w/ a title, a line of detail under it, and a chevron.
+     * @param t   the title
+     * @param sub the detail line
+     * @param go  what the tap runs
+     * @return the row
+     */
+    private View srow(String t, String sub, Runnable go) {
+        int u = UiHelper.unit(this);
+        LinearLayout rw = UiHelper.across(this);
+        rw.setGravity(Gravity.CENTER_VERTICAL);
+        rw.setMinimumHeight(56 * u);
+        rw.setPadding(16 * u, 8 * u, 16 * u, 8 * u);
+        rw.setOnClickListener(v -> go.run());
+        rw.setContentDescription(t + ". " + sub);
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.line(this, t, UiHelper.TEXT, false));
+        cl.addView(UiHelper.line(this, sub, UiHelper.DIM, false));
+        rw.addView(cl, new LinearLayout.LayoutParams(0, -2, 1f));
+        rw.addView(chev());
+        return rw;
+    }
+
+    /** Builds the settings page named by {@code spg}. */
+    private void spage() {
+        SharedPreferences sp = prefs();
+        LinearLayout bd = UiHelper.column(this);
+        LinearLayout sims = null;
+        String ttl;
+        switch (spg) {
+            case "look":
+                ttl = "Appearance";
+                bd.addView(UiHelper.choiceRow(this, "Theme", new String[]{"Pixel", "Normal"},
+                        theme().equals(Theme.NRM) ? 1 : 0, k -> thset(k == 1 ? Theme.NRM : Theme.PIX)));
+                side(bd, UiHelper.text(this, "Each theme follows the dark or light mode of the phone.",
+                        UiHelper.DIM, false), 0);
+                bd.addView(UiHelper.choiceRow(this, "Message bubbles",
+                        new String[]{"Theme default", "Square", "Rounded"}, shdx(), k -> {
+                            sp.edit().putString("shape", k == 1 ? "sq" : k == 2 ? "tl" : "").apply();
+                            recreate();
+                        }));
+                bd.addView(UiHelper.choiceRow(this, "Message text size",
+                        new String[]{"Small", "Normal", "Large"}, sp.getInt("tsz", 1), k -> {
+                            sp.edit().putInt("tsz", k).apply();
+                            recreate();
+                        }));
+                String fk = sp.getString("font", Theme.font(theme()));
+                bd.addView(UiHelper.row(this, "Font", fk.equals("sys") ? "System font"
+                        : fk.equals("file") ? sp.getString("fontn", "Custom font") : "Pixel Operator",
+                        chev(), this::fpick));
+                break;
+            case "chat":
+                ttl = "Chats";
+                bd.addView(UiHelper.switchRow(this, "Send read receipts", Tgm.rcon(this, 2, ""),
+                        v -> Tgm.rcst(this, 2, "", v)));
+                bd.addView(UiHelper.switchRow(this, "Send typing indicators", Tgm.typingGlobal(this, true),
+                        v -> Tgm.typingSet(this, true, v)));
+                bd.addView(UiHelper.switchRow(this, "Receive typing indicators", Tgm.typingGlobal(this, false),
+                        v -> Tgm.typingSet(this, false, v)));
+                bd.addView(UiHelper.row(this, "Folders", null, chev(), this::flist));
+                break;
+            case "note":
+                ttl = "Notifications";
+                int bp = bubp();
+                bd.addView(UiHelper.row(this, "Chat bubbles",
+                        bp == NotificationManager.BUBBLE_PREFERENCE_ALL ? "All chats"
+                                : bp == NotificationManager.BUBBLE_PREFERENCE_SELECTED ? "Selected chats" : "Off",
+                        chev(), () -> startActivity(bubbles())));
+                break;
+            case "send":
+                ttl = "Messaging";
+                sims = UiHelper.column(this);
+                sims.addView(UiHelper.row(this, "Checking SIM cards", null, null, null));
+                bd.addView(UiHelper.header(this, "SIM cards"));
+                bd.addView(sims);
+                sco = sims;
+                bd.addView(sims(SETTINGS, 0, "New chats use", this::settings));
+                bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false), v -> {
+                    sp.edit().putBoolean("norcs", !v).apply();
+                    RcsKeep.start(getApplicationContext());
+                    if (!v) RcsKeep.disr(getApplicationContext());
+                    if (v && RcsKeep.need(this)) rcsPage();
+                    else settings();
+                }));
+                bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)",
+                        sp.getBoolean(RcsAuto.AFB, false), v -> {
+                            sp.edit().putBoolean(RcsAuto.AFB, v).apply();
+                            RcsAuto.plan(getApplicationContext(), db);
+                        }));
+                side(bd, UiHelper.text(this, "Text messages (SMS) aren't end-to-end encrypted and don't preserve "
+                        + "media clarity. Carrier charges may apply.", UiHelper.WARNING, false), 0);
+                break;
+            case "stik":
+                ttl = "Stickers and reactions";
+                bd.addView(UiHelper.row(this, "Sticker packs", null, chev(), this::stickers));
+                bd.addView(UiHelper.row(this, "Reactions", null, chev(), this::reacts));
+                break;
+            case "priv":
+                ttl = "Privacy and safety";
+                bd.addView(UiHelper.switchRow(this, "Spoof device identifiers", Tel.spoofOn(this),
+                        v -> Tel.setSpoof(this, v)));
+                break;
+            default:
+                ttl = "About";
+                bd.addView(UiHelper.row(this, "Version", Info.ver(this), null, null));
+                boolean adv = sp.getBoolean("adv", false);
+                bd.addView(UiHelper.switchRow(this, "Show advanced options", adv, v -> {
+                    sp.edit().putBoolean("adv", v).apply();
+                    settings();
+                }));
+                bd.addView(UiHelper.row(this, "Save a bug report", null, null, () -> {
+                    Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/zip")
+                            .putExtra(Intent.EXTRA_TITLE,
+                                    "messages-dump-" + System.currentTimeMillis() / 1000L + ".zip");
+                    startActivityForResult(it, DUMP);
+                }));
+                break;
+        }
+        if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
+        LinearLayout cl = UiHelper.column(this);
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, ttl));
+        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        show(SETTINGS, cl);
+        if (sims != null) lines(sims);
+    }
+
+    /**
+     * Reads the bubble shape choice.
+     * @return 0 for the theme shape, 1 for square, 2 for rounded
+     */
+    private int shdx() {
+        String s4 = prefs().getString("shape", "");
+        return s4.equals("sq") ? 1 : s4.equals("tl") ? 2 : 0;
     }
 
     /**
@@ -4005,6 +4283,27 @@ public final class Main extends Activity implements Chat.Host {
     public void tint(long tid, String hex) {
         if (hex == null || hex.isEmpty()) db.del("col:" + tid);
         else db.sv("col:" + tid, hex);
+    }
+
+    /**
+     * Reads the saved background choice of a thread.
+     * @param tid the thread id
+     * @return the stored choice, or "" when the thread keeps the theme ground
+     */
+    @Override
+    public String wall(long tid) {
+        return db.gv("bg:" + tid);
+    }
+
+    /**
+     * Saves the background choice of a thread.
+     * @param tid the thread id
+     * @param w4  the choice, or "" to go back to the theme ground
+     */
+    @Override
+    public void wall(long tid, String w4) {
+        if (w4 == null || w4.isEmpty()) db.del("bg:" + tid);
+        else db.sv("bg:" + tid, w4);
     }
 
     /**
