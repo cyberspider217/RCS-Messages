@@ -1356,11 +1356,18 @@ public final class Main extends Activity implements Chat.Host {
         } else if (arcv) {
             nbar = UiHelper.bar(this, this::back, "Back", null, "Archived");
         } else {
+            UiHelper.Press mb = UiHelper.iconButton(this, "more", "More", 0, UiHelper.TEXT, null);
+            mb.setOnClickListener(vw -> {
+                LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
+                m.put("Mark all read", () -> lact("marking all chats read", () -> db.readAll()));
+                popm(mb, m);
+            });
             nbar = UiHelper.bar(this, null, null, null, "Messages",
                     UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
                         srch = true;
                         inbox();
                     }),
+                    mb,
                     UiHelper.iconButton(this, "cog", "Settings", 0, UiHelper.TEXT, this::settings));
         }
         hbx = UiHelper.column(this, nbar);
