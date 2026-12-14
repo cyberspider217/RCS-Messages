@@ -2049,7 +2049,11 @@ final class Chat {
         TextView tt = UiHelper.text(ac, tm, UiHelper.DIM, false);
         tt.setFontFeatureSettings("tnum");
         rw.addView(tt);
-        if (host.starred(mg.key)) rw.addView(UiHelper.glyphView(ac, "star", UiHelper.WARNING, 1), inset(8));
+        if (host.starred(mg.key)) {
+            View sv = UiHelper.glyphView(ac, "star", UiHelper.WARNING, 1);
+            ((LinearLayout.LayoutParams) sv.getLayoutParams()).setMarginStart(8 * unit);
+            rw.addView(sv);
+        }
         if (!mg.mine) return rw;
         if (mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WSMS || mg.xp == Db.WMMS)) {
             rw.addView(UiHelper.text(ac, mg.xp == Db.WSMS ? "Resent as SMS" : "Resent as MMS", UiHelper.DIM, false), inset(8));
