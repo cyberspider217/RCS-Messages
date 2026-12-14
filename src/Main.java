@@ -1494,7 +1494,12 @@ public final class Main extends Activity implements Chat.Host {
             } catch (RuntimeException ex) {
                 er = ex.toString();
             }
-            rows.sort((a, b) -> Long.compare((Long) b[10], (Long) a[10]));
+            rows.sort((a, b) -> {
+                int p4 = Long.compare((Long) b[10], (Long) a[10]);
+                if (p4 != 0) return p4;
+                boolean ua = (Integer) a[4] > 0, ub = (Integer) b[4] > 0;
+                return ua == ub ? 0 : ua ? -1 : 1;
+            });
             final String err = er;
             final Db.Fs fz = fs;
             hd.post(() -> {
