@@ -12,8 +12,10 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -57,19 +59,73 @@ final class UiHelper {
     private UiHelper() {
     }
 
-    static final int DEEP = 0xff121212;
-    static final int GROUND = 0xff1e1e1e;
-    static final int RAISED = 0xff2a2a2a;
-    static final int TEXT = 0xffffffff;
-    static final int DIM = 0xffa9a9a9;
-    static final int DIVIDER = 0xff5a5a5a;
-    static final int BORDER = 0xff747474;
-    static final int LINK = 0xffb18ad9;
-    static final int PRIMARY = 0xff9141ac;
-    static final int WARNING = 0xfffff394;
-    static final int ERROR = 0xffea6d54;
-    static final int SUCCESS = 0xff19b106;
-    static final int INFO = 0xff46a3d1;
+    static int DEEP = 0xff121212;
+    static int GROUND = 0xff1e1e1e;
+    static int RAISED = 0xff2a2a2a;
+    static int TEXT = 0xffffffff;
+    static int DIM = 0xffa9a9a9;
+    static int DIVIDER = 0xff5a5a5a;
+    static int BORDER = 0xff747474;
+    static int LINK = 0xffb18ad9;
+    static int PRIMARY = 0xff9141ac;
+    static int WARNING = 0xfffff394;
+    static int ERROR = 0xffea6d54;
+    static int SUCCESS = 0xff19b106;
+    static int INFO = 0xff46a3d1;
+    static int MINE = 0xff6c3295;
+    static int MINL = 0xff8a48b6;
+    static int MSMS = 0xffa052bb;
+    static int MSML = 0xffb18ad9;
+    static int THEM = 0xff2a2a2a;
+    static int THML = 0xff5a5a5a;
+    static int THMT = 0xffffffff;
+    static int RAD;
+    static boolean EDG = true;
+    static int PADB = 8;
+    static int ROWH = 62;
+    static int ROWP = 8;
+    static float MSGS = 1f;
+
+    /**
+     * Copies the palette in use, so a caller can draw w/ another theme and put this one back.
+     * @return the saved values, for {@link #rest(int[])}
+     */
+    static int[] snap() {
+        return new int[]{DEEP, GROUND, RAISED, TEXT, DIM, DIVIDER, BORDER, LINK, PRIMARY, WARNING, ERROR,
+                SUCCESS, INFO, MINE, MINL, MSMS, MSML, THEM, THML, THMT, RAD, EDG ? 1 : 0, PADB, ROWH, ROWP};
+    }
+
+    /**
+     * Puts a saved palette back.
+     * @param s4 the values {@link #snap()} gave
+     */
+    static void rest(int[] s4) {
+        DEEP = s4[0];
+        GROUND = s4[1];
+        RAISED = s4[2];
+        TEXT = s4[3];
+        DIM = s4[4];
+        DIVIDER = s4[5];
+        BORDER = s4[6];
+        LINK = s4[7];
+        PRIMARY = s4[8];
+        WARNING = s4[9];
+        ERROR = s4[10];
+        SUCCESS = s4[11];
+        INFO = s4[12];
+        MINE = s4[13];
+        MINL = s4[14];
+        MSMS = s4[15];
+        MSML = s4[16];
+        THEM = s4[17];
+        THML = s4[18];
+        THMT = s4[19];
+        RAD = s4[20];
+        EDG = s4[21] == 1;
+        PADB = s4[22];
+        ROWH = s4[23];
+        ROWP = s4[24];
+    }
 
     static final TimeInterpolator EASE = new PathInterpolator(.22f, 1f, .36f, 1f);
     static final long FAST = 200;
@@ -429,6 +485,7 @@ final class UiHelper {
         private final boolean shadow;
         private boolean down;
         private boolean on = true;
+        private int[] rc;
 
         /**
          * Creates a box face.
@@ -452,7 +509,41 @@ final class UiHelper {
          * @return the shadow size in device pixels, or 0 without a shadow
          */
         int depth() {
-            return shadow ? 2 * u : 0;
+            return !EDG || !shadow ? 0 : 2 * u;
+        }
+
+        /**
+         * Sets the corner radii of a round theme, clockwise from the top left.
+         * @param r four radii in style pixels, or null for the theme radius
+         * @return this box
+         */
+        Box corner(int[] r) {
+            rc = r;
+            return this;
+        }
+
+        /**
+         * Builds the eight radius values a round rect path takes.
+         * @return the radii in device pixels
+         */
+        private float[] arc() {
+            float[] f4 = new float[8];
+            for (int k = 0; k < 4; k++) {
+                float v = (rc == null ? RAD : rc[k]) * u;
+                f4[2 * k] = v;
+                f4[2 * k + 1] = v;
+            }
+            return f4;
+        }
+
+        /**
+         * Mixes a color toward black, so a pressed face reads as held down.
+         * @param c4 the color
+         * @return the darker color
+         */
+        private static int press(int c4) {
+            return Color.rgb((int) (Color.red(c4) * .86f), (int) (Color.green(c4) * .86f),
+                    (int) (Color.blue(c4) * .86f));
         }
 
         /**
@@ -465,6 +556,15 @@ final class UiHelper {
             int s = depth();
             int o = shadow && down ? u : 0;
             int l = r.left + o, t = r.top + o, rt = r.right - s + o, b = r.bottom - s + o;
+            if (!EDG) {
+                int f4 = on ? fill : RAISED;
+                pt.setAntiAlias(true);
+                pt.setColor(down ? press(f4) : f4);
+                Path p4 = new Path();
+                p4.addRoundRect(new RectF(r.left, r.top, r.right, r.bottom), arc(), Path.Direction.CW);
+                c.drawPath(p4, pt);
+                return;
+            }
             if (shadow) {
                 pt.setColor(DEEP);
                 c.drawRect(r.left + s, r.top + s, r.right, r.bottom, pt);
@@ -903,16 +1003,38 @@ final class UiHelper {
      */
     static Press button(Context cx, String label, String glyph, int fill, int light, Runnable go) {
         Press b = new Press(cx);
+        int tc = onf(fill);
         b.setText(label);
-        b.setTextColor(TEXT);
+        b.setTextColor(tc);
         Box bx = new Box(cx, fill, light, GROUND, true);
         b.setBackground(bx);
         int u = unit(cx);
         b.setPadding(16 * u, 12 * u, 16 * u + bx.depth(), 12 * u + bx.depth());
         b.setMinHeight(44 * u + bx.depth());
-        if (glyph != null) b.glyph(new Glyph(cx, glyph, TEXT, 1), TEXT, TEXT);
+        if (glyph != null) b.glyph(new Glyph(cx, glyph, tc, 1), tc, tc);
         b.setOnClickListener(v -> go.run());
         return b;
+    }
+
+    /**
+     * Picks the text color that reads on a fill, so a label holds its contrast in every theme.
+     * @param fill the face fill, or 0 for no fill
+     * @return white on a dark fill, near black on a light one, and the theme text color w/o a fill
+     */
+    static int onf(int fill) {
+        if (Color.alpha(fill) == 0) return TEXT;
+        double l4 = (.2126 * lin(Color.red(fill)) + .7152 * lin(Color.green(fill)) + .0722 * lin(Color.blue(fill)));
+        return l4 > .22 ? 0xff1a1a1a : 0xffffffff;
+    }
+
+    /**
+     * Takes a channel from sRGB to linear light.
+     * @param c4 the channel, 0 to 255
+     * @return the linear value
+     */
+    private static double lin(int c4) {
+        double v = c4 / 255d;
+        return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4);
     }
 
     /**
@@ -1239,9 +1361,10 @@ final class UiHelper {
         tv.setClickable(false);
         tv.setFocusable(false);
         tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int ink = Color.luminance(fill) > 0.18f ? GROUND : TEXT;
+        int ink = onf(fill);
+        int hf = units / 2;
         tv.setTextColor(ink);
-        tv.setBackground(new Box(cx, fill, 0, DEEP, false));
+        tv.setBackground(new Box(cx, fill, 0, DEEP, false).corner(new int[]{hf, hf, hf, hf}));
         tv.setPadding(0, 0, 0, 0);
         if (q < s.length()) {
             tv.setText(new String(Character.toChars(s.codePointAt(q))).toUpperCase(Locale.ROOT));
@@ -1316,8 +1439,8 @@ final class UiHelper {
         int u = unit(cx);
         boolean hot = count > 0;
         LinearLayout rw = across(cx);
-        rw.setMinimumHeight(62 * u);
-        rw.setPadding(12 * u, 8 * u, 12 * u, 8 * u);
+        rw.setMinimumHeight(ROWH * u);
+        rw.setPadding(12 * u, ROWP * u, 12 * u, ROWP * u);
         rw.addView(lead);
         LinearLayout tx = column(cx);
         tx.setPadding(12 * u, 0, 8 * u, 0);
@@ -1504,12 +1627,40 @@ final class UiHelper {
      * @return the bubble
      */
     static TextView bubble(Context cx, CharSequence s, int fill, int light, int max) {
-        TextView tv = text(cx, s, TEXT, false);
+        return bubble(cx, s, fill, light, max, TEXT, 0);
+    }
+
+    /**
+     * Builds a message bubble in the shape of the theme.
+     * @param cx    any context
+     * @param s     the message text
+     * @param fill  the face fill
+     * @param light the top and left edge
+     * @param max   the widest the bubble may grow, in device pixels
+     * @param tone  the text color
+     * @param side  0 for no tail, 1 for a tail on the sent side, 2 for a tail on the received side
+     * @return the bubble
+     */
+    static TextView bubble(Context cx, CharSequence s, int fill, int light, int max, int tone, int side) {
+        TextView tv = text(cx, s, tone, false);
+        size(tv, 16 * MSGS);
         int u = unit(cx);
-        tv.setBackground(new Box(cx, fill, light, GROUND, false));
-        tv.setPadding(8 * u, 6 * u, 8 * u, 6 * u);
+        tv.setBackground(new Box(cx, fill, light, GROUND, false).corner(tail(side)));
+        tv.setPadding(PADB * u, (PADB - 2) * u, PADB * u, (PADB - 2) * u);
         tv.setMaxWidth(max);
         return tv;
+    }
+
+    /**
+     * Gives the four corner radii of a bubble, w/ the tail corner kept square.
+     * @param side 0 for no tail, 1 for the sent side, 2 for the received side
+     * @return the radii in style pixels, or null when the theme draws square corners
+     */
+    private static int[] tail(int side) {
+        if (RAD <= 0) return null;
+        if (side == 1) return new int[]{RAD, RAD, 0, RAD};
+        if (side == 2) return new int[]{RAD, RAD, RAD, 0};
+        return new int[]{RAD, RAD, RAD, RAD};
     }
 
     /**
