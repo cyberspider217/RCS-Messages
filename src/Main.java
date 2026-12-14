@@ -2924,8 +2924,6 @@ public final class Main extends Activity implements Chat.Host {
                 ttl = "Appearance";
                 bd.addView(UiHelper.choiceRow(this, "Theme", new String[]{"Pixel", "Normal"},
                         theme().equals(Theme.NRM) ? 1 : 0, k -> thset(k == 1 ? Theme.NRM : Theme.PIX)));
-                side(bd, UiHelper.text(this, "Each theme follows the dark or light mode of the phone.",
-                        UiHelper.DIM, false), 0);
                 bd.addView(UiHelper.choiceRow(this, "Message bubbles",
                         new String[]{"Theme default", "Square", "Rounded"}, shdx(), k -> {
                             sp.edit().putString("shape", k == 1 ? "sq" : k == 2 ? "tl" : "").apply();
@@ -4191,16 +4189,20 @@ public final class Main extends Activity implements Chat.Host {
         int cc = db.colr(n, nm);
         for (int d = 0; d < Db.PAL.length; d++) {
             View sw = new View(this);
-            sw.setBackground(new UiHelper.Box(this, Db.PAL[d], UiHelper.DIVIDER, UiHelper.GROUND, Db.PAL[d] != cc));
+            sw.setBackground(new UiHelper.Box(this, Db.PAL[d], UiHelper.DIVIDER, UiHelper.GROUND, false));
             sw.setContentDescription("Colour " + (d + 1));
             int fd = d;
             sw.setOnClickListener(vz -> {
                 db.colr(n, fd);
                 person(n);
             });
+            FrameLayout rg = new FrameLayout(this);
+            if (Db.PAL[d] == cc) rg.setBackground(new UiHelper.Box(this, UiHelper.BORDER, 0, 0, false));
+            rg.setPadding(2 * u, 2 * u, 2 * u, 2 * u);
+            rg.addView(sw, new FrameLayout.LayoutParams(-1, -1));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(40 * u, 40 * u);
             sp.setMarginStart(d == 0 ? 0 : 8 * u);
-            cr.addView(sw, sp);
+            cr.addView(rg, sp);
         }
         bd.addView(cr);
         LinearLayout rr = UiHelper.row(this, "RCS chats", "Checking", null, null);
