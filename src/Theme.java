@@ -59,6 +59,7 @@ final class Theme {
             UiHelper.PADB = 12;
             UiHelper.ROWH = 72;
             UiHelper.ROWP = 10;
+            UiHelper.VEC = true;
         } else {
             if (dk) pixDark(); else pixLite();
             UiHelper.RAD = 0;
@@ -66,6 +67,7 @@ final class Theme {
             UiHelper.PADB = 8;
             UiHelper.ROWH = 62;
             UiHelper.ROWP = 8;
+            UiHelper.VEC = false;
         }
     }
 
