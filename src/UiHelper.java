@@ -8,6 +8,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -16,6 +17,7 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -39,7 +41,9 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -81,6 +85,7 @@ final class UiHelper {
     static int THMT = 0xffffffff;
     static int RAD;
     static boolean EDG = true;
+    static boolean VEC;
     static int PADB = 8;
     static int ROWH = 62;
     static int ROWP = 8;
@@ -92,7 +97,8 @@ final class UiHelper {
      */
     static int[] snap() {
         return new int[]{DEEP, GROUND, RAISED, TEXT, DIM, DIVIDER, BORDER, LINK, PRIMARY, WARNING, ERROR,
-                SUCCESS, INFO, MINE, MINL, MSMS, MSML, THEM, THML, THMT, RAD, EDG ? 1 : 0, PADB, ROWH, ROWP};
+                SUCCESS, INFO, MINE, MINL, MSMS, MSML, THEM, THML, THMT, RAD, EDG ? 1 : 0, PADB, ROWH, ROWP,
+                VEC ? 1 : 0};
     }
 
     /**
@@ -125,6 +131,7 @@ final class UiHelper {
         PADB = s4[22];
         ROWH = s4[23];
         ROWP = s4[24];
+        VEC = s4[25] == 1;
     }
 
     static final TimeInterpolator EASE = new PathInterpolator(.22f, 1f, .36f, 1f);
@@ -649,6 +656,8 @@ final class UiHelper {
         private static final Map<String, int[]> MASKS = new HashMap<>();
         private static final Map<String, String> ALIASES = new HashMap<>();
         private static final Map<String, String> DEPRECATED = new HashMap<>();
+        private static final Map<String, String> SRC = new HashMap<>();
+        private static final Map<String, List<Sub>> PATHS = new HashMap<>();
 
         static {
             put("back", 0x00, 0x10, 0x30, 0x7e, 0x7e, 0x30, 0x10, 0x00);
@@ -702,6 +711,151 @@ final class UiHelper {
             DEPRECATED.put("plane", "send");
             DEPRECATED.put("clip", "plus");
             DEPRECATED.put("gear", "cog");
+            vec("back", "s M 20 12 L 5 12 ; s M 11 6 L 5 12 L 11 18");
+            vec("close", "s M 6 6 L 18 18 ; s M 18 6 L 6 18");
+            vec("plus", "s M 12 5 L 12 19 ; s M 5 12 L 19 12");
+            vec("search", "s O 10 10 6 ; s M 14.5 14.5 L 20 20");
+            vec("more", "f O 12 5.5 1.7 ; f O 12 12 1.7 ; f O 12 18.5 1.7");
+            vec("chevron", "s M 9 5 L 16 12 L 9 19");
+            vec("chevron-down", "s M 5 9 L 12 16 L 19 9");
+            vec("emoji", "s O 12 12 8.5 ; f O 9 10 1.3 ; f O 15 10 1.3 ; s M 8 14.5 Q 12 18.5 16 14.5");
+            vec("camera", "s U 3 7 18 13 3 ; s O 12 13.5 3.8 ; s M 9 7 L 10.5 4 L 13.5 4 L 15 7");
+            vec("file", "s M 7 3 L 14 3 L 19 8 L 19 21 L 7 21 Z ; s M 14 3 L 14 8 L 19 8");
+            vec("image", "s U 3 5 18 14 2 ; f O 8.5 10 1.8 ; s M 4 17.5 L 10 11.5 L 13.5 15 L 16.5 12 L 20 15.5");
+            vec("clock", "s O 12 12 8.5 ; s M 12 6.5 L 12 12 L 16 14.5");
+            vec("contact", "s U 2 5 20 14 2 ; s O 8.5 11 2.6 ; s M 4.5 16.5 Q 8.5 12.8 12.5 16.5 "
+                    + "; s M 15 10 L 19 10 ; s M 15 14 L 19 14");
+            vec("lock", "s U 5 11 14 9 2 ; s M 8.5 11 L 8.5 8 Q 12 3.5 15.5 8 L 15.5 11");
+            vec("reply", "s M 10 6.5 L 4 12 L 10 17.5 ; s M 4 12 L 15 12 Q 20 12 20 18.5");
+            vec("call", "f M 5.5 3.5 Q 5.5 2.8 6.3 2.8 L 9 2.8 Q 9.8 2.8 10.1 3.5 L 11.8 7.6 "
+                    + "Q 12.1 8.4 11.4 8.9 L 9.4 10.3 Q 11.3 14.6 15 16.7 L 16.4 14.8 Q 17 14 17.8 14.4 "
+                    + "L 21.3 16.2 Q 22 16.6 22 17.4 L 22 20.2 Q 22 21 21.2 21 Q 5.5 19.5 5.5 3.5 Z");
+            vec("mic", "s U 9 3 6 11 3 ; s M 6 12 Q 6 19 12 19 Q 18 19 18 12 ; s M 12 19 L 12 21");
+            vec("sticker", "s M 4 4 L 20 4 L 20 13.5 L 13.5 20 L 4 20 Z ; s M 20 13.5 L 13.5 13.5 L 13.5 20");
+            vec("star", "f M 12 3 L 14.8 9.3 L 21.5 10 L 16.5 14.5 L 18 21 L 12 17.7 L 6 21 L 7.5 14.5 "
+                    + "L 2.5 10 L 9.2 9.3 Z");
+            vec("sent", "s M 5 12.8 L 9.8 17.6 L 19 7");
+            vec("read", "s M 2.5 12.8 L 7 17.3 L 15 8.5 ; s M 10.5 17.3 L 11.8 18.6 L 21.5 7.8");
+            vec("person", "s O 12 8 4 ; s M 4 20.5 Q 4 13.5 12 13.5 Q 20 13.5 20 20.5");
+            vec("stop", "f U 6 6 12 12 2");
+            vec("copy", "s U 8 3 13 13 2 ; s M 8 8.5 L 3.5 8.5 L 3.5 20.5 L 15.5 20.5 L 15.5 16");
+            vec("done", "s M 5 12.8 L 9.8 17.6 L 19 7");
+            vec("up", "s M 12 20 L 12 5 ; s M 6 11 L 12 5 L 18 11");
+            vec("down", "s M 12 4 L 12 19 ; s M 6 13 L 12 19 L 18 13");
+            vec("send", "f M 2.5 20.5 L 21.5 12 L 2.5 3.5 L 2.5 10 L 15 12 L 2.5 14 Z");
+            vec("cog", "s O 12 12 6 ; s O 12 12 3 ; s M 18 12 L 20.8 12 M 16.24 16.24 L 18.22 18.22 "
+                    + "M 12 18 L 12 20.8 M 7.76 16.24 L 5.78 18.22 M 6 12 L 3.2 12 M 7.76 7.76 L 5.78 5.78 "
+                    + "M 12 6 L 12 3.2 M 16.24 7.76 L 18.22 5.78");
+            vec("pin", "f M 9 3 L 15 3 L 14.5 9.5 L 18 13 L 6 13 L 9.5 9.5 Z ; s M 12 13 L 12 21");
+            vec("pause", "f U 7 5 4 14 1 ; f U 13 5 4 14 1");
+        }
+
+        /** One contour of a vector glyph, drawn filled or stroked. */
+        static final class Sub {
+            final boolean fl;
+            final Path p4 = new Path();
+
+            /**
+             * Creates a contour.
+             * @param fl true to fill it, false to stroke it
+             */
+            Sub(boolean fl) {
+                this.fl = fl;
+            }
+        }
+
+        /**
+         * Stores the vector drawing of a glyph, on a grid of 24 by 24 units.
+         * @param n the glyph name
+         * @param d the contours, separated by " ; ", each one opened by "s" to stroke or "f" to fill
+         */
+        private static void vec(String n, String d) {
+            SRC.put(n, d);
+        }
+
+        /**
+         * Resolves a glyph name through the deprecated and alias tables.
+         * @param n a glyph name, alias or deprecated name
+         * @return the stored name
+         */
+        private static String key(String n) {
+            String k = n;
+            String d = DEPRECATED.get(k);
+            if (d != null) {
+                RcsClient.p("glyph " + k + " is deprecated, use " + d);
+                k = d;
+            }
+            String a = ALIASES.get(k);
+            return a == null ? k : a;
+        }
+
+        /**
+         * Finds the vector drawing of a glyph, and parses it on the first call.
+         * @param n a glyph name, alias or deprecated name
+         * @return the contours, in grid units
+         * @throws IllegalArgumentException if no glyph has that name
+         */
+        static List<Sub> path(String n) {
+            String k = key(n);
+            List<Sub> ls = PATHS.get(k);
+            if (ls != null) return ls;
+            String d = SRC.get(k);
+            if (d == null) throw new IllegalArgumentException("Unknown glyph: " + n);
+            ls = parse(d);
+            PATHS.put(k, ls);
+            return ls;
+        }
+
+        /**
+         * Reads a drawing into contours.
+         * @param d the stored drawing
+         * @return the contours, in grid units
+         * @throws IllegalArgumentException when the drawing holds an unknown command
+         */
+        private static List<Sub> parse(String d) {
+            List<Sub> ls = new ArrayList<>();
+            String[] tk = d.split(" ");
+            Path p4 = null;
+            int at = 0;
+            while (at < tk.length) {
+                String t = tk[at++];
+                switch (t) {
+                    case ";":
+                        break;
+                    case "s":
+                    case "f":
+                        Sub sb = new Sub(t.equals("f"));
+                        ls.add(sb);
+                        p4 = sb.p4;
+                        break;
+                    case "M":
+                        p4.moveTo(Float.parseFloat(tk[at++]), Float.parseFloat(tk[at++]));
+                        break;
+                    case "L":
+                        p4.lineTo(Float.parseFloat(tk[at++]), Float.parseFloat(tk[at++]));
+                        break;
+                    case "Q":
+                        p4.quadTo(Float.parseFloat(tk[at++]), Float.parseFloat(tk[at++]),
+                                Float.parseFloat(tk[at++]), Float.parseFloat(tk[at++]));
+                        break;
+                    case "Z":
+                        p4.close();
+                        break;
+                    case "O":
+                        p4.addCircle(Float.parseFloat(tk[at++]), Float.parseFloat(tk[at++]),
+                                Float.parseFloat(tk[at++]), Path.Direction.CW);
+                        break;
+                    case "U":
+                        float x4 = Float.parseFloat(tk[at++]), y4 = Float.parseFloat(tk[at++]);
+                        float w4 = Float.parseFloat(tk[at++]), h4 = Float.parseFloat(tk[at++]);
+                        float r4 = Float.parseFloat(tk[at++]);
+                        p4.addRoundRect(x4, y4, x4 + w4, y4 + h4, r4, r4, Path.Direction.CW);
+                        break;
+                    default:
+                        throw new IllegalArgumentException("glyph drawing has an invalid command: " + t);
+                }
+            }
+            return ls;
         }
 
         /**
@@ -735,15 +889,7 @@ final class UiHelper {
          * @throws IllegalArgumentException if no glyph has that name
          */
         static int[] get(String n) {
-            String k = n;
-            String d = DEPRECATED.get(k);
-            if (d != null) {
-                RcsClient.p("glyph " + k + " is deprecated, use " + d);
-                k = d;
-            }
-            String a = ALIASES.get(k);
-            if (a != null) k = a;
-            int[] m = MASKS.get(k);
+            int[] m = MASKS.get(key(n));
             if (m == null) throw new IllegalArgumentException("Unknown glyph: " + n);
             return m;
         }
@@ -758,6 +904,8 @@ final class UiHelper {
         private final int cell;
         private int[] mask;
         private int[] next;
+        private String nm;
+        private String nx;
         private int band = -1;
         private int color;
         private final Runnable step = this::advance;
@@ -773,6 +921,7 @@ final class UiHelper {
         Glyph(Context cx, String name, int color, int scale) {
             this.cell = unit(cx) * scale;
             this.mask = Glyphs.get(name);
+            this.nm = name;
             this.color = color;
             pt.setAntiAlias(false);
         }
@@ -797,8 +946,12 @@ final class UiHelper {
             int[] m = Glyphs.get(name);
             if (m == (next == null ? mask : next)) return;
             unscheduleSelf(step);
-            if (next != null) mask = next;
+            if (next != null) {
+                mask = next;
+                nm = nx;
+            }
             next = m;
+            nx = name;
             band = 0;
             invalidateSelf();
             scheduleSelf(step, SystemClock.uptimeMillis() + FRAME);
@@ -812,6 +965,8 @@ final class UiHelper {
             if (band > 16) {
                 mask = next;
                 next = null;
+                nm = nx;
+                nx = null;
                 band = -1;
             } else {
                 scheduleSelf(step, SystemClock.uptimeMillis() + FRAME);
@@ -844,6 +999,12 @@ final class UiHelper {
         @Override
         public void draw(Canvas c) {
             Rect r = getBounds();
+            if (VEC) {
+                vdraw(c, r);
+                return;
+            }
+            pt.setAntiAlias(false);
+            pt.setStyle(Paint.Style.FILL);
             int x = r.centerX() - 8 * cell, y = r.centerY() - 8 * cell;
             for (int row = 0; row < 16; row++) {
                 boolean bd = next != null && row >= band && row < band + 4;
@@ -856,6 +1017,50 @@ final class UiHelper {
                 }
             }
         }
+        /**
+         * Draws the glyph as vector contours, and cross fades the two drawings when a change runs.
+         * @param c the canvas
+         * @param r the bounds
+         */
+        private void vdraw(Canvas c, Rect r) {
+            float sz = 16f * cell;
+            float x = r.centerX() - sz / 2f, y = r.centerY() - sz / 2f;
+            if (nx == null) {
+                vput(c, nm, x, y, sz / 24f, 255);
+                return;
+            }
+            int t4 = Math.max(0, Math.min(16, band));
+            vput(c, nm, x, y, sz / 24f, 255 - t4 * 255 / 16);
+            vput(c, nx, x, y, sz / 24f, t4 * 255 / 16);
+        }
+
+        /**
+         * Draws one glyph drawing into the slot.
+         * @param c  the canvas
+         * @param n  the glyph name
+         * @param x  the left edge of the slot
+         * @param y  the top edge of the slot
+         * @param k4 device pixels per grid unit
+         * @param al the alpha to draw with, 0 to 255
+         */
+        private void vput(Canvas c, String n, float x, float y, float k4, int al) {
+            if (al <= 0) return;
+            int sv = c.save();
+            c.translate(x, y);
+            c.scale(k4, k4);
+            pt.setAntiAlias(true);
+            pt.setStrokeWidth(2f);
+            pt.setStrokeCap(Paint.Cap.ROUND);
+            pt.setStrokeJoin(Paint.Join.ROUND);
+            for (Glyphs.Sub sb : Glyphs.path(n)) {
+                pt.setStyle(sb.fl ? Paint.Style.FILL : Paint.Style.STROKE);
+                pt.setColor(color);
+                pt.setAlpha(al * (color >>> 24) / 255);
+                c.drawPath(sb.p4, pt);
+            }
+            c.restoreToCount(sv);
+        }
+
 
         /**
          * Sets the alpha of the paint.
@@ -1378,20 +1583,27 @@ final class UiHelper {
     }
 
     /**
-     * Builds a square avatar from a photo, reduced to cells of 4 style pixels with no smoothing.
+     * Builds an avatar from a photo. A pixel theme reduces it to cells of 4 style pixels, a rounded theme cuts a smooth circle.
      * @param cx    any context
      * @param src   the photo
      * @param units the side in style pixels, a multiple of 4
      * @return the avatar, with its layout params set
      */
     static View photo(Context cx, Bitmap src, int units) {
-        int n = units / 4;
         int sd = Math.min(src.getWidth(), src.getHeight());
         Bitmap sq = Bitmap.createBitmap(src, (src.getWidth() - sd) / 2, (src.getHeight() - sd) / 2, sd, sd);
+        int n = EDG ? units / 4 : px(cx, units);
         Bitmap sm = Bitmap.createScaledBitmap(sq, n, n, true);
+        if (!EDG) {
+            Bitmap rd = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+            Paint p4 = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p4.setShader(new BitmapShader(sm, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+            new Canvas(rd).drawRoundRect(0f, 0f, n, n, n / 2f, n / 2f, p4);
+            sm = rd;
+        }
         android.graphics.drawable.BitmapDrawable bd = new android.graphics.drawable.BitmapDrawable(cx.getResources(), sm);
-        bd.setFilterBitmap(false);
-        bd.setAntiAlias(false);
+        bd.setFilterBitmap(!EDG);
+        bd.setAntiAlias(!EDG);
         View v = new View(cx);
         v.setBackground(bd);
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
