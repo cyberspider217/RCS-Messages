@@ -3987,6 +3987,27 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
+     * Reads the saved colour choice of a thread.
+     * @param tid the thread id
+     * @return the colour index as text, or "" for the default
+     */
+    @Override
+    public String tint(long tid) {
+        return db.gv("col:" + tid);
+    }
+
+    /**
+     * Saves the colour choice of a thread.
+     * @param tid the thread id
+     * @param hex the colour index as text, or "" for the default
+     */
+    @Override
+    public void tint(long tid, String hex) {
+        if (hex == null || hex.isEmpty()) db.del("col:" + tid);
+        else db.sv("col:" + tid, hex);
+    }
+
+    /**
      * Tells if a single contact thread reaches a contact with a birthday today.
      * @param t the thread id
      * @return true when the thread has one member and that contact has a birthday today
