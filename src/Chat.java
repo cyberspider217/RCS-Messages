@@ -269,6 +269,20 @@ final class Chat {
         void replyDraft(long tid, String key);
 
         /**
+         * Reads the saved MMS subject.
+         * @param tid the thread id
+         * @return the subject, or "" for none
+         */
+        String subjDraft(long tid);
+
+        /**
+         * Saves the MMS subject.
+         * @param tid the thread id
+         * @param s   the subject, or "" for none
+         */
+        void subjDraft(long tid, String s);
+
+        /**
          * Counts the reactions on a set of messages.
          * @param keys the row keys
          * @return each row key w/ reactions and its emoji counts, oldest emoji first
@@ -423,8 +437,8 @@ final class Chat {
     private File recFile, shotFile;
     private Uri shot;
     private Consumer<String> pickEmoji;
-    private String attach, reply = "", newKey, lastMine = "", playUri, ttl = "", hnt;
-    private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy, fix;
+    private String attach, reply = "", newKey, lastMine = "", playUri, ttl = "", hnt, subject = "";
+    private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy, fix, subOn;
     private int panel, sending, pack, ano, lvo, vspn = -1;
     private String ank, lvk, fkey;
     private float vel;
@@ -557,6 +571,8 @@ final class Chat {
         field.setText(dr[0]);
         attach = dr[1];
         reply = host.replyDraft(tid);
+        subject = host.subjDraft(tid);
+        subOn = !subject.isEmpty();
         field.addTextChangedListener(new TextWatcher() {
             /**
              * Does nothing.
@@ -828,9 +844,17 @@ final class Chat {
         FrameLayout ly = new FrameLayout(ac);
         ly.setClickable(true);
         ly.setOnClickListener(vw -> unpop());
-        View mn = UiHelper.menu(ac, new String[]{"Details"}, ix -> {
+        String[] it = rcs ? new String[]{"Details"}
+                : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject"};
+        View mn = UiHelper.menu(ac, it, ix -> {
             unpop();
-            host.details(tid);
+            if (ix == 1) {
+                subject = host.subjDraft(tid);
+                subOn = true;
+                strips();
+            } else {
+                host.details(tid);
+            }
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         lp.topMargin = 48 * unit;
@@ -2705,6 +2729,32 @@ final class Chat {
      */
     private void strips() {
         bars.removeAllViews();
+        if (subOn) {
+            EditText sf = UiHelper.field(ac, "Subject");
+            sf.setText(subject);
+            sf.setSingleLine(true);
+            sf.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int a, int b, int c) {
+                }
+
+                @Override
+                public void afterTextChanged(Editable e) {
+                    subject = e.toString();
+                    host.subjDraft(tid, subject);
+                }
+            });
+            bars.addView(strip(sf, "Remove subject", () -> {
+                subject = "";
+                subOn = false;
+                host.subjDraft(tid, "");
+                strips();
+            }), gap(-1, 8));
+        }
         if (!reply.isEmpty()) {
             Msg tg = keys.get(reply);
             TextView a = UiHelper.line(ac, tg == null ? "Reply" : who(tg), UiHelper.LINK, true);
@@ -3204,6 +3254,8 @@ final class Chat {
                 save();
             }
             if (!mwrn(res, () -> plain(tx, ur, lid)) && (!Later.sent(res) || res.contains(RcsAuto.ESAV))) host.notice(res == null ? "Send failed. The app gave no result." : esv(res));
+            subject = host.subjDraft(tid);
+            subOn = !subject.isEmpty();
             sendState();
             refresh();
         });
