@@ -891,7 +891,7 @@ final class Chat {
             unpop();
             String lb = it[ix];
             if (lb.equals("Colour")) {
-                colourPick();
+                root.post(this::colourPick);
             } else if (lb.equals("Details")) {
                 host.details(tid);
             } else {
