@@ -476,6 +476,17 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Saves the color choice of a person.
+     * @param n  the person's number
+     * @param ix the slot in {@code PAL}
+     */
+    void colr(String n, int ix) {
+        synchronized (CLK) {
+            sv("co:" + ckey(n), Integer.toString(ix));
+        }
+    }
+
+    /**
      * Seeds the known number colors from the canonical addresses, once per app data.
      * @throws IllegalStateException when the canonical address table doesn't open
      */
