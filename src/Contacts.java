@@ -11,6 +11,9 @@ import android.os.Looper;
 import android.provider.ContactsContract;
 import android.telephony.PhoneNumberUtils;
 import android.util.LruCache;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -112,6 +115,98 @@ final class Contacts {
         watch(cx);
         CACHE.put(number, r4);
         return r4;
+    }
+
+    /**
+     * Tells if the contact that holds a number has a birthday today.
+     *
+     * @param cx     any context
+     * @param number the raw sender address
+     * @return true when the contact has a birthday with today's month and day
+     * @throws SecurityException     when READ_CONTACTS isn't granted
+     * @throws IllegalStateException when the contacts provider returns no cursor
+     */
+    static boolean bday(Context cx, String number) {
+        Uri u4 = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number));
+        Cursor pc = cx.getContentResolver().query(u4,
+                new String[]{ContactsContract.PhoneLookup._ID}, null, null, null);
+        if (pc == null) {
+            throw new IllegalStateException("the contacts provider returned no cursor");
+        }
+        long cid;
+        try {
+            if (!pc.moveToFirst()) return false;
+            cid = pc.getLong(0);
+        } finally {
+            pc.close();
+        }
+        Cursor ec = cx.getContentResolver().query(ContactsContract.Data.CONTENT_URI,
+                new String[]{ContactsContract.CommonDataKinds.Event.START_DATE},
+                ContactsContract.Data.CONTACT_ID + "=? AND " + ContactsContract.Data.MIMETYPE + "=? AND "
+                        + ContactsContract.CommonDataKinds.Event.TYPE + "=?",
+                new String[]{Long.toString(cid), ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
+                        Integer.toString(ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY)}, null);
+        if (ec == null) {
+            throw new IllegalStateException("the contacts provider returned no cursor");
+        }
+        try {
+            while (ec.moveToNext()) {
+                if (today(ec.getString(0))) return true;
+            }
+        } finally {
+            ec.close();
+        }
+        return false;
+    }
+
+    /**
+     * Lists the saved contacts whose birthday is today.
+     *
+     * @param cx any context
+     * @return the display names, one per contact
+     * @throws SecurityException     when READ_CONTACTS isn't granted
+     * @throws IllegalStateException when the contacts provider returns no cursor
+     */
+    static List<String> bdaysToday(Context cx) {
+        List<String> out = new ArrayList<>();
+        Cursor c4 = cx.getContentResolver().query(ContactsContract.Data.CONTENT_URI,
+                new String[]{ContactsContract.CommonDataKinds.Event.START_DATE, ContactsContract.Data.DISPLAY_NAME},
+                ContactsContract.Data.MIMETYPE + "=? AND " + ContactsContract.CommonDataKinds.Event.TYPE + "=?",
+                new String[]{ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
+                        Integer.toString(ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY)}, null);
+        if (c4 == null) {
+            throw new IllegalStateException("the contacts provider returned no cursor");
+        }
+        try {
+            while (c4.moveToNext()) {
+                String nm = c4.getString(1);
+                if (nm != null && today(c4.getString(0)) && !out.contains(nm)) out.add(nm);
+            }
+        } finally {
+            c4.close();
+        }
+        return out;
+    }
+
+    /**
+     * Tells if a stored birthday date falls on today's month and day.
+     *
+     * @param d the stored date, yyyy-MM-dd or --MM-dd
+     * @return true when the last five characters hold today's month and day
+     */
+    private static boolean today(String d) {
+        if (d == null) return false;
+        String s = d.trim();
+        if (s.length() < 5) return false;
+        String md = s.substring(s.length() - 5);
+        if (md.charAt(2) != '-') return false;
+        Calendar c4 = Calendar.getInstance();
+        try {
+            return Integer.parseInt(md.substring(0, 2)) == c4.get(Calendar.MONTH) + 1
+                    && Integer.parseInt(md.substring(3)) == c4.get(Calendar.DAY_OF_MONTH);
+        } catch (NumberFormatException ex) {
+            return false;
+        }
     }
 
     /**
