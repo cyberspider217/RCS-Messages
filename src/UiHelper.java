@@ -1352,7 +1352,7 @@ final class UiHelper {
 
     /**
      * An on and off switch. The knob sits on the right when on and slides over 200 ms.
-     * The track fills with the success color when on.
+     * A pixel theme draws a square track w/ depth edges, a rounded theme draws a pill.
      */
     static final class Toggle extends CompoundButton {
         private final Paint pt = new Paint();
@@ -1408,11 +1408,17 @@ final class UiHelper {
         }
 
         /**
-         * Draws the track w/ depth edges and the knob.
+         * Draws the track and the knob.
          * @param c the canvas
          */
         @Override
         protected void onDraw(Canvas c) {
+            if (!EDG) {
+                vdraw(c);
+                return;
+            }
+            pt.setAntiAlias(false);
+            pt.setStyle(Paint.Style.FILL);
             int w = 32 * u, h = 16 * u;
             int x = (getWidth() - w) / 2, y = (getHeight() - h) / 2;
             pt.setColor(isChecked() ? SUCCESS : RAISED);
@@ -1426,6 +1432,28 @@ final class UiHelper {
             int k = x + 2 * u + Math.round(pos * 16) * u;
             pt.setColor(TEXT);
             c.drawRect(k, y + 2 * u, k + 12 * u, y + 14 * u, pt);
+        }
+
+        /**
+         * Draws the pill track and the round knob of a rounded theme.
+         * @param c the canvas
+         */
+        private void vdraw(Canvas c) {
+            int w = 34 * u, h = 20 * u;
+            float x = (getWidth() - w) / 2f, y = (getHeight() - h) / 2f, mid = getHeight() / 2f;
+            pt.setAntiAlias(true);
+            pt.setStyle(Paint.Style.FILL);
+            pt.setColor(isChecked() ? PRIMARY : RAISED);
+            c.drawRoundRect(x, y, x + w, y + h, h / 2f, h / 2f, pt);
+            if (!isChecked()) {
+                pt.setStyle(Paint.Style.STROKE);
+                pt.setStrokeWidth(u);
+                pt.setColor(BORDER);
+                c.drawRoundRect(x + u / 2f, y + u / 2f, x + w - u / 2f, y + h - u / 2f, h / 2f, h / 2f, pt);
+                pt.setStyle(Paint.Style.FILL);
+            }
+            pt.setColor(isChecked() ? onf(PRIMARY) : BORDER);
+            c.drawCircle(x + 10 * u + pos * (w - 20 * u), mid, 7 * u, pt);
         }
     }
 
