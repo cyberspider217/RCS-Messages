@@ -297,10 +297,10 @@ final class Chat {
         String tint(long tid);
 
         /**
-         * Builds the safety code of the encrypted channel of a thread.
+         * Builds the Key Verifier code of a 1:1 thread (network call, keep it off the main thread).
          * @param tid the thread id
          * @return 60 digits, in 12 groups of 5 separated by a space
-         * @throws IOException when the thread has no accepted encrypted channel
+         * @throws IOException when the thread isn't 1:1 / the key lookup fails / a side has no keys
          */
         String safety(long tid) throws IOException;
 
@@ -949,22 +949,37 @@ final class Chat {
         cl.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, true));
         cl.setPadding(12 * unit, 12 * unit, 12 * unit, 12 * unit);
         cl.addView(UiHelper.line(ac, "Safety code", UiHelper.TEXT, true));
-        try {
-            String[] gp = host.safety(tid).split(" ");
-            for (int rw = 0; rw < 3; rw++) {
-                StringBuilder sb = new StringBuilder();
-                for (int cn = 0; cn < 4; cn++) sb.append(cn == 0 ? "" : "  ").append(gp[rw * 4 + cn]);
-                TextView tv = UiHelper.line(ac, sb.toString(), UiHelper.TEXT, false);
-                tv.setTypeface(UiHelper.mono());
-                cl.addView(tv, gap(-2, rw == 0 ? 10 : 4));
+        View ld = UiHelper.loader(ac, 5, UiHelper.TEXT, UiHelper.DIVIDER);
+        cl.addView(ld, gap(-2, 10));
+        WORK.execute(() -> {
+            String cd = null;
+            String er = null;
+            try {
+                cd = host.safety(tid);
+            } catch (IOException ex) {
+                er = String.valueOf(ex.getMessage());
             }
-            cl.addView(UiHelper.text(ac, "Read the digits to the other person. Matching codes mean no one sits in "
-                    + "the middle of this chat.", UiHelper.DIM, false), gap(-1, 10));
-            cl.addView(UiHelper.text(ac, "JJ builds this code from the keys of the group. Other apps build theirs "
-                    + "another way, so the two do not match.", UiHelper.DIM, false), gap(-1, 6));
-        } catch (IOException ex) {
-            cl.addView(UiHelper.text(ac, String.valueOf(ex.getMessage()), UiHelper.ERROR, false), gap(-1, 10));
-        }
+            String c4 = cd;
+            String e4 = er;
+            ac.runOnUiThread(() -> {
+                if (pop != ly) return;
+                cl.removeView(ld);
+                if (e4 != null) {
+                    cl.addView(UiHelper.text(ac, e4, UiHelper.ERROR, false), gap(-1, 10));
+                    return;
+                }
+                String[] gp = c4.split(" ");
+                for (int rw = 0; rw < 3; rw++) {
+                    StringBuilder sb = new StringBuilder();
+                    for (int cn = 0; cn < 4; cn++) sb.append(cn == 0 ? "" : "  ").append(gp[rw * 4 + cn]);
+                    TextView tv = UiHelper.line(ac, sb.toString(), UiHelper.TEXT, false);
+                    tv.setTypeface(UiHelper.mono());
+                    cl.addView(tv, gap(-2, rw == 0 ? 10 : 4));
+                }
+                cl.addView(UiHelper.text(ac, "Compare with Verify encryption in Google Messages on the other phone. "
+                        + "Matching digits mean no one sits in the middle.", UiHelper.DIM, false), gap(-1, 10));
+            });
+        });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.END);
         lp.topMargin = 48 * unit;
         lp.rightMargin = 8 * unit;
