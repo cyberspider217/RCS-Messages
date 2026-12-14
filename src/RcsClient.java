@@ -1529,7 +1529,12 @@ public class RcsClient {
      * @throws IOException when the line, the cert, or the group is missing
      */
     static String scode(Context cx, Db db, long th) throws IOException {
-        return mlink(cx, db, th).code();
+        try {
+            return mlink(cx, db, th).code();
+        } catch (IOException ex) {
+            if (!MWAIT.equals(ex.getMessage())) throw ex;
+            throw new IOException("This chat has no encrypted channel yet, so it has no safety code.", ex);
+        }
     }
 
     /**
