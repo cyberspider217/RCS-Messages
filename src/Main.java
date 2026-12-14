@@ -1557,6 +1557,19 @@ public final class Main extends Activity implements Chat.Host {
                 rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : "")
                         + (pn ? ", pinned" : ""));
                 if (pk) rw.setBackgroundColor(UiHelper.RAISED);
+                boolean ar = (Boolean) r[9];
+                long rts = (Long) r[3];
+                String rnm = (String) r[1];
+                if (pks.isEmpty()) {
+                    rw = new UiHelper.Swipe(this, rw, ar ? "Unarchive" : "Archive",
+                            () -> lact(ar ? "unarchiving chat" : "archiving chat",
+                                    () -> db.sarc(t, ar ? 0 : Math.max(System.currentTimeMillis(), rts))),
+                            "Delete", () -> {
+                                LinkedHashMap<Long, String> dm = new LinkedHashMap<>();
+                                dm.put(t, rnm);
+                                drop(dm, "Deleted " + rnm);
+                            });
+                }
                 rvw.put(t, new Object[]{sg, rw});
             }
             rw.setStateDescription(st);
