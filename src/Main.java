@@ -4183,6 +4183,26 @@ public final class Main extends Activity implements Chat.Host {
         }));
         if (!kn) pact(acts, "contact", "Add contact", () -> addc(n));
         bd.addView(acts);
+        TextView cq = UiHelper.text(this, "Colour", UiHelper.DIM, false);
+        cq.setPadding(16 * u, 0, 16 * u, 0);
+        bd.addView(cq);
+        LinearLayout cr = UiHelper.across(this);
+        cr.setPadding(16 * u, 8 * u, 16 * u, 16 * u);
+        int cc = db.colr(n, nm);
+        for (int d = 0; d < Db.PAL.length; d++) {
+            View sw = new View(this);
+            sw.setBackground(new UiHelper.Box(this, Db.PAL[d], UiHelper.DIVIDER, UiHelper.GROUND, Db.PAL[d] != cc));
+            sw.setContentDescription("Colour " + (d + 1));
+            int fd = d;
+            sw.setOnClickListener(vz -> {
+                db.colr(n, fd);
+                person(n);
+            });
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(40 * u, 40 * u);
+            sp.setMarginStart(d == 0 ? 0 : 8 * u);
+            cr.addView(sw, sp);
+        }
+        bd.addView(cr);
         LinearLayout rr = UiHelper.row(this, "RCS chats", "Checking", null, null);
         TextView rv = (TextView) rr.getChildAt(1);
         bd.addView(rr);
@@ -4272,6 +4292,17 @@ public final class Main extends Activity implements Chat.Host {
     @Override
     public String tint(long tid) {
         return db.gv("col:" + tid);
+    }
+
+    /**
+     * Builds the safety code of the encrypted channel of a thread.
+     * @param tid the thread id
+     * @return 60 digits, in 12 groups of 5 separated by a space
+     * @throws IOException when the thread has no accepted encrypted channel
+     */
+    @Override
+    public String safety(long tid) throws IOException {
+        return RcsClient.scode(this, db, tid);
     }
 
     /**
