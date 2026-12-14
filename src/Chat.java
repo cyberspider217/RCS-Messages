@@ -276,6 +276,20 @@ final class Chat {
         boolean birthday(long tid);
 
         /**
+         * Tells if a message is starred.
+         * @param key the message row key
+         * @return true when the message is starred
+         */
+        boolean starred(String key);
+
+        /**
+         * Stars or unstars a message.
+         * @param key the message row key
+         * @param on  true to star, false to unstar
+         */
+        void star(String key, boolean on);
+
+        /**
          * Reads the saved MMS subject.
          * @param tid the thread id
          * @return the subject, or "" for none
@@ -2031,6 +2045,7 @@ final class Chat {
         TextView tt = UiHelper.text(ac, tm, UiHelper.DIM, false);
         tt.setFontFeatureSettings("tnum");
         rw.addView(tt);
+        if (host.starred(mg.key)) rw.addView(UiHelper.glyphView(ac, "star", UiHelper.WARNING, 1), inset(8));
         if (!mg.mine) return rw;
         if (mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WSMS || mg.xp == Db.WMMS)) {
             rw.addView(UiHelper.text(ac, mg.xp == Db.WSMS ? "Resent as SMS" : "Resent as MMS", UiHelper.DIM, false), inset(8));
@@ -2383,6 +2398,15 @@ final class Chat {
     }
 
     /**
+     * Stars or unstars a message, then redraws the list.
+     * @param mg the message
+     */
+    private void star(Msg mg) {
+        host.star(mg.key, !host.starred(mg.key));
+        refresh();
+    }
+
+    /**
      * Hides a message and offers Undo. With no Undo, the delete runs on a worker.
      * @param mg the message
      */
@@ -2502,8 +2526,9 @@ final class Chat {
             collect(((ViewGroup) copy.getChildAt(0)).getChildAt(0));
             bar = reactions();
             String ct = mg.body.isEmpty() ? "Copy" : "Copy text";
-            menu = UiHelper.menu(ac, rply(mg) ? new String[]{"Reply", ct, "Forward", "Delete", "Info"}
-                    : new String[]{ct, "Forward", "Delete", "Info"}, this::pick);
+            String sr = host.starred(mg.key) ? "Unstar" : "Star";
+            menu = UiHelper.menu(ac, rply(mg) ? new String[]{"Reply", ct, "Forward", sr, "Delete", "Info"}
+                    : new String[]{ct, "Forward", sr, "Delete", "Info"}, this::pick);
             int un = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
             bar.measure(un, un);
             menu.measure(un, un);
@@ -2700,7 +2725,8 @@ final class Chat {
             if (k4 == 0) reply(msg.key);
             else if (k4 == 1) copyMessage(msg);
             else if (k4 == 2) host.forward(msg.body, msg.uri);
-            else if (k4 == 3) delete(msg);
+            else if (k4 == 3) star(msg);
+            else if (k4 == 4) delete(msg);
             else info(msg);
         }
 
