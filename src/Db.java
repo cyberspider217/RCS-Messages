@@ -1393,7 +1393,7 @@ final class Db extends SQLiteOpenHelper {
      */
     private void mmq(ArrayList<Object[]> pr, String sl, String so, String lm) {
         Cursor p4 = this.cx.getContentResolver().query(MM,
-                new String[]{"_id", "msg_box", "date", "read", "m_type", "st"}, sl, null, lm == null ? so : so + " LIMIT " + lm);
+                new String[]{"_id", "msg_box", "date", "read", "m_type", "st", "sub"}, sl, null, lm == null ? so : so + " LIMIT " + lm);
         if (p4 == null) return;
         try {
             while (p4.moveToNext()) {
@@ -1410,7 +1410,7 @@ final class Db extends SQLiteOpenHelper {
                         : bx == Telephony.Mms.MESSAGE_BOX_SENT ? SSENT : SNONE;
                 pr.add(new Object[]{"n:" + id, Long.valueOf(id), Integer.valueOf(dr), nb,
                         Long.valueOf(p4.getLong(2) * 1000L), Integer.valueOf(bs),
-                        Boolean.valueOf(dr == 1 || p4.getInt(3) != 0), null, Integer.valueOf(1), Long.valueOf(id)});
+                        Boolean.valueOf(dr == 1 || p4.getInt(3) != 0), p4.getString(6), Integer.valueOf(1), Long.valueOf(id)});
             }
         } finally {
             p4.close();
@@ -1488,7 +1488,12 @@ final class Db extends SQLiteOpenHelper {
                 row[9] = dr == 0 && !sd.isEmpty() ? sd : null;
             } else {
                 boolean mm = sr == 1;
-                row = mext(mrow(id, dr, mm && o4[3] == null ? Cid.nz(tx.get(id)) : (String) o4[3], ts, Cid.nz(kv.get(rk)),
+                String bd = mm && o4[3] == null ? Cid.nz(tx.get(id)) : Cid.nz((String) o4[3]);
+                if (mm && o4[3] == null) {
+                    String sj = Cid.nz((String) o4[7]);
+                    if (!sj.isEmpty()) bd = bd.isEmpty() ? "Subject: " + sj : "Subject: " + sj + "\n" + bd;
+                }
+                row = mext(mrow(id, dr, bd, ts, Cid.nz(kv.get(rk)),
                         mm ? WMMS : WSMS, Cid.nz(kv.get("w:" + rk)), bs), rk, rd, kv);
                 if (mm && row[6] == null) row[6] = pu.get(id);
                 if (mm && dr == 0 && gp) row[9] = mfrom(id, gi);
