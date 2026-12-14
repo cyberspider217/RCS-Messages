@@ -1705,7 +1705,7 @@ public class RcsClient {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
                 case RCS: return md == Db.RCS && cp >= 0 && (cp & 1) == 0 ? (many ? "RCS without MLS, a member has no RCS" : "RCS without MLS, peer has no RCS") : "RCS without MLS";
-                case LOOK: return "Automatic: RCS when available, otherwise " + (many ? "MMS" : "SMS or MMS");
+                case LOOK: return "Automagic: RCS when available, otherwise " + (many ? "MMS" : "SMS or MMS");
                 case SMS: return "SMS for text, MMS for files.";
                 case MMS: return "MMS for text and files.";
                 default: return md == Db.RCS ? "Waiting for RCS registration" : "Waiting for encryption. Your message stays in drafts.";
