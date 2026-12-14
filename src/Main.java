@@ -238,6 +238,7 @@ public final class Main extends Activity implements Chat.Host {
         String fe = fonts();
         db = Db.one(this);
         Later.rearm(this);
+        Bday.schedule(this);
         if (st != null) {
             vw = st.getInt("vw", -1);
             tid = st.getLong("tid");
@@ -3957,6 +3958,23 @@ public final class Main extends Activity implements Chat.Host {
     @Override
     public String[] members(long t) {
         return db.drec(t);
+    }
+
+    /**
+     * Tells if a single contact thread reaches a contact with a birthday today.
+     * @param t the thread id
+     * @return true when the thread has one member and that contact has a birthday today
+     */
+    @Override
+    public boolean birthday(long t) {
+        String[] mb = db.drec(t);
+        if (mb.length != 1 || !has(android.Manifest.permission.READ_CONTACTS)) return false;
+        try {
+            return Contacts.bday(this, mb[0]);
+        } catch (SecurityException | IllegalStateException ex) {
+            RcsClient.err("reading the birthday of " + mb[0], ex);
+            return false;
+        }
     }
 
     /**
