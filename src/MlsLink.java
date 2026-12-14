@@ -50,6 +50,13 @@ final class MlsLink {
     /** Returns the stable MLS store scope for a local thread. */
     static String chat(long th) { return "thread:" + th; }
 
+    /**
+     * Builds the safety code of the bound session.
+     * @return 60 digits, in 12 groups of 5 separated by a space
+     * @throws IOException when a member identity doesn't unpack
+     */
+    synchronized String code() throws IOException { return MlsChat.code(ses); }
+
     /** Checks whether inbound bytes came from the accepted channel. */
     boolean owns(Pipe p) { return p == pipe; }
 
