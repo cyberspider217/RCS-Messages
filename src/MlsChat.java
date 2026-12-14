@@ -4,12 +4,9 @@ package dev.oddbyte.jivingjibe;
 
 import android.content.Context;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
@@ -19,7 +16,6 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -164,67 +160,6 @@ final class MlsChat {
             if (!Arrays.equals(snap.state(), stat[0]) || !Arrays.equals(this.roster, stat[4]))
                 throw new IOException("MLS committed group state differs from its trusted roster");
         }
-    }
-
-    /**
-     * Builds the safety code of a session, over the identity keys of its members.
-     *
-     * @param ses the checked local MLS session
-     * @return 60 digits, in 12 groups of 5 separated by a space
-     * @throws IOException when a member identity doesn't unpack / the digest is absent
-     */
-    static String code(Session ses) throws IOException {
-        byte[][] ks = new byte[ses.members.length][];
-        for (int ix = 0; ix < ks.length; ix++) {
-            byte[][] fd = MlsNative.unpack(ses.members[ix]);
-            if (fd.length != 3 || fd[2].length == 0) throw new IOException("MLS member identity framing is invalid");
-            ks[ix] = fd[2];
-        }
-        Arrays.sort(ks, MlsChat::ucmp);
-        ByteArrayOutputStream bo = new ByteArrayOutputStream();
-        for (byte[] k4 : ks) {
-            bo.write(k4.length >>> 24);
-            bo.write(k4.length >>> 16);
-            bo.write(k4.length >>> 8);
-            bo.write(k4.length);
-            bo.write(k4, 0, k4.length);
-        }
-        byte[] base = bo.toByteArray();
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-512");
-            md.update("JJ safety code v1".getBytes(StandardCharsets.UTF_8));
-            byte[] h4 = md.digest(base);
-            for (int rd = 0; rd < 5200; rd++) {
-                md.update(h4);
-                h4 = md.digest(base);
-            }
-            StringBuilder sb = new StringBuilder();
-            for (int gp = 0; gp < 12; gp++) {
-                long v4 = 0;
-                for (int by = 0; by < 5; by++) v4 = v4 << 8 | h4[gp * 5 + by] & 0xff;
-                if (gp > 0) sb.append(' ');
-                sb.append(String.format(Locale.ROOT, "%05d", v4 % 100000));
-            }
-            return sb.toString();
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IOException("error building the safety code: " + ex, ex);
-        }
-    }
-
-    /**
-     * Compares two keys as unsigned bytes.
-     *
-     * @param a4 the first key
-     * @param b4 the second key
-     * @return a value below, at or above zero, as the first key sorts before, with or after the second
-     */
-    private static int ucmp(byte[] a4, byte[] b4) {
-        int n4 = Math.min(a4.length, b4.length);
-        for (int ix = 0; ix < n4; ix++) {
-            int d4 = (a4[ix] & 0xff) - (b4[ix] & 0xff);
-            if (d4 != 0) return d4;
-        }
-        return a4.length - b4.length;
     }
 
     /**
