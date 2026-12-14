@@ -269,6 +269,13 @@ final class Chat {
         void replyDraft(long tid, String key);
 
         /**
+         * Tells if a thread reaches a single contact whose birthday is today.
+         * @param tid the thread id
+         * @return true when that contact has a birthday today
+         */
+        boolean birthday(long tid);
+
+        /**
          * Reads the saved MMS subject.
          * @param tid the thread id
          * @return the subject, or "" for none
@@ -438,7 +445,7 @@ final class Chat {
     private Uri shot;
     private Consumer<String> pickEmoji;
     private String attach, reply = "", newKey, lastMine = "", playUri, ttl = "", hnt, subject = "";
-    private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy, fix, subOn;
+    private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy, fix, subOn, bdy;
     private int panel, sending, pack, ano, lvo, vspn = -1;
     private String ank, lvk, fkey;
     private float vel;
@@ -487,6 +494,7 @@ final class Chat {
         on = true;
         rcs = !host.texting(tid);
         group = host.group(tid);
+        bdy = !group && host.birthday(tid);
         root = new FrameLayout(ac);
         root.setBackgroundColor(UiHelper.DEEP);
         LinearLayout col = UiHelper.column(ac);
@@ -2729,6 +2737,14 @@ final class Chat {
      */
     private void strips() {
         bars.removeAllViews();
+        if (bdy) {
+            TextView bt = UiHelper.line(ac, "Birthday today", UiHelper.INFO, true);
+            bt.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, false));
+            bt.setPadding(12 * unit, 4 * unit, 12 * unit, 4 * unit);
+            bt.setMinimumHeight(46 * unit);
+            bt.setGravity(Gravity.CENTER_VERTICAL);
+            bars.addView(bt, gap(-1, 8));
+        }
         if (subOn) {
             EditText sf = UiHelper.field(ac, "Subject");
             sf.setText(subject);
