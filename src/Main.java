@@ -3883,6 +3883,26 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
+     * Reads the saved MMS subject of a thread.
+     * @param t the thread id
+     * @return the subject, or an empty string
+     */
+    @Override
+    public String subjDraft(long t) {
+        return db.gv("subj:" + t);
+    }
+
+    /**
+     * Saves the MMS subject of a thread.
+     * @param t the thread id
+     * @param s the subject, or an empty string for none
+     */
+    @Override
+    public void subjDraft(long t, String s) {
+        db.sv("subj:" + t, s);
+    }
+
+    /**
      * Counts the reactions on a set of messages.
      * @param keys the row keys
      * @return each row key w/ reactions and its emoji counts
