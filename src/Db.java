@@ -63,8 +63,8 @@ final class Db extends SQLiteOpenHelper {
     static final int SREAD = 4;
     static final int SFAIL = 5;
 
-    static final String[] XN = {"Auto", "SMS/MMS", "Plaintext RCS", "Encrypted RCS"};
-    static final String[] PN = {"Automatic", "MLS Encrypted RCS (GSMA standard)",
+    static final String[] XN = {"Automagic", "SMS/MMS", "Plaintext RCS", "Encrypted RCS"};
+    static final String[] PN = {"Automagic", "MLS Encrypted RCS (GSMA standard)",
             "Google Messages' Encrypted RCS (Etouffee) (Legacy)"};
     static final String[] WN = {"none", "SMS", "MMS", "RCS", "Etouffee (Legacy E2EE RCS)", "MLS"};
 
