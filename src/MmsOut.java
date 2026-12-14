@@ -59,6 +59,8 @@ final class MmsOut {
             int lim = cfg == null ? 0 : cfg.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE,0);
             if (lim <= 0) throw new IOException("The carrier did not supply its MMS size limit.");
             Mms.Pdu pdu = pdu(recipients, text, cx, attachment, lim, cfg);
+            String sj = db.gv("subj:" + th);
+            if (!sj.isEmpty()) pdu.sub = sj;
             pdu.sbi = line.sid;
             byte[] raw = Mms.enc(pdu);
             if (raw.length > lim) throw new IOException("MMS exceeds the carrier limit of " + lim + " bytes.");
@@ -83,6 +85,7 @@ final class MmsOut {
                     PendingIntent.FLAG_UPDATE_CURRENT
                     | (android.os.Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
             sm.sendMultimediaMessage(cx, pu, null, null, pi);
+            db.sv("subj:" + th, "");
             return "MMS queued: " + mid;
         } catch (IOException | RuntimeException ex) {
             if (gr) cx.revokeUriPermission(pu, Intent.FLAG_GRANT_READ_URI_PERMISSION);
