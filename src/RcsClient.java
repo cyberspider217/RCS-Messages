@@ -1521,20 +1521,72 @@ public class RcsClient {
     }
 
     /**
-     * Builds the safety code of the encrypted channel of a thread.
+     * Builds the Key Verifier code of a 1:1 thread from the keys the server lists for both numbers.
      * @param cx any context
      * @param db the app database
      * @param th the thread id
      * @return 60 digits, in 12 groups of 5 separated by a space
-     * @throws IOException when the line, the cert, or the group is missing
+     * @throws IOException when the thread isn't 1:1 / the number is invalid / the lookup fails / a side has no keys
      */
-    static String scode(Context cx, Db db, long th) throws IOException {
+    static synchronized String scode(Context cx, Db db, long th) throws IOException {
+        String[] pe = db.rec(th);
+        if (pe.length != 1) throw new IOException("this chat has " + pe.length + " other members, and a safety code covers a 1:1 chat");
+        String oa = Tgm.RAP;
+        String oi = Tgm.RIP;
+        mrc();
         try {
-            return mlink(cx, db, th).code();
-        } catch (IOException ex) {
-            if (!MWAIT.equals(ex.getMessage())) throw ex;
-            throw new IOException("This chat has no encrypted channel yet, so it has no safety code.", ex);
+            Tel t4 = tsb(cx, db.sbi(th));
+            String ad = RcsAuto.nums(cx, t4, pe)[0];
+            Tgm g4 = tg(cx, t4);
+            byte[] tk = tok(cx);
+            Tgm.WIRE = 2;
+            Http.Rsp r4 = g4.lookupReg(new String[]{t4.msis, ad}, tk);
+            int gs = Tgm.gst(r4);
+            if (gs != 0 || r4.body == null || r4.body.length < 6) {
+                throw new IOException("error looking up the keys for " + t4.msis + " and " + ad + ": grpc-status " + gs + Tgm.xtr(r4));
+            }
+            byte[] b4 = Tgm.dfr5(r4.body);
+            return Kv.code(kvk(b4, t4.msis), kvk(b4, ad));
+        } finally {
+            Tgm.RAP = oa;
+            Tgm.RIP = oi;
         }
+    }
+
+    /**
+     * Reads the Key Verifier keys of an address out of a LookupRegistered answer.
+     * @param b4 the unframed response body
+     * @param ad the address
+     * @return the MLS key and every instance key the server lists for the address
+     * @throws IOException when the body does not decode
+     */
+    static java.util.List<Kv.Key> kvk(byte[] b4, String ad) throws IOException {
+        java.util.List<Kv.Key> ls = new java.util.ArrayList<>();
+        Pbr r4 = new Pbr(b4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld != 4 || r4.wt != 2) {
+                r4.skip();
+                continue;
+            }
+            byte[] e4 = r4.blob();
+            if (!ad.equals(idn(fld(e4, 1)))) continue;
+            Pbr q4 = new Pbr(e4);
+            while (q4.more()) {
+                q4.next();
+                if (q4.fld == 8 && q4.wt == 2) {
+                    byte[] k4 = fld(fld(q4.blob(), 2), 2);
+                    if (k4.length > 0) ls.add(new Kv.Key(ad, Kv.MDV, k4));
+                } else if (q4.fld == 5 && q4.wt == 2) {
+                    byte[] w4 = q4.blob();
+                    byte[] k4 = fld(fld(w4, 3), 2);
+                    if (k4.length > 0) ls.add(new Kv.Key(ad, new String(fld(w4, 1), StandardCharsets.UTF_8), k4));
+                } else {
+                    q4.skip();
+                }
+            }
+        }
+        return ls;
     }
 
     /**
