@@ -2372,6 +2372,25 @@ final class Db extends SQLiteOpenHelper {
      * @throws SecurityException when the provider refuses the write, as it does for an app
      *         that is not the default SMS app
      */
+    /**
+     * Marks every message in every thread read and seen, and clears the per thread unread marks.
+     * @return the count of provider and local rows the mark changed
+     * @throws SecurityException when the app is not the default SMS app
+     */
+    int readAll() {
+        ContentValues cv = new ContentValues();
+        cv.put("read", Integer.valueOf(1));
+        cv.put("seen", Integer.valueOf(1));
+        int n4 = this.cx.getContentResolver().update(Telephony.Sms.CONTENT_URI, cv, "read=0 OR seen=0", null);
+        n4 += this.cx.getContentResolver().update(MM, cv, "read=0 OR seen=0", null);
+        ContentValues lv = new ContentValues();
+        lv.put("rd", Integer.valueOf(1));
+        n4 += getWritableDatabase().update("local_msg", lv, "rd=0", null);
+        boolean fu = getWritableDatabase().delete("kv", "k GLOB 'ur:*'", null) > 0;
+        if (n4 > 0 || fu) fire();
+        return n4;
+    }
+
     int markRead(long tid) {
         ContentValues cv = new ContentValues();
         cv.put("read", Integer.valueOf(1));
