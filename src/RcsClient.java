@@ -1521,6 +1521,18 @@ public class RcsClient {
     }
 
     /**
+     * Builds the safety code of the encrypted channel of a thread.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @return 60 digits, in 12 groups of 5 separated by a space
+     * @throws IOException when the line, the cert, or the group is missing
+     */
+    static String scode(Context cx, Db db, long th) throws IOException {
+        return mlink(cx, db, th).code();
+    }
+
+    /**
      * Sends text on the accepted MLS channel for this line and thread.
      * @param cx any context
      * @param db the app database
