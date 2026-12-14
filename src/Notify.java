@@ -43,6 +43,7 @@ final class Notify {
     private static final String TLATE = "late";
     private static final String SIMF = "simfull";
     private static final String AREA = "areamsg";
+    private static final String BDAY = "birthday";
 
     private static final String GROUP = "jj_messages";
     private static final String FGRP = "folders";
@@ -392,6 +393,32 @@ final class Notify {
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
+                .build());
+    }
+
+    /**
+     * Posts a reminder of the saved contacts whose birthday is today.
+     * @param cx    any context
+     * @param names the contact display names
+     */
+    static void bday(Context cx, List<String> names) {
+        NotificationManager nm = cx.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(BDAY, "Birthdays",
+                NotificationManager.IMPORTANCE_DEFAULT));
+        boolean one = names.size() == 1;
+        String tx = one ? names.get(0) + " has a birthday today"
+                : String.join(", ", names) + " have a birthday today";
+        nm.notify(BDAY, 1, new Notification.Builder(cx, BDAY)
+                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setColor(PURPLE)
+                .setContentTitle(one ? "Birthday today" : "Birthdays today")
+                .setContentText(tx)
+                .setStyle(new Notification.BigTextStyle().bigText(tx))
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(cx, 0,
+                        new Intent(cx, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build());
     }
 
