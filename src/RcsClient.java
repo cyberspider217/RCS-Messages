@@ -1712,6 +1712,7 @@ public class RcsClient {
             if (db.sbi(th) < 0) db.ssb(th,ln.sid);
             String[] pe = db.rec(th);
             boolean many = pe.length > 1 || db.grp(th);
+            boolean sj = !db.gv("subj:" + th).isEmpty();
             boolean ph = pe.length > 0;
             for (String p4 : pe) {
                 if (!Main.a4ph(p4)) ph = false;
@@ -1730,7 +1731,7 @@ public class RcsClient {
             int cp = -1;
             String gt = null;
             String[] gm = null;
-            if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+            if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && !sj && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
                 cp = RcsAuto.capc(db,ln.msis,new String[]{to},tk);
                 if ((cp & 5) == 5) {
@@ -1738,7 +1739,7 @@ public class RcsClient {
                     gm = new String[]{to};
                 }
             }
-            if (!end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+            if (!end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sj && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String gi = gidt(db,th);
                 String[] gp = gi.isEmpty() || pe.length > 1 ? RcsAuto.nums(cx,ln,pe) : RcsAuto.ros(gi,ln.msis,tk);
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
@@ -1769,7 +1770,7 @@ public class RcsClient {
                 if (!gi.isEmpty()) return RcsAuto.mls(cx,db,th,ln,gi,gi,mg,tx,tk);
                 return RcsAuto.mls(cx,db,th,ln,pe[0],RcsAuto.nums(cx,ln,pe)[0],mg,tx,tk);
             }
-            RcsAuto.Way way = RcsAuto.pick(md,fp,seen,live,tk!=null,many,ur!=null,-1);
+            RcsAuto.Way way = RcsAuto.pick(md,fp,seen,live,tk!=null,many,ur!=null||sj,-1);
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT) return md == Db.RCS ? "This line needs an RCS registration. Nothing sent." : "Waiting for encryption. Nothing sent.";
             String ad = db.addr(th);
@@ -1783,7 +1784,7 @@ public class RcsClient {
                 np = RcsAuto.nums(cx,ln,pe);
                 if (cp < 0) cp = RcsAuto.capc(db,ln.msis,np,tk);
                 if (many && !db.rgid(th).isEmpty()) cp |= 1;
-                way = RcsAuto.pick(md,fp,db.seen(th),alive(db,th,ln.msis,tk,sp),true,many,ur!=null,cp);
+                way = RcsAuto.pick(md,fp,db.seen(th),alive(db,th,ln.msis,tk,sp),true,many,ur!=null||sj,cp);
             }
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT) return "Waiting for encryption. Nothing sent.";
