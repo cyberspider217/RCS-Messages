@@ -290,6 +290,20 @@ final class Chat {
         void star(String key, boolean on);
 
         /**
+         * Reads the saved colour choice of a thread.
+         * @param tid the thread id
+         * @return the colour index as text, or "" for the default
+         */
+        String tint(long tid);
+
+        /**
+         * Saves the colour choice of a thread.
+         * @param tid the thread id
+         * @param hex the colour index as text, or "" for the default
+         */
+        void tint(long tid, String hex);
+
+        /**
          * Reads the saved MMS subject.
          * @param tid the thread id
          * @return the subject, or "" for none
@@ -400,6 +414,11 @@ final class Chat {
     static final ExecutorService WORK = Executors.newFixedThreadPool(8);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final int MINE_RCS = 0xff6c3295, EDGE_RCS = 0xff8a48b6, MINE_SMS = 0xffa052bb, EDGE_SMS = 0xffb18ad9;
+    private static final int[][] TINTS = {
+            {MINE_RCS, EDGE_RCS, UiHelper.TEXT},
+            {UiHelper.PRIMARY, UiHelper.LINK, UiHelper.TEXT},
+            {0xff613583, UiHelper.PRIMARY, UiHelper.TEXT},
+            {UiHelper.ERROR, 0xffef7d66, UiHelper.GROUND}};
     private static final int SENDING = 1, SENT = 2, DELIVERED = 3, READ = 4, FAILED = 5;
     static final String NOSHOW = "Can't show this message";
     private static final long SLOW = 300000L;
@@ -866,16 +885,19 @@ final class Chat {
         FrameLayout ly = new FrameLayout(ac);
         ly.setClickable(true);
         ly.setOnClickListener(vw -> unpop());
-        String[] it = rcs ? new String[]{"Details"}
-                : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject"};
+        String[] it = rcs ? new String[]{"Details", "Colour"}
+                : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject", "Colour"};
         View mn = UiHelper.menu(ac, it, ix -> {
             unpop();
-            if (ix == 1) {
+            String lb = it[ix];
+            if (lb.equals("Colour")) {
+                colourPick();
+            } else if (lb.equals("Details")) {
+                host.details(tid);
+            } else {
                 subject = host.subjDraft(tid);
                 subOn = true;
                 strips();
-            } else {
-                host.details(tid);
             }
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
@@ -890,6 +912,36 @@ final class Chat {
     private void unpop() {
         root.removeView(pop);
         pop = null;
+    }
+
+    /** Opens the colour picker for the outgoing bubbles of this thread. */
+    private void colourPick() {
+        FrameLayout ly = new FrameLayout(ac);
+        ly.setClickable(true);
+        ly.setOnClickListener(vw -> unpop());
+        LinearLayout row = UiHelper.across(ac);
+        row.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, true));
+        row.setPadding(8 * unit, 8 * unit, 8 * unit, 8 * unit);
+        int cur = tdx();
+        for (int d = 0; d < TINTS.length; d++) {
+            View sw = new View(ac);
+            sw.setBackground(new UiHelper.Box(ac, TINTS[d][0], TINTS[d][1], UiHelper.GROUND, d != cur));
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(44 * unit, 44 * unit);
+            sp.setMarginStart(d == 0 ? 0 : 8 * unit);
+            int fd = d;
+            sw.setOnClickListener(vw -> {
+                host.tint(tid, fd == 0 ? "" : Integer.toString(fd));
+                unpop();
+                refresh();
+            });
+            row.addView(sw, sp);
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        lp.topMargin = 48 * unit;
+        lp.rightMargin = 8 * unit;
+        ly.addView(row, lp);
+        pop = ly;
+        root.addView(ly, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
     }
 
     /**
@@ -1433,7 +1485,7 @@ final class Chat {
                 cmsg.mine, cmsg.unread, cmsg.body, cmsg.uri, cmsg.wire, cmsg.sender, cmsg.rp, cmsg.ts, cmsg.xp, cmsg.st,
                 new ArrayList<>(cmsg.rc.entrySet()), group && !cmsg.mine && (head || tail) ? who(cmsg) : null,
                 qmsg == null ? null : who(qmsg), qmsg == null ? null : preview(qmsg), mrow ? time(cmsg.ts) : null,
-                abad.contains(cmsg.uri) ? new Object() : null, host.starred(cmsg.key));
+                abad.contains(cmsg.uri) ? new Object() : null, host.starred(cmsg.key), cmsg.mine ? tdx() : -1);
     }
 
     /**
@@ -1876,6 +1928,16 @@ final class Chat {
     }
 
     /**
+     * Reads the colour index chosen for this thread.
+     * @return the index into the colour table, 0 for the default
+     */
+    private int tdx() {
+        String s = host.tint(tid);
+        int d = s.isEmpty() ? 0 : s.charAt(0) - '0';
+        return d >= 0 && d < TINTS.length ? d : 0;
+    }
+
+    /**
      * Builds the bubble of a message. A reply or an attachment puts the parts in a column
      * on the bubble face.
      * @param mg the message
@@ -1885,9 +1947,17 @@ final class Chat {
         boolean sms = mg.xp == Db.WSMS || mg.xp == Db.WMMS;
         int fl = !mg.mine ? UiHelper.RAISED : sms ? MINE_SMS : MINE_RCS;
         int lt = !mg.mine ? UiHelper.DIVIDER : sms ? EDGE_SMS : EDGE_RCS;
+        int tc = UiHelper.TEXT;
+        int td = mg.mine ? tdx() : 0;
+        if (td > 0) {
+            fl = TINTS[td][0];
+            lt = TINTS[td][1];
+            tc = TINTS[td][2];
+        }
         boolean ns = mg.body.isEmpty() && mg.uri == null;
         TextView tv = UiHelper.bubble(ac, ns ? NOSHOW : mg.body, fl, lt, 200 * unit);
         if (ns && !mg.mine) tv.setTextColor(UiHelper.DIM);
+        else if (tc != UiHelper.TEXT) tv.setTextColor(tc);
         if (mg.rp == null && mg.uri == null) return tv;
         LinearLayout cl = UiHelper.column(ac);
         cl.setBackground(tv.getBackground());
