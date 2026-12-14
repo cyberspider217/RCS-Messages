@@ -4297,10 +4297,10 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Builds the safety code of the encrypted channel of a thread.
+     * Builds the Key Verifier code of a 1:1 thread.
      * @param tid the thread id
      * @return 60 digits, in 12 groups of 5 separated by a space
-     * @throws IOException when the thread has no accepted encrypted channel
+     * @throws IOException when the thread isn't 1:1 / the key lookup fails / a side has no keys
      */
     @Override
     public String safety(long tid) throws IOException {
