@@ -1447,6 +1447,7 @@ public final class Main extends Activity implements Chat.Host {
                 fs = new Db.Fs(db);
                 HashMap<Long, long[]> fl = db.tfl();
                 boolean ck = fs.ctc() && has(android.Manifest.permission.READ_CONTACTS);
+                long nag = System.currentTimeMillis() - 86400000L;
                 while (rs.moveToNext()) {
                     String ms = Cid.nz(rs.getString(10));
                     String[] pe = ms.isEmpty() ? new String[0] : ms.split("\u001f", -1);
@@ -1487,9 +1488,10 @@ public final class Main extends Activity implements Chat.Host {
                     }
                     int kn = !ck || gp || pe.length != 1 ? -1 : Contacts.name(this, pe[0]) != null ? 1 : 0;
                     long ts = rs.getLong(3);
+                    boolean nd = rs.getInt(7) != 1 && (rs.isNull(5) || rs.getInt(5) != 1) && ts < nag;
                     rows.add(new Object[]{t, nm, pv, ts, uc, pe, ph, fc, fs.kind(t, gp, pe, kn),
                             f4 != null && f4[1] > 0 && ts <= f4[1], f4 == null ? 0L : f4[0],
-                            f4 != null && f4[3] > 0 && ts <= f4[3]});
+                            f4 != null && f4[3] > 0 && ts <= f4[3], nd});
                 }
             } catch (RuntimeException ex) {
                 er = ex.toString();
@@ -1560,9 +1562,10 @@ public final class Main extends Activity implements Chat.Host {
             }
             String tm = udate((Long) r[3]);
             boolean pn = (Long) r[10] > 0, pk = pks.contains(t);
+            boolean nd = (Boolean) r[12];
             String st = pks.isEmpty() ? null : pk ? "Selected" : "Not selected";
             String sg = nm + "\u001f" + pv + "\u001f" + tm + "\u001f" + uc + "\u001f" + r[7] + "\u001f"
-                    + System.identityHashCode(r[6]) + "\u001f" + pn + "\u001f" + pk;
+                    + System.identityHashCode(r[6]) + "\u001f" + pn + "\u001f" + pk + "\u001f" + nd;
             Object[] hv = rvw.get(t);
             View rw;
             if (hv != null && sg.equals(hv[0])) {
@@ -1571,13 +1574,14 @@ public final class Main extends Activity implements Chat.Host {
             } else {
                 View lead = pk ? ptile() : r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
                         : UiHelper.avatar(this, nm, (Integer) r[7], 44);
-                rw = UiHelper.listRow(this, lead, nm, pv, pn ? UiHelper.glyphView(this, "pin", UiHelper.DIM, 1) : null,
+                rw = UiHelper.listRow(this, lead, nm, pv, pn ? UiHelper.glyphView(this, "pin", UiHelper.DIM, 1)
+                                : nd ? UiHelper.glyphView(this, "reply", UiHelper.DIM, 1) : null,
                         tm, uc, UiHelper.PRIMARY, () -> {
                             if (pks.isEmpty()) chat(t);
                             else ptog(t);
                         }, () -> hold(t));
                 rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : "")
-                        + (pn ? ", pinned" : ""));
+                        + (pn ? ", pinned" : "") + (nd ? ", waiting for your reply" : ""));
                 if (pk) rw.setBackgroundColor(UiHelper.RAISED);
                 boolean ar = (Boolean) r[9];
                 long rts = (Long) r[3];
