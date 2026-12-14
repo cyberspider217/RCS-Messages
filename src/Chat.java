@@ -448,7 +448,7 @@ final class Chat {
     private Lsv list;
     private LinearLayout rows, bars, recBar;
     private TextView recText, typingText, btl;
-    private View typingRow, packs, pop, rpg, vly;
+    private View typingRow, packs, pop, rpg, vly, ily;
     private EditText field;
     private UiHelper.Press plus, smile, sendButton, playing;
     private Hold hold;
@@ -1457,6 +1457,10 @@ final class Chat {
      * @return false when nothing is open
      */
     boolean back() {
+        if (ily != null) {
+            ishut();
+            return true;
+        }
         if (vly != null) vshut();
         else if (hold != null) hold.shut();
         else if (pop != null) unpop();
@@ -2265,6 +2269,10 @@ final class Chat {
             vopn(ur);
             return;
         }
+        if (ty != null && ty.startsWith("image/")) {
+            iopn(ur);
+            return;
+        }
         go(new Intent(Intent.ACTION_VIEW).setDataAndType(ur, ty).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), -1);
     }
 
@@ -2353,6 +2361,134 @@ final class Chat {
         vvw.stopPlayback();
         vvw = null;
         vly = null;
+        root.removeView(ly);
+    }
+
+    /**
+     * Opens an image over the thread, with pinch to zoom, drag to pan, and double tap to fit.
+     * @param ur the image uri
+     */
+    private void iopn(Uri ur) {
+        if (ily != null) ishut();
+        if (panel != 0) open(0);
+        ac.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+        android.widget.ImageView iv = new android.widget.ImageView(ac);
+        iv.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
+        FrameLayout fv = new FrameLayout(ac);
+        fv.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setBackgroundColor(UiHelper.DEEP);
+        cl.setClickable(true);
+        cl.addView(UiHelper.bar(ac, this::ishut, "Close image", null, "Image"), new LinearLayout.LayoutParams(-1, -2));
+        cl.addView(fv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        ily = cl;
+        root.addView(cl, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+        Chat.WORK.execute(() -> {
+            Bitmap bm;
+            try {
+                bm = decode(ac, ur, 4096);
+            } catch (IOException | RuntimeException ex) {
+                ac.runOnUiThread(() -> {
+                    if (ily != cl) return;
+                    ishut();
+                    host.notice("error opening the image: " + ex);
+                });
+                return;
+            }
+            ac.runOnUiThread(() -> {
+                if (ily != cl) return;
+                iv.setImageBitmap(bm);
+                fv.post(() -> zoom(iv, fv, bm));
+            });
+        });
+    }
+
+    /**
+     * Wires pinch, pan, and double tap on the open image.
+     * @param iv the image view
+     * @param fv the frame that holds it
+     * @param bm the decoded image
+     */
+    private void zoom(android.widget.ImageView iv, FrameLayout fv, Bitmap bm) {
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        float base = Math.min(fv.getWidth() / (float) bm.getWidth(), fv.getHeight() / (float) bm.getHeight());
+        float[] sc = {base};
+        setfit(m, iv, fv, bm, base);
+        android.view.ScaleGestureDetector sg = new android.view.ScaleGestureDetector(ac,
+                new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    /**
+                     * Scales the image around the pinch, between the fit size and six times it.
+                     * @param d the detector
+                     * @return true
+                     */
+                    @Override
+                    public boolean onScale(android.view.ScaleGestureDetector d) {
+                        float f = d.getScaleFactor();
+                        float ns = sc[0] * f;
+                        if (ns < base) f = base / sc[0];
+                        else if (ns > base * 6f) f = base * 6f / sc[0];
+                        sc[0] = sc[0] * f;
+                        m.postScale(f, f, d.getFocusX(), d.getFocusY());
+                        iv.setImageMatrix(m);
+                        return true;
+                    }
+                });
+        android.view.GestureDetector gd = new android.view.GestureDetector(ac,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    /**
+                     * Pans the image by the drag.
+                     * @param e1 the first event
+                     * @param e2 the current event
+                     * @param dx the x distance
+                     * @param dy the y distance
+                     * @return true
+                     */
+                    @Override
+                    public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
+                        m.postTranslate(-dx, -dy);
+                        iv.setImageMatrix(m);
+                        return true;
+                    }
+
+                    /**
+                     * Fits the image again on a double tap.
+                     * @param e the tap event
+                     * @return true
+                     */
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        sc[0] = base;
+                        setfit(m, iv, fv, bm, base);
+                        return true;
+                    }
+                });
+        iv.setOnTouchListener((vw, e) -> {
+            sg.onTouchEvent(e);
+            if (!sg.isInProgress()) gd.onTouchEvent(e);
+            return true;
+        });
+    }
+
+    /**
+     * Centers the image at the fit size.
+     * @param m    the matrix to set
+     * @param iv   the image view
+     * @param fv   the frame that holds it
+     * @param bm   the image
+     * @param base the fit scale
+     */
+    private void setfit(android.graphics.Matrix m, android.widget.ImageView iv, FrameLayout fv, Bitmap bm, float base) {
+        m.reset();
+        m.postScale(base, base);
+        m.postTranslate((fv.getWidth() - bm.getWidth() * base) / 2f, (fv.getHeight() - bm.getHeight() * base) / 2f);
+        iv.setImageMatrix(m);
+    }
+
+    /** Closes the image layer. */
+    private void ishut() {
+        if (ily == null) return;
+        View ly = ily;
+        ily = null;
         root.removeView(ly);
     }
 
