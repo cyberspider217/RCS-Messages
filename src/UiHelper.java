@@ -1358,6 +1358,142 @@ final class UiHelper {
     }
 
     /**
+     * A row wrapper with a horizontal swipe on each side.
+     * A swipe to the right past the threshold runs the start action, and a swipe to the left runs the end action. A shorter swipe springs back. The action label sits behind the row and shows while the row moves.
+     */
+    static final class Swipe extends FrameLayout {
+        private final View row;
+        private final View sv;
+        private final View ev;
+        private final Runnable srun;
+        private final Runnable erun;
+        private final int slop;
+        private final int thr;
+        private float px;
+        private float py;
+        private boolean sw;
+        private boolean no;
+
+        /**
+         * Builds the wrapper.
+         * @param cx any context
+         * @param r  the row view
+         * @param sl the start label, revealed on a swipe to the right
+         * @param sr the start action
+         * @param el the end label, revealed on a swipe to the left
+         * @param er the end action
+         */
+        Swipe(Context cx, View r, String sl, Runnable sr, String el, Runnable er) {
+            super(cx);
+            this.row = r;
+            this.srun = sr;
+            this.erun = er;
+            this.slop = ViewConfiguration.get(cx).getScaledTouchSlop();
+            this.thr = px(cx, 88);
+            this.sv = face(cx, sl, INFO, Gravity.START);
+            this.ev = face(cx, el, ERROR, Gravity.END);
+            addView(sv, new FrameLayout.LayoutParams(-1, -1));
+            addView(ev, new FrameLayout.LayoutParams(-1, -1));
+            addView(r, new FrameLayout.LayoutParams(-1, -2));
+            sv.setVisibility(INVISIBLE);
+            ev.setVisibility(INVISIBLE);
+        }
+
+        /**
+         * Builds a revealed action face.
+         * @param cx   any context
+         * @param s    the label
+         * @param fill the face fill
+         * @param grav the horizontal gravity of the label
+         * @return the face
+         */
+        private static TextView face(Context cx, String s, int fill, int grav) {
+            int u = unit(cx);
+            TextView t = text(cx, s, GROUND, false);
+            t.setBackgroundColor(fill);
+            t.setGravity(grav | Gravity.CENTER_VERTICAL);
+            t.setPadding(20 * u, 0, 20 * u, 0);
+            return t;
+        }
+
+        /**
+         * Starts a swipe once a drag runs mostly across the row.
+         * @param e the touch event
+         * @return true to take the following events
+         */
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                px = e.getX();
+                py = e.getY();
+                sw = false;
+                no = false;
+            } else if (a == MotionEvent.ACTION_MOVE && !no) {
+                float ax = Math.abs(e.getX() - px);
+                float ay = Math.abs(e.getY() - py);
+                if (ax > slop && ax > ay * 1.5f) {
+                    sw = true;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
+                if (ay > slop) {
+                    no = true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Moves the row with the finger and runs the action on release.
+         * @param e the touch event
+         * @return true while a swipe runs
+         */
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_MOVE && sw) {
+                float t = e.getX() - px;
+                row.setTranslationX(t);
+                sv.setVisibility(t > 0 ? VISIBLE : INVISIBLE);
+                ev.setVisibility(t < 0 ? VISIBLE : INVISIBLE);
+                return true;
+            }
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && sw) {
+                float t = row.getTranslationX();
+                sw = false;
+                if (a == MotionEvent.ACTION_UP && t >= thr && srun != null) {
+                    rest();
+                    srun.run();
+                    return true;
+                }
+                if (a == MotionEvent.ACTION_UP && t <= -thr && erun != null) {
+                    rest();
+                    erun.run();
+                    return true;
+                }
+                rest();
+                return true;
+            }
+            return sw;
+        }
+
+        /**
+         * Springs the row back to its place.
+         */
+        private void rest() {
+            float from = row.getTranslationX();
+            tween(FAST, f -> {
+                row.setTranslationX((float) (from * (1 - f)));
+                if (f >= 1d) {
+                    sv.setVisibility(INVISIBLE);
+                    ev.setVisibility(INVISIBLE);
+                }
+            });
+        }
+    }
+
+    /**
      * Builds a message bubble with a flat face and depth edges.
      * @param cx    any context
      * @param s     the message text
