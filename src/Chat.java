@@ -297,6 +297,20 @@ final class Chat {
         String tint(long tid);
 
         /**
+         * Reads the saved background choice of a thread.
+         * @param tid the thread id
+         * @return the stored choice, or "" when the thread keeps the theme ground
+         */
+        String wall(long tid);
+
+        /**
+         * Saves the background choice of a thread.
+         * @param tid the thread id
+         * @param w4  the choice, or "" to go back to the theme ground
+         */
+        void wall(long tid, String w4);
+
+        /**
          * Saves the colour choice of a thread.
          * @param tid the thread id
          * @param hex the colour index as text, or "" for the default
@@ -413,12 +427,9 @@ final class Chat {
 
     static final ExecutorService WORK = Executors.newFixedThreadPool(8);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final int MINE_RCS = 0xff6c3295, EDGE_RCS = 0xff8a48b6, MINE_SMS = 0xffa052bb, EDGE_SMS = 0xffb18ad9;
-    private static final int[][] TINTS = {
-            {MINE_RCS, EDGE_RCS, UiHelper.TEXT},
-            {UiHelper.PRIMARY, UiHelper.LINK, UiHelper.TEXT},
-            {0xff613583, UiHelper.PRIMARY, UiHelper.TEXT},
-            {UiHelper.ERROR, 0xffef7d66, UiHelper.GROUND}};
+    private static final int NTINT = 4;
+    private boolean photoBg;
+    private View tbar;
     private static final int SENDING = 1, SENT = 2, DELIVERED = 3, READ = 4, FAILED = 5;
     static final String NOSHOW = "Can't show this message";
     private static final long SLOW = 300000L;
@@ -529,9 +540,11 @@ final class Chat {
         group = host.group(tid);
         bdy = !group && host.birthday(tid);
         root = new FrameLayout(ac);
-        root.setBackgroundColor(UiHelper.DEEP);
+        wset();
         LinearLayout col = UiHelper.column(ac);
-        col.addView(bar(), new LinearLayout.LayoutParams(-1, -2));
+        tbar = bar();
+        wtop();
+        col.addView(tbar, new LinearLayout.LayoutParams(-1, -2));
         col.addView(sbar(), new LinearLayout.LayoutParams(-1, -2));
         rows = UiHelper.column(ac);
         rows.setGravity(Gravity.BOTTOM);
@@ -885,13 +898,16 @@ final class Chat {
         FrameLayout ly = new FrameLayout(ac);
         ly.setClickable(true);
         ly.setOnClickListener(vw -> unpop());
-        String[] it = rcs ? new String[]{"Details", "Colour"}
-                : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject", "Colour"};
+        String[] it = rcs ? new String[]{"Details", "Colour", "Background"}
+                : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject", "Colour",
+                        "Background"};
         View mn = UiHelper.menu(ac, it, ix -> {
             unpop();
             String lb = it[ix];
             if (lb.equals("Colour")) {
                 root.post(this::colourPick);
+            } else if (lb.equals("Background")) {
+                root.post(this::wallPick);
             } else if (lb.equals("Details")) {
                 host.details(tid);
             } else {
@@ -914,6 +930,65 @@ final class Chat {
         pop = null;
     }
 
+    /** Opens the background picker for this thread. */
+    private void wallPick() {
+        FrameLayout ly = new FrameLayout(ac);
+        ly.setClickable(true);
+        ly.setOnClickListener(vw -> unpop());
+        LinearLayout cl = UiHelper.column(ac);
+        cl.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, true));
+        cl.setPadding(8 * unit, 8 * unit, 8 * unit, 8 * unit);
+        String cur = host.wall(tid);
+        int[] wl = walls();
+        cl.addView(UiHelper.line(ac, "Colour", UiHelper.DIM, false));
+        cl.addView(wrow(wl, "c", cur), gap(-2, 6));
+        cl.addView(UiHelper.line(ac, "Pattern", UiHelper.DIM, false), gap(-2, 10));
+        cl.addView(wrow(wl, "p", cur), gap(-2, 6));
+        cl.addView(UiHelper.button(ac, "Pick a photo", null, UiHelper.PRIMARY, UiHelper.LINK, () -> {
+            unpop();
+            go(new Intent(MediaStore.ACTION_PICK_IMAGES), 45);
+        }), gap(-1, 10));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        lp.topMargin = 48 * unit;
+        lp.rightMargin = 8 * unit;
+        ly.addView(cl, lp);
+        pop = ly;
+        root.addView(ly, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /**
+     * Builds a row of ground swatches.
+     * @param wl   the fills
+     * @param kind "c" for a plain colour, "p" for the pattern
+     * @param cur  the stored choice of the thread
+     * @return the row
+     */
+    private View wrow(int[] wl, String kind, String cur) {
+        LinearLayout row = UiHelper.across(ac);
+        for (int d = 0; d < wl.length; d++) {
+            String key = d == 0 && kind.equals("c") ? "" : kind + d;
+            View sw = new View(ac);
+            sw.setBackground(kind.equals("p") ? new Dots(wl[d], UiHelper.BORDER, unit)
+                    : new UiHelper.Box(ac, wl[d], UiHelper.DIVIDER, UiHelper.GROUND, !key.equals(cur)));
+            sw.setContentDescription(kind.equals("p") ? "Pattern " + (d + 1)
+                    : d == 0 ? "Theme ground" : "Colour " + d);
+            sw.setOnClickListener(vw -> {
+                host.wall(tid, key);
+                unpop();
+                wset();
+                refresh();
+            });
+            FrameLayout rg = new FrameLayout(ac);
+            rg.setBackground(new UiHelper.Box(ac, UiHelper.BORDER, 0, 0, false));
+            rg.setPadding(unit, unit, unit, unit);
+            rg.addView(sw, new FrameLayout.LayoutParams(-1, -1));
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(44 * unit, 44 * unit);
+            sp.setMarginStart(d == 0 ? 0 : 8 * unit);
+            row.addView(rg, sp);
+        }
+        return row;
+    }
+
     /** Opens the colour picker for the outgoing bubbles of this thread. */
     private void colourPick() {
         FrameLayout ly = new FrameLayout(ac);
@@ -923,9 +998,10 @@ final class Chat {
         row.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, true));
         row.setPadding(8 * unit, 8 * unit, 8 * unit, 8 * unit);
         int cur = tdx();
-        for (int d = 0; d < TINTS.length; d++) {
+        int[][] tb = tints();
+        for (int d = 0; d < tb.length; d++) {
             View sw = new View(ac);
-            sw.setBackground(new UiHelper.Box(ac, TINTS[d][0], TINTS[d][1], UiHelper.GROUND, d != cur));
+            sw.setBackground(new UiHelper.Box(ac, tb[d][0], tb[d][1], UiHelper.GROUND, d != cur));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(44 * unit, 44 * unit);
             sp.setMarginStart(d == 0 ? 0 : 8 * unit);
             int fd = d;
@@ -983,8 +1059,8 @@ final class Chat {
         FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
         rp.leftMargin = 44 * unit;
         fb.addView(recBar, rp);
-        sendButton = UiHelper.iconButton(ac, "mic", "Record voice message", rcs ? MINE_RCS : MINE_SMS,
-                rcs ? EDGE_RCS : EDGE_SMS, this::sendTap);
+        sendButton = UiHelper.iconButton(ac, "mic", "Record voice message", rcs ? UiHelper.MINE : UiHelper.MSMS,
+                rcs ? UiHelper.MINL : UiHelper.MSML, this::sendTap);
         LinearLayout rw = UiHelper.across(ac);
         rw.setGravity(Gravity.BOTTOM);
         rw.setPadding(12 * unit, 8 * unit, 12 * unit, 8 * unit);
@@ -1042,7 +1118,8 @@ final class Chat {
         if (!on) return;
         rcs = !host.texting(tid);
         if (rec == null) field.setHint(hint());
-        sendButton.setBackground(new UiHelper.Box(ac, rcs ? MINE_RCS : MINE_SMS, rcs ? EDGE_RCS : EDGE_SMS, UiHelper.GROUND, true));
+        sendButton.setBackground(new UiHelper.Box(ac, rcs ? UiHelper.MINE : UiHelper.MSMS,
+                rcs ? UiHelper.MINL : UiHelper.MSML, UiHelper.GROUND, true));
         refresh();
     }
 
@@ -1551,6 +1628,10 @@ final class Chat {
             grab(ur, null, "the picked file");
         } else if (request == 43) {
             contact(ur);
+        } else if (request == 45) {
+            ac.getContentResolver().takePersistableUriPermission(ur, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            host.wall(tid, "u" + ur);
+            wset();
         }
     }
 
@@ -1717,6 +1798,11 @@ final class Chat {
             rw.addView(tv);
         }
         rw.setLayoutParams(gap(-1, 16));
+        if (photoBg) {
+            tv.setTextColor(UiHelper.onf(UiHelper.DEEP));
+            rw.setBackground(new UiHelper.Box(ac, UiHelper.DEEP, 0, 0, false));
+            rw.setPadding(8 * unit, 4 * unit, 8 * unit, 4 * unit);
+        }
         return rw;
     }
 
@@ -1733,7 +1819,16 @@ final class Chat {
         TextView tv = UiHelper.text(ac, s, UiHelper.DIM, false);
         tv.setGravity(Gravity.CENTER);
         tv.setLayoutParams(gap(-1, 16));
-        return tv;
+        if (!photoBg) return tv;
+        tv.setTextColor(UiHelper.onf(UiHelper.DEEP));
+        tv.setBackground(new UiHelper.Box(ac, UiHelper.DEEP, 0, 0, false));
+        tv.setPadding(8 * unit, 4 * unit, 8 * unit, 4 * unit);
+        LinearLayout hl = UiHelper.across(ac);
+        hl.setGravity(Gravity.CENTER);
+        hl.setLayoutParams(gap(-1, 16));
+        tv.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        hl.addView(tv);
+        return hl;
     }
 
     /**
@@ -1934,7 +2029,132 @@ final class Chat {
     private int tdx() {
         String s = host.tint(tid);
         int d = s.isEmpty() ? 0 : s.charAt(0) - '0';
-        return d >= 0 && d < TINTS.length ? d : 0;
+        return d >= 0 && d < NTINT ? d : 0;
+    }
+
+    /** Paints the chat ground: the theme ground, a plain colour, a pattern, or a picked photo. */
+    private void wset() {
+        String w4 = host.wall(tid);
+        photoBg = !w4.isEmpty();
+        wtop();
+        if (w4.isEmpty()) {
+            root.setBackgroundColor(UiHelper.DEEP);
+            return;
+        }
+        char k4 = w4.charAt(0);
+        String rest = w4.substring(1);
+        if (k4 == 'c') {
+            root.setBackgroundColor(walls()[Integer.parseInt(rest)]);
+        } else if (k4 == 'p') {
+            root.setBackground(new Dots(walls()[Integer.parseInt(rest)], UiHelper.BORDER, unit));
+        } else {
+            Uri u4 = Uri.parse(rest);
+            try (java.io.InputStream in = ac.getContentResolver().openInputStream(u4)) {
+                if (in == null) throw new java.io.IOException("no stream for " + u4);
+                android.graphics.drawable.BitmapDrawable bd =
+                        new android.graphics.drawable.BitmapDrawable(ac.getResources(),
+                                android.graphics.BitmapFactory.decodeStream(in));
+                bd.setGravity(Gravity.FILL);
+                root.setBackground(bd);
+            } catch (java.io.IOException | SecurityException ex) {
+                root.setBackgroundColor(UiHelper.DEEP);
+                photoBg = false;
+                host.wall(tid, "");
+                host.notice("error loading the chat background: " + ex);
+            }
+        }
+    }
+
+    /** Keeps the top bar readable: over a custom ground it takes a solid fill, else none. */
+    private void wtop() {
+        if (tbar == null) return;
+        tbar.setBackground(photoBg ? new UiHelper.Box(ac, UiHelper.DEEP, 0, 0, false) : null);
+    }
+
+    /**
+     * Gives the grounds a thread may take, read from the theme in use.
+     * @return the fills, the theme ground first
+     */
+    private static int[] walls() {
+        return new int[]{UiHelper.DEEP, UiHelper.GROUND, UiHelper.RAISED, UiHelper.MINE};
+    }
+
+    /** Fills the ground w/ a grid of square cells, so the chat keeps a flat pattern. */
+    private static final class Dots extends android.graphics.drawable.Drawable {
+        private final Paint pt = new Paint();
+        private final int bg;
+        private final int fg;
+        private final int u;
+
+        /**
+         * Creates the pattern.
+         * @param b4 the ground fill
+         * @param f4 the cell colour
+         * @param u4 one style pixel in device pixels
+         */
+        Dots(int b4, int f4, int u4) {
+            bg = b4;
+            fg = f4;
+            u = u4;
+            pt.setAntiAlias(false);
+        }
+
+        /**
+         * Paints the ground, then a cell every 16 style pixels.
+         * @param c4 the canvas
+         */
+        @Override
+        public void draw(Canvas c4) {
+            android.graphics.Rect r4 = getBounds();
+            pt.setColor(bg);
+            c4.drawRect(r4, pt);
+            pt.setColor(fg);
+            int st = 16 * u;
+            for (int y4 = r4.top; y4 < r4.bottom; y4 += st) {
+                for (int x4 = r4.left; x4 < r4.right; x4 += st) {
+                    c4.drawRect(x4, y4, x4 + 2f * u, y4 + 2f * u, pt);
+                }
+            }
+        }
+
+        /**
+         * Sets the alpha of the cells.
+         * @param a4 the alpha, 0 to 255
+         */
+        @Override
+        public void setAlpha(int a4) {
+            pt.setAlpha(a4);
+        }
+
+        /**
+         * Sets a colour filter on the cells.
+         * @param cf the filter, or null for none
+         */
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter cf) {
+            pt.setColorFilter(cf);
+        }
+
+        /**
+         * Gives the opacity of the pattern.
+         * @return {@code PixelFormat.OPAQUE}, since the ground fills every cell
+         */
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.OPAQUE;
+        }
+    }
+
+    /**
+     * Builds the colour table of the sent bubbles, read from the theme in use.
+     * @return a fill, a light edge and a text colour per choice
+     */
+    private static int[][] tints() {
+        return new int[][]{
+                {UiHelper.MINE, UiHelper.MINL, UiHelper.onf(UiHelper.MINE)},
+                {UiHelper.PRIMARY, UiHelper.LINK, UiHelper.onf(UiHelper.PRIMARY)},
+                {UiHelper.MSMS, UiHelper.MSML, UiHelper.onf(UiHelper.MSMS)},
+                {UiHelper.ERROR, UiHelper.ERROR, UiHelper.onf(UiHelper.ERROR)}};
     }
 
     /**
@@ -1945,19 +2165,20 @@ final class Chat {
      */
     private View bubble(Msg mg) {
         boolean sms = mg.xp == Db.WSMS || mg.xp == Db.WMMS;
-        int fl = !mg.mine ? UiHelper.RAISED : sms ? MINE_SMS : MINE_RCS;
-        int lt = !mg.mine ? UiHelper.DIVIDER : sms ? EDGE_SMS : EDGE_RCS;
-        int tc = UiHelper.TEXT;
+        int fl = !mg.mine ? UiHelper.THEM : sms ? UiHelper.MSMS : UiHelper.MINE;
+        int lt = !mg.mine ? UiHelper.THML : sms ? UiHelper.MSML : UiHelper.MINL;
+        int tc = mg.mine ? UiHelper.onf(fl) : UiHelper.THMT;
         int td = mg.mine ? tdx() : 0;
         if (td > 0) {
-            fl = TINTS[td][0];
-            lt = TINTS[td][1];
-            tc = TINTS[td][2];
+            int[][] tb = tints();
+            fl = tb[td][0];
+            lt = tb[td][1];
+            tc = tb[td][2];
         }
         boolean ns = mg.body.isEmpty() && mg.uri == null;
-        TextView tv = UiHelper.bubble(ac, ns ? NOSHOW : mg.body, fl, lt, 200 * unit);
+        TextView tv = UiHelper.bubble(ac, ns ? NOSHOW : mg.body, fl, lt, 200 * unit, tc,
+                mg.mine ? 1 : 2);
         if (ns && !mg.mine) tv.setTextColor(UiHelper.DIM);
-        else if (tc != UiHelper.TEXT) tv.setTextColor(tc);
         if (mg.rp == null && mg.uri == null) return tv;
         LinearLayout cl = UiHelper.column(ac);
         cl.setBackground(tv.getBackground());
@@ -2115,6 +2336,10 @@ final class Chat {
      */
     private View meta(Msg mg) {
         LinearLayout rw = UiHelper.across(ac);
+        if (photoBg) {
+            rw.setBackground(new UiHelper.Box(ac, UiHelper.DEEP, 0, 0, false));
+            rw.setPadding(6 * unit, 2 * unit, 6 * unit, 2 * unit);
+        }
         String tm = time(mg.ts);
         TextView tt = UiHelper.text(ac, tm, UiHelper.DIM, false);
         tt.setFontFeatureSettings("tnum");
@@ -3349,7 +3574,7 @@ final class Chat {
      */
     private static Drawable press(int fill) {
         StateListDrawable sl = new StateListDrawable();
-        sl.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(fill == UiHelper.PRIMARY ? MINE_RCS
+        sl.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(fill == UiHelper.PRIMARY ? UiHelper.MINE
                 : UiHelper.DIVIDER));
         sl.addState(new int[]{}, new ColorDrawable(fill));
         sl.setExitFadeDuration((int) UiHelper.FAST);
