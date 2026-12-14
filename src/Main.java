@@ -3965,6 +3965,32 @@ public final class Main extends Activity implements Chat.Host {
      * @param t the thread id
      * @return true when the thread has one member and that contact has a birthday today
      */
+    /**
+     * Tells if a message is starred.
+     * @param key the message row key
+     * @return true when the message is starred
+     */
+    @Override
+    public boolean starred(String key) {
+        return !db.gv("sr:" + key).isEmpty();
+    }
+
+    /**
+     * Stars or unstars a message.
+     * @param key the message row key
+     * @param on  true to star, false to unstar
+     */
+    @Override
+    public void star(String key, boolean on) {
+        if (on) db.sv("sr:" + key, "1");
+        else db.del("sr:" + key);
+    }
+
+    /**
+     * Tells if a single contact thread reaches a contact with a birthday today.
+     * @param t the thread id
+     * @return true when the thread has one member and that contact has a birthday today
+     */
     @Override
     public boolean birthday(long t) {
         String[] mb = db.drec(t);
