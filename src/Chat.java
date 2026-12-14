@@ -1433,7 +1433,7 @@ final class Chat {
                 cmsg.mine, cmsg.unread, cmsg.body, cmsg.uri, cmsg.wire, cmsg.sender, cmsg.rp, cmsg.ts, cmsg.xp, cmsg.st,
                 new ArrayList<>(cmsg.rc.entrySet()), group && !cmsg.mine && (head || tail) ? who(cmsg) : null,
                 qmsg == null ? null : who(qmsg), qmsg == null ? null : preview(qmsg), mrow ? time(cmsg.ts) : null,
-                abad.contains(cmsg.uri) ? new Object() : null);
+                abad.contains(cmsg.uri) ? new Object() : null, host.starred(cmsg.key));
     }
 
     /**
