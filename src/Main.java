@@ -1548,7 +1548,17 @@ public final class Main extends Activity implements Chat.Host {
             mb.setOnClickListener(vw -> {
                 LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
                 m.put("Mark all read", () -> lact("marking all chats read", () -> db.readAll()));
-                if (You.on) m.put("Settings", this::settings);
+                if (You.on) {
+                    m.put("Archived", () -> {
+                        arcv = true;
+                        inbox();
+                    });
+                    m.put("Trash", () -> {
+                        trcv = true;
+                        inbox();
+                    });
+                    m.put("Settings", this::settings);
+                }
                 popm(mb, m);
             });
             View sb = UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
