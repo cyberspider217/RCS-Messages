@@ -1438,7 +1438,7 @@ public class RcsClient {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
         int fp = db.fp(t4);
         boolean seen = db.seen(t4);
-        int md = amod(db.mode(t4),fp,seen,sp.getInt("defmode",Db.AUTO));
+        int md = amod(smode(db,t4),fp,seen,sp.getInt("defmode",Db.AUTO));
         Tel ln = asub(cx,db,t4);
         byte[] tk = areg(sp,ln.msis);
         int cp = !db.rgid(t4).isEmpty() || !db.loc(t4) && db.addr(t4).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(t4),Long.MAX_VALUE,Long.MAX_VALUE);
@@ -1686,7 +1686,7 @@ public class RcsClient {
         int fp = db.fp(th);
         boolean seen = db.seen(th);
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
-        int md = amod(db.mode(th),fp,seen,sp.getInt("defmode",Db.AUTO));
+        int md = amod(smode(db,th),fp,seen,sp.getInt("defmode",Db.AUTO));
         boolean many = db.grp(th);
         String[] rc = db.rec(th);
         boolean ph = rc.length > 0;
@@ -1729,7 +1729,7 @@ public class RcsClient {
      */
     static boolean recap(Context cx, Db db, long th) throws IOException {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
-        int md = amod(db.mode(th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO));
+        int md = amod(smode(db,th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO));
         String[] pe = db.rec(th);
         if (md != Db.AUTO && md != Db.RCS || pe.length == 0 || !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}")) return false;
         Tel ln = asub(cx,db,th);
@@ -1777,7 +1777,7 @@ public class RcsClient {
             android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
             int fp = db.fp(th);
             boolean seen = db.seen(th);
-            int md = amod(db.mode(th),fp,seen,sp.getInt("defmode",Db.AUTO));
+            int md = amod(smode(db,th),fp,seen,sp.getInt("defmode",Db.AUTO));
             Tel ln = asub(cx,db,th);
             byte[] tk = areg(sp,ln.msis);
             boolean live = alive(db,th,ln.msis,tk,sp);
@@ -1854,7 +1854,7 @@ public class RcsClient {
             RcsAuto.Way way = RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,seen,pr),live,tk!=null,many,ur!=null||sj,pr ? cp : -1);
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT && offer(cx,db,th,md,fp,tk)) return MWRN + NOTREADY;
-            if (way == RcsAuto.Way.WAIT) return md == Db.RCS ? "This line needs an RCS registration. Nothing sent." : "Waiting for encryption. Nothing sent.";
+            if (way == RcsAuto.Way.WAIT) return why(cx,db,th,md,fp,tk,seen,live,pr,cp);
             String ad = db.addr(th);
             boolean id = !db.loc(th) && ad.matches("[0-9a-f]{32}");
             if (pe.length == 0 || many && pe.length < 2) {
@@ -1870,7 +1870,7 @@ public class RcsClient {
             }
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT && offer(cx,db,th,md,fp,tk)) return MWRN + NOTREADY;
-            if (way == RcsAuto.Way.WAIT) return "Waiting for encryption. Nothing sent.";
+            if (way == RcsAuto.Way.WAIT) return why(cx,db,th,md,fp,tk,seen,live,pr,cp);
             if (way == RcsAuto.Way.ETF) {
                 if (id || many || ur != null || pe.length != 1) return "Legacy encryption supports direct text only. Nothing sent.";
                 String to = RcsAuto.nums(cx,ln,pe)[0];
@@ -1992,6 +1992,43 @@ public class RcsClient {
      */
     static int fpq(Context cx, Db db, long th, int md, int fp, boolean pr) {
         return fp == Db.PMLS && (pr || plain(db, th, md)) && !pinned(cx, db, th) ? Db.PNONE : fp;
+    }
+
+    /**
+     * Messages (fork): the chat's transport as the user set it. A local (MLS) chat w/o a stored choice only
+     * defaults to Encrypted RCS, which would keep e.g. an iPhone chat waiting forever, so it reads as
+     * Automagic (which still uses MLS whenever the peer supports it).
+     * @param db the app database
+     * @param th the thread id
+     * @return the stored mode
+     */
+    static int smode(Db db, long th) {
+        return db.loc(th) && db.gv("md:" + th).isEmpty() ? Db.AUTO : db.mode(th);
+    }
+
+    /**
+     * Messages (fork): logs why a send waits and gives the user the reason and the setting to change,
+     * instead of a bare "Waiting for encryption".
+     * @return the result text, ending in "Nothing sent."
+     */
+    static String why(Context cx, Db db, long th, int md, int fp, byte[] tk, boolean seen, boolean live,
+            boolean pr, int cp) {
+        int sm = db.mode(th);
+        p("send: thread " + th + " waits: mode " + md + " (stored " + sm + ", default "
+                + cx.getSharedPreferences(Cid.PRF, 0).getInt("defmode", Db.AUTO) + "), pathway " + fp
+                + ", pinned " + pinned(cx, db, th) + ", token " + (tk != null) + ", history " + seen + ", mls live "
+                + live + ", plain window " + plain(db, th, md) + ", peer w/o mls " + pr + ", caps " + cp);
+        if (tk == null) return md == Db.RCS ? "This line needs an RCS registration. Nothing sent."
+                : "Waiting for RCS registration. Nothing sent.";
+        if (md == Db.E2EE) return sm == Db.E2EE
+                ? "This chat is set to Encrypted RCS only and encryption isn't ready. To send anyway, open the chat "
+                + "details and set Transport to Automagic or Plaintext RCS. Nothing sent."
+                : "Your Default transport is Encrypted RCS and encryption isn't ready for this chat. Change it in "
+                + "Settings > About > advanced options, or set this chat's Transport in its details. Nothing sent.";
+        if (fp == Db.PETF) return "This chat is pinned to legacy encryption, which isn't ready. Nothing sent.";
+        if (fp == Db.PMLS && pinned(cx, db, th)) return "This chat's encryption pathway is pinned to MLS and "
+                + "encryption isn't ready. Change Encryption pathway in the chat details to send. Nothing sent.";
+        return "Waiting for encryption. Nothing sent.";
     }
 
     /**

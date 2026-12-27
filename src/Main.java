@@ -2143,6 +2143,7 @@ public final class Main extends Activity implements Chat.Host {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         lp.setMarginStart(68 * u);
         lp.topMargin = dn + h <= ah ? dn : top >= h ? top - h : Math.max(0, ah - h);
+        You.anchor(lp, rw, fr, dn);
         FrameLayout ly = new FrameLayout(this);
         ly.setClickable(true);
         ly.setOnClickListener(v -> unpop());

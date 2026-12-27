@@ -2177,6 +2177,7 @@ final class UiHelper {
         else nb.addView(copy(cx, s));
         nb.addView(iconButton(cx, "close", closeName, 0, DIM, shut));
         host.addView(nb, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.END));
+        You.snack(host, nb, tx);
     }
 
     /**

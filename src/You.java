@@ -45,6 +45,7 @@ final class You {
      */
     static void load(boolean dk) {
         on = true;
+        dark = dk;
         int[] c = Build.VERSION.SDK_INT >= 34 && app != null ? roles(dk)
                 : Build.VERSION.SDK_INT >= 31 && app != null ? tones(dk) : fixed(dk);
         int pri = c[0], onPri = c[1], priC = c[2], onPriC = c[3], secC = c[4], onSecC = c[5], surf = c[6],
@@ -208,6 +209,68 @@ final class You {
     }
 
     // ---------------------------------------------------------------- view builders (UiHelper delegates here)
+
+    private static boolean dark;
+
+    /**
+     * Places a dropdown menu like Material 3: under its anchor, right-aligned when the anchor sits on the
+     * right (the overflow button), instead of the chat-row position.
+     * @param lp the menu params, already set for a chat row
+     * @param rw the anchor
+     * @param fr the frame that holds the menu
+     * @param dn the anchor bottom inside the frame
+     */
+    static void anchor(android.widget.FrameLayout.LayoutParams lp, android.view.View rw, android.view.View fr, int dn) {
+        if (!on) return;
+        int[] a = new int[2], b = new int[2];
+        rw.getLocationInWindow(a);
+        fr.getLocationInWindow(b);
+        int cx = a[0] - b[0] + rw.getWidth() / 2;
+        if (cx < fr.getWidth() / 2) return;
+        int gap = b[0] + fr.getWidth() - fr.getPaddingRight() - (a[0] + rw.getWidth());
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+        lp.setMarginStart(0);
+        lp.setMarginEnd(Math.max(dp(fr.getContext(), 8), gap));
+    }
+
+    /**
+     * Turns a notice into a Material 3 snackbar: bottom of the screen, inverse colors, rounded.
+     * @param host the notice frame
+     * @param nb   the notice
+     * @param tx   its text
+     */
+    static void snack(android.widget.FrameLayout host, android.widget.LinearLayout nb, android.widget.TextView tx) {
+        if (!on) return;
+        Context cx = host.getContext();
+        android.view.ViewGroup.LayoutParams hp = host.getLayoutParams();
+        if (hp instanceof android.widget.FrameLayout.LayoutParams) {
+            android.widget.FrameLayout.LayoutParams fp = (android.widget.FrameLayout.LayoutParams) hp;
+            fp.width = -1;
+            fp.gravity = android.view.Gravity.BOTTOM;
+            fp.setMargins(dp(cx, 12), 0, dp(cx, 12), dp(cx, 88));
+            host.setLayoutParams(fp);
+        }
+        ((android.widget.FrameLayout.LayoutParams) nb.getLayoutParams()).gravity = android.view.Gravity.BOTTOM;
+        int bg = UiHelper.TEXT, fg = SURF, act = dark ? ON_PRI : PRI_C;
+        nb.setBackground(round(cx, bg, 12));
+        nb.setElevation(dp(cx, 6));
+        nb.setPadding(dp(cx, 16), dp(cx, 4), dp(cx, 4), dp(cx, 4));
+        nb.setMinimumHeight(dp(cx, 48));
+        tx.setTextColor(fg);
+        UiHelper.size(tx, 14);
+        tx.setPadding(0, dp(cx, 10), 0, dp(cx, 10));
+        for (int k = 0; k < nb.getChildCount(); k++) {
+            android.view.View c = nb.getChildAt(k);
+            if (!(c instanceof UiHelper.Press) || c == tx) continue;
+            UiHelper.Press p = (UiHelper.Press) c;
+            if (p.getText().length() > 0) {
+                p.setTextColor(act);
+                p.setTypeface(medium());
+            } else {
+                p.glyphColors(fg);
+            }
+        }
+    }
 
     static int dp(Context cx, float v) {
         return Math.round(v * cx.getResources().getDisplayMetrics().density);

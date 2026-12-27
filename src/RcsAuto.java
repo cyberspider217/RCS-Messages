@@ -666,7 +666,7 @@ final class RcsAuto {
                 ln = RcsClient.asub(cx,db,th);
                 np = id ? pe : nums(cx,ln,pe);
                 tk = RcsClient.areg(sp,ln.msis);
-                boolean auto = RcsClient.amod(db.mode(th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO)) == Db.AUTO;
+                boolean auto = RcsClient.amod(RcsClient.smode(db,th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO)) == Db.AUTO;
                 cp = !id && auto && (!many || db.rgid(th).isEmpty()) ? db.cpb(np,Long.MAX_VALUE,Long.MAX_VALUE) : -1;
             } catch (IOException | RuntimeException ex) {
                 return miss(cx,db,th,key,0,txt(ex));
