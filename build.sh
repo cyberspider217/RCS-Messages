@@ -48,7 +48,7 @@ T=build/apk
 rm -rf "$T"
 mkdir -p "$T/cls" "$T/dex" "$T/gen"
 "$BT/aapt2" compile --dir src/res -o "$T/res.zip"
-"$BT/aapt2" link -I "$AJ" --manifest src/AndroidManifest.xml -o "$T/base.apk" --java "$T/gen" \
+"$BT/aapt2" link -I "$AJ" --manifest src/AndroidManifest.xml --rename-manifest-package app.kururin.messages -o "$T/base.apk" --java "$T/gen" \
     --min-sdk-version 30 --target-sdk-version 36 --version-code "${VERSION_CODE:-$VC}" --version-name "${VERSION_NAME:-$VN}" \
     -A src/assets "$T/res.zip"
 mapfile -t JS < <({ ls src/*.java; find "$DB/java" "$T/gen" -name '*.java'; } | LC_ALL=C sort)
@@ -64,7 +64,7 @@ for abi in $ABIS; do
     cp build/so/"$abi"/*.so "$W/lib/$abi/"
     (cd "$W" && zip -q -X -r u.apk lib)
     "$BT/zipalign" -f -p 4 "$W/u.apk" "$W/al.apk"
-    "$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" --ks-key-alias "$KS_ALIAS" --out "out/jivingjibe-$abi.apk" "$W/al.apk"
-    rm -f "out/jivingjibe-$abi.apk.idsig"
+    "$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" --ks-key-alias "$KS_ALIAS" --out "out/messages-$abi.apk" "$W/al.apk"
+    rm -f "out/messages-$abi.apk.idsig"
 done
 sha256sum out/*.apk

@@ -39,9 +39,9 @@ import java.util.concurrent.TimeUnit;
  * in the main process through Hub, because the RcsClient and Tgm state lives there.
  */
 final class Push {
-    static final String AUTH = "dev.oddbyte.jivingjibe.hub";
-    static final String POKE = "dev.oddbyte.jivingjibe.POKE";
-    static final String WATCH = "dev.oddbyte.jivingjibe.WATCH";
+    static final String AUTH = "app.kururin.messages.hub";
+    static final String POKE = "app.kururin.messages.POKE";
+    static final String WATCH = "app.kururin.messages.WATCH";
     static final String WTAG = "messages:push";
     static final long GAP = 40000L;
     static final long HOLD = 15000L;

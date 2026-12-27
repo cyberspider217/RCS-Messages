@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  * so an external lookup of the number keeps answering registered. No path here deregisters.
  */
 public final class RcsKeep {
-    static final String KEEP = "dev.oddbyte.jivingjibe.KEEP";
+    static final String KEEP = "app.kururin.messages.KEEP";
     static final String KERR = "keep_err";
     static final String KCODE = "keep_code";
     static final String KFRC = "keep_frc";

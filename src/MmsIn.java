@@ -39,7 +39,7 @@ import java.util.Set;
  * Carrier MMS receive path: the WAP push notification, the SmsManager download w/ retries, and the download result (the raw push stays in files/mmsin/token.ind until the message is stored).
  */
 final class MmsIn {
-    static final String ACT = "dev.oddbyte.jivingjibe.MMS_DOWNLOADED";
+    static final String ACT = "app.kururin.messages.MMS_DOWNLOADED";
     static final String SUB = "mms_sub_id";
     private static final String TK = "mms_tok";
     private static final String ROW = "mms_row";

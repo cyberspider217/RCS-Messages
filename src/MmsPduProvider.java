@@ -23,8 +23,8 @@ import java.io.IOException;
  * Provides MMS PDU reads for sends, PDU writes for downloads, and send-result handling (reads serve cache/mmsout/token.pdu, writes fill cache/mmsin/token.pdu).
  */
 public final class MmsPduProvider extends ContentProvider {
-    static final String AUTH = "dev.oddbyte.jivingjibe.mmsout";
-    static final String ACT = "dev.oddbyte.jivingjibe.MMS_SENT";
+    static final String AUTH = "app.kururin.messages.mmsout";
+    static final String ACT = "app.kururin.messages.MMS_SENT";
     static final String MID = "mms_row_id";
     static final String THR = "mms_thread";
     static final String SCHEME = "jjmms";

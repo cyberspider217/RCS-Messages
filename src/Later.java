@@ -23,7 +23,7 @@ import java.util.Map;
  * Scheduled sends, w/ an exact alarm per item.
  */
 final class Later {
-    static final String FIRE = "dev.oddbyte.jivingjibe.action.LATER";
+    static final String FIRE = "app.kururin.messages.action.LATER";
     static final int JOBL = 0x4c410000;
     static final int JOBS = 100000;
     static final String ASNT = "Already sent as row ";

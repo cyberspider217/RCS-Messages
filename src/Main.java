@@ -84,7 +84,7 @@ public final class Main extends Activity implements Chat.Host {
     private static final int ROLE = 30, PAIR = 31, PERMS = 32, STICK = 48, FONT = 50, DUMP = 51;
     private static final int RCS_FILL = 0xff6c3295, RCS_LIGHT = 0xff8a48b6;
     private static final String CODE =
-            "adb shell appops set dev.oddbyte.jivingjibe USE_ICC_AUTH_WITH_DEVICE_IDENTIFIER allow";
+            "adb shell appops set app.kururin.messages USE_ICC_AUTH_WITH_DEVICE_IDENTIFIER allow";
     private static final String[] RT = {
             "RCS requires your SIM card to perform a verification step. Android only allows apps built into "
                     + "Android to do this, because the verification requires sensitive device identifiers and could "

@@ -15,7 +15,7 @@ import java.util.List;
  * A daily reminder of the saved contacts whose birthday is today, w/ one morning alarm.
  */
 final class Bday {
-    static final String FIRE = "dev.oddbyte.jivingjibe.action.BDAY";
+    static final String FIRE = "app.kururin.messages.action.BDAY";
 
     /**
      * Not instantiable.

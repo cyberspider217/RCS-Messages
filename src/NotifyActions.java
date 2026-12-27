@@ -17,9 +17,9 @@ import android.os.PersistableBundle;
  * Declare it in the manifest with exported false and no intent filter.
  */
 public final class NotifyActions extends BroadcastReceiver {
-    static final String REPLY = "dev.oddbyte.jivingjibe.action.REPLY";
-    static final String READ = "dev.oddbyte.jivingjibe.action.READ";
-    static final String COPY = "dev.oddbyte.jivingjibe.action.COPY";
+    static final String REPLY = "app.kururin.messages.action.REPLY";
+    static final String READ = "app.kururin.messages.action.READ";
+    static final String COPY = "app.kururin.messages.action.COPY";
     static final String KEY_REPLY = "reply";
     static final String EXTRA_CODE = "code";
 

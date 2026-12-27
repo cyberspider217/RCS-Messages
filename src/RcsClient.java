@@ -2255,8 +2255,8 @@ public class RcsClient {
 
     /** Takes the sent results and delivery reports of SMS sends and writes them to the rows. */
     public static final class Srx extends android.content.BroadcastReceiver {
-        static final String SNT = "dev.oddbyte.jivingjibe.SMS_SENT";
-        static final String DLV = "dev.oddbyte.jivingjibe.SMS_DELIVERED";
+        static final String SNT = "app.kururin.messages.SMS_SENT";
+        static final String DLV = "app.kururin.messages.SMS_DELIVERED";
 
         /**
          * Builds the sent / delivered PendingIntent for an SMS part. It's mutable, so the errorCode, pdu, and format extras from the radio land.

@@ -205,12 +205,12 @@
 
         <provider
             android:name="dev.oddbyte.jivingjibe.Shared"
-            android:authorities="dev.oddbyte.jivingjibe.shared"
+            android:authorities="app.kururin.messages.shared"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
             android:name="dev.oddbyte.jivingjibe.MmsPduProvider"
-            android:authorities="dev.oddbyte.jivingjibe.mmsout"
+            android:authorities="app.kururin.messages.mmsout"
             android:exported="false"
             android:grantUriPermissions="true" />
         <receiver android:name="dev.oddbyte.jivingjibe.MmsPduProvider$Rx" android:exported="false" />
@@ -230,7 +230,7 @@
             android:process=":rx" />
         <provider
             android:name="dev.oddbyte.jivingjibe.Push$Hub"
-            android:authorities="dev.oddbyte.jivingjibe.hub"
+            android:authorities="app.kururin.messages.hub"
             android:exported="false" />
     </application>
 </manifest>
