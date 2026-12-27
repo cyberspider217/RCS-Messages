@@ -549,7 +549,9 @@ public class RcsClient {
                 lt = nw;
                 sp.edit().putLong(tk, lt).commit();
             }
-            long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
+            long gap = n == 0 ? 0L : RGAP << Math.min(n - 1, RMAX);
+            if (sp.getBoolean("rcsdaily", false)) gap = Math.min(gap, 86400L);
+            long at = n == 0 ? 0L : lt + gap;
             if (!frc && nw < at) {
                 throw new IOException((ns ? "no registration yet, " : "refresh failed, ") + n
                         + " failed Register tries, next Register try in " + (at - nw) + " s", e4);
@@ -1718,6 +1720,32 @@ public class RcsClient {
             if (md == Db.E2EE || mlock(md,fp) || seen && md == Db.AUTO) return "Waiting for encryption. Your message stays in drafts.";
             return "Check the sending line and phone permissions.";
         }
+    }
+
+    /**
+     * Messages (fork): the RCS check when a chat opens. Like {@link #recap}, but a cached "no RCS" (or a
+     * missing answer) counts as stale after 15 s, so opening a chat finds out right away when the person
+     * has turned RCS on, w/o anyone having to text first. A cached "has RCS" stays good for the usual hour.
+     * @param cx any context
+     * @param db the app database
+     * @param th the thread id
+     * @return true when the RCS bit of the members changed
+     * @throws IOException when the line / a number is invalid, or the lookup fails
+     */
+    static boolean recapOpen(Context cx, Db db, long th) throws IOException {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
+        int md = amod(smode(db,th),db.fp(th),db.seen(th),sp.getInt("defmode",Db.AUTO));
+        String[] pe = db.rec(th);
+        if (md != Db.AUTO && md != Db.RCS || pe.length == 0 || !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}")) return false;
+        Tel ln = asub(cx,db,th);
+        byte[] tk = areg(sp,ln.msis);
+        if (tk == null) return false;
+        String[] np = RcsAuto.nums(cx,ln,pe);
+        if (db.cpb(np,CPT,15000L) >= 0) return false;
+        int od = db.cpb(np,Long.MAX_VALUE,Long.MAX_VALUE);
+        int nw = RcsAuto.caps(db,ln.msis,np,tk);
+        p("open: thread " + th + " caps " + od + " -> " + nw);
+        return od < 0 || ((od ^ nw) & 1) != 0;
     }
 
     /**

@@ -719,7 +719,7 @@ final class Notify {
      */
     static void refresh(Context cx) {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
-        String ver = Info.ver(cx) + "|icons5";
+        String ver = Info.ver(cx) + "|icons6";
         if (ver.equals(sp.getString("scver", ""))) return;
         ShortcutManager sm = cx.getSystemService(ShortcutManager.class);
         if (sm == null) return;

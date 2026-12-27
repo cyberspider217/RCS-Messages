@@ -470,7 +470,7 @@ final class UiHelper {
      */
     static ScrollView scroll(Context cx, View child) {
         ScrollView sv = new ScrollView(cx);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.setOverScrollMode(You.on ? View.OVER_SCROLL_IF_CONTENT_SCROLLS : View.OVER_SCROLL_NEVER);
         sv.setVerticalScrollBarEnabled(false);
         sv.addView(child);
         return sv;
@@ -1671,6 +1671,7 @@ final class UiHelper {
         int hf = units / 2;
         tv.setTextColor(ink);
         tv.setBackground(new Box(cx, fill, 0, DEEP, false).corner(new int[]{hf, hf, hf, hf}));
+        if (You.on) tv.setBackground(You.oval(fill));
         tv.setPadding(0, 0, 0, 0);
         if (q < s.length()) {
             tv.setText(new String(Character.toChars(s.codePointAt(q))).toUpperCase(Locale.ROOT));
@@ -2443,7 +2444,7 @@ final class UiHelper {
             this.slop = ViewConfiguration.get(context).getScaledTouchSlop();
             this.limit = px(context, 64);
             this.ink.setAntiAlias(false);
-            setOverScrollMode(OVER_SCROLL_NEVER);
+            setOverScrollMode(You.on ? OVER_SCROLL_ALWAYS : OVER_SCROLL_NEVER);
             setVerticalScrollBarEnabled(false);
             setWillNotDraw(false);
             setContentDescription(act);

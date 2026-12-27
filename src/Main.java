@@ -2353,6 +2353,7 @@ public final class Main extends Activity implements Chat.Host {
      * @return the view
      */
     private View warn(String s) {
+        if (You.on) return You.banner(this, s);
         int u = UiHelper.unit(this);
         TextView tv = UiHelper.text(this, s, UiHelper.ERROR, false);
         tv.setTextIsSelectable(true);
@@ -2536,7 +2537,7 @@ public final class Main extends Activity implements Chat.Host {
                 pulling = false;
                 boolean ok = !r.isEmpty() && Arrays.stream(r.split("; "))
                         .allMatch(s -> s.matches(".*: pull ok, [0-9]+ message\\(s\\)"));
-                perr = ok ? "" : r.isEmpty() ? "No active SIM to check for messages." : r;
+                perr = ok ? "" : r.isEmpty() ? "No active SIM to check for messages." : You.on ? You.pullError(r) : r;
                 if (vw != INBOX || isDestroyed()) return;
                 pl.state(false);
                 lrows();
@@ -2566,7 +2567,7 @@ public final class Main extends Activity implements Chat.Host {
         });
         work.execute(() -> {
             try {
-                if (RcsClient.recap(getApplicationContext(), db, t)) hd.post(() -> {
+                if (You.on ? RcsClient.recapOpen(getApplicationContext(), db, t) : RcsClient.recap(getApplicationContext(), db, t)) hd.post(() -> {
                     if (vw == CHAT && chat != null && tid == t) chat.retx();
                 });
             } catch (IOException | SecurityException ex) {
@@ -3179,8 +3180,12 @@ public final class Main extends Activity implements Chat.Host {
                     else settings();
                 }));
                 if (You.on && !up && !sp.getBoolean("norcs", false)) {
-                    side(bd, UiHelper.text(this, "RCS isn't registered right now, so chats go as SMS/MMS. Turn RCS chats "
-                            + "on to try registering again.", UiHelper.DIM, false), 0);
+                    bd.addView(UiHelper.switchRow(this, "Try again every day", sp.getBoolean("rcsdaily", false),
+                            v -> sp.edit().putBoolean("rcsdaily", v).apply()));
+                    side(bd, UiHelper.text(this, "RCS isn't registered right now, so chats go as SMS/MMS. Messages tries "
+                            + "again on its own, waiting longer after each failed try (up to a few days). With Try "
+                            + "again every day it never waits more than a day. Turn RCS chats on to try right now.",
+                            UiHelper.DIM, false), 0);
                 }
                 bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {

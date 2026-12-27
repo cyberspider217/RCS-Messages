@@ -917,9 +917,12 @@ final class Chat {
         String[] it = rcs ? new String[]{"Details", "Colour", "Background", "Safety code"}
                 : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject", "Colour",
                         "Background"};
+        if (You.on) it = java.util.Arrays.stream(it).filter(x -> !x.equals("Colour") && !x.equals("Background"))
+                .toArray(String[]::new);
+        String[] its = it;
         View mn = UiHelper.menu(ac, it, ix -> {
             unpop();
-            String lb = it[ix];
+            String lb = its[ix];
             if (lb.equals("Colour")) {
                 root.post(this::colourPick);
             } else if (lb.equals("Background")) {
@@ -2270,7 +2273,7 @@ final class Chat {
         int lt = !mg.mine ? UiHelper.THML : sms ? UiHelper.MSML : UiHelper.MINL;
         int tc = mg.mine ? UiHelper.onf(fl) : UiHelper.THMT;
         int td = mg.mine ? tdx() : 0;
-        if (You.on && td == 0) tc = mg.mine ? You.ON_PRI_C : UiHelper.TEXT;
+        if (You.on && td == 0) tc = !mg.mine ? UiHelper.TEXT : sms ? You.SMS_INK : You.RCS_INK;
         if (td > 0) {
             int[][] tb = tints();
             fl = tb[td][0];
@@ -4562,7 +4565,7 @@ final class Chat {
          */
         Lsv(Context cx, View child) {
             super(cx);
-            setOverScrollMode(View.OVER_SCROLL_NEVER);
+            setOverScrollMode(You.on ? View.OVER_SCROLL_ALWAYS : View.OVER_SCROLL_NEVER);
             setVerticalScrollBarEnabled(false);
             addView(child);
         }

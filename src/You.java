@@ -26,6 +26,8 @@ final class You {
     static boolean on;
     /** Material 3 roles that UiHelper has no slot for. */
     static int SURF, SURF_LOW, SURF_HIGH, SURF_TOP, PRI_C, ON_PRI_C, SEC_C, ON_SEC_C, ON_PRI, OUT_V, SURF_LOWEST;
+    /** Text color on sent RCS and sent SMS/MMS bubbles. */
+    static int RCS_INK, SMS_INK;
     /** Settings-style pages: the page color and the grouped row container color. */
     static int PAGE, CARD;
     private static Context app;
@@ -87,7 +89,11 @@ final class You {
         UiHelper.ERROR = err;
         UiHelper.SUCCESS = dk ? 0xff81c995 : 0xff137333;
         UiHelper.INFO = pri;
-        int rcsB = dk ? priC : mix(priC, pri, .30f), smsB = dk ? mix(priC, pri, .28f) : priC;
+        // sent RCS: the strong primary color (dark blue in light mode, a deep blue container in dark mode);
+        // sent SMS/MMS: a pale tint, so a fallback to text is obvious at a glance
+        int rcsB = dk ? priC : pri, smsB = dk ? mix(pri, priC, .25f) : priC;
+        RCS_INK = dk ? onPriC : onPri;
+        SMS_INK = dk ? onPri : onPriC;
         UiHelper.MINE = rcsB;
         UiHelper.MINL = rcsB;
         UiHelper.MSMS = smsB;
@@ -820,7 +826,7 @@ final class You {
         b.setMinimumHeight(dp(cx, 56));
     }
 
-    private static android.graphics.drawable.GradientDrawable oval(int c) {
+    static android.graphics.drawable.GradientDrawable oval(int c) {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         g.setColor(c);
@@ -1589,7 +1595,16 @@ final class You {
             int sd = Math.min(photo.getWidth(), photo.getHeight());
             Rect src = new Rect((photo.getWidth() - sd) / 2, (photo.getHeight() - sd) / 2,
                     (photo.getWidth() + sd) / 2, (photo.getHeight() + sd) / 2);
-            cv.drawBitmap(photo, src, new Rect(0, 0, n, n), pt);
+            if (forceLight) {
+                // launchers show only the middle 72 of the 108dp adaptive canvas: put the whole photo there
+                // and fill the edge w/ the photo's own average color
+                android.graphics.Bitmap one = android.graphics.Bitmap.createScaledBitmap(photo, 1, 1, true);
+                cv.drawColor(one.getPixel(0, 0) | 0xff000000);
+                int in = Math.round(n * 18f / 108f);
+                cv.drawBitmap(photo, src, new Rect(in, in, n - in, n - in), pt);
+            } else {
+                cv.drawBitmap(photo, src, new Rect(0, 0, n, n), pt);
+            }
             lastFull = bm;
             return circular(bm);
         }
@@ -1744,6 +1759,55 @@ final class You {
         lp.setMarginEnd(dp(cx, 4));
         lk.setLayoutParams(lp);
         return lk;
+    }
+
+    /**
+     * Turns the raw result of a check for new messages into one plain sentence for the chat list.
+     * @param r the result, "line: text" parts joined by "; "
+     * @return the message, or "" when every line is fine
+     */
+    static String pullError(String r) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String part : r.split("; ")) {
+            String t = part.replaceFirst("^\\+?[0-9 ()-]{6,}:\\s*", "").trim();
+            String l = t.toLowerCase(java.util.Locale.ROOT);
+            if (l.matches(".*pull ok, [0-9]+ message\\(s\\).*")) continue;
+            if (l.contains("no usable rcs token") || l.contains("no registration")) {
+                out.add("RCS isn't connected right now, so new RCS messages can't be checked. Texts still arrive.");
+            } else if (l.contains("default sms app")) {
+                out.add("Set Messages as your default SMS app to get messages.");
+            } else if (l.contains("unknownhost") || l.contains("unable to resolve host") || l.contains("timeout")
+                    || l.contains("timed out") || l.contains("network") || l.contains("connect")) {
+                out.add("No connection. Check your internet, then pull down to try again.");
+            } else {
+                out.add("Couldn't check for new RCS messages. Pull down to try again.");
+            }
+        }
+        return String.join(" ", out);
+    }
+
+    /**
+     * A Material 3 notice card for the top of a list: an info icon and one line of text.
+     * @param cx any context
+     * @param s  the text
+     * @return the card
+     */
+    static android.view.View banner(Context cx, String s) {
+        android.widget.LinearLayout rw = UiHelper.across(cx);
+        rw.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        rw.setBackground(round(cx, SURF_HIGH, 16));
+        rw.setPadding(dp(cx, 16), dp(cx, 14), dp(cx, 16), dp(cx, 14));
+        android.view.View ic = UiHelper.glyphView(cx, "info", UiHelper.DIM, 1);
+        android.widget.LinearLayout.LayoutParams ip = new android.widget.LinearLayout.LayoutParams(dp(cx, 24), dp(cx, 24));
+        ip.setMarginEnd(dp(cx, 16));
+        rw.addView(ic, ip);
+        android.widget.TextView tv = UiHelper.text(cx, s, UiHelper.TEXT, false);
+        size(tv, 14);
+        rw.addView(tv, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(dp(cx, 8), dp(cx, 4), dp(cx, 8), dp(cx, 8));
+        rw.setLayoutParams(lp);
+        return rw;
     }
 
     // ---------------------------------------------------------------- chat list
