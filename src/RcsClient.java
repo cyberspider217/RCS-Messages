@@ -2020,6 +2020,9 @@ public class RcsClient {
                 + live + ", plain window " + plain(db, th, md) + ", peer w/o mls " + pr + ", caps " + cp);
         if (tk == null) return md == Db.RCS ? "This line needs an RCS registration. Nothing sent."
                 : "Waiting for RCS registration. Nothing sent.";
+        if (md == Db.E2EE && nomls(cp)) return "The other phone has RCS but doesn't support RCS encryption (MLS), "
+                + "which is normal for iPhones right now. Encrypted RCS can't work with it. Set Transport in the chat "
+                + "details to Automagic (encrypts when it can) or Plaintext RCS. Nothing sent.";
         if (md == Db.E2EE) return sm == Db.E2EE
                 ? "This chat is set to Encrypted RCS only and encryption isn't ready. To send anyway, open the chat "
                 + "details and set Transport to Automagic or Plaintext RCS. Nothing sent."
