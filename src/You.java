@@ -51,6 +51,14 @@ final class You {
         int pri = c[0], onPri = c[1], priC = c[2], onPriC = c[3], secC = c[4], onSecC = c[5], surf = c[6],
                 surfLow = c[7], surfC = c[8], surfHigh = c[9], surfTop = c[10], onSurf = c[11], onSurfV = c[12],
                 out = c[13], outV = c[14], err = c[15], sec = c[16];
+        black = dk && app != null && app.getSharedPreferences(Cid.PRF, 0).getBoolean("black", false);
+        if (black) {
+            surf = 0xff000000;
+            surfLow = 0xff000000;
+            surfC = 0xff000000;
+            surfHigh = mix(surfHigh, 0xff000000, .35f);
+            surfTop = mix(surfTop, 0xff000000, .3f);
+        }
         SURF = surf;
         SURF_LOW = surfLow;
         SURF_HIGH = surfHigh;
@@ -74,14 +82,14 @@ final class You {
         UiHelper.ERROR = err;
         UiHelper.SUCCESS = dk ? 0xff81c995 : 0xff137333;
         UiHelper.INFO = pri;
-        UiHelper.MINE = pri;
-        UiHelper.MINL = pri;
-        UiHelper.MSMS = sec;
-        UiHelper.MSML = sec;
-        UiHelper.THEM = surfTop;
-        UiHelper.THML = surfTop;
+        UiHelper.MINE = priC;
+        UiHelper.MINL = priC;
+        UiHelper.MSMS = priC;
+        UiHelper.MSML = priC;
+        UiHelper.THEM = surfHigh;
+        UiHelper.THML = surfHigh;
         UiHelper.THMT = onSurf;
-        UiHelper.RAD = 20;
+        UiHelper.RAD = 24;
         UiHelper.EDG = false;
         UiHelper.PADB = 14;
         UiHelper.ROWH = 72;
@@ -201,16 +209,23 @@ final class You {
     static int[] avatar(int fill) {
         float[] h = new float[3];
         Color.colorToHSV(fill, h);
-        boolean dk = Theme.dark(app);
-        float s = Math.min(h[1], .45f);
-        int bg = Color.HSVToColor(new float[]{h[0], dk ? Math.min(h[1], .5f) : s * .55f, dk ? .45f : .93f});
-        int fg = Color.HSVToColor(new float[]{h[0], dk ? .12f : Math.max(.5f, h[1]), dk ? .95f : .38f});
-        return new int[]{bg, fg};
+        return dark ? new int[]{hsl(h[0], .48f, .30f), hsl(h[0], .70f, .88f)}
+                : new int[]{hsl(h[0], .58f, .82f), hsl(h[0], .82f, .22f)};
+    }
+
+    /** HSL to an opaque color, like GrapheneOS Messaging's avatar fallback colors. */
+    private static int hsl(float hue, float s, float l) {
+        float c = (1f - Math.abs(2f * l - 1f)) * s, hp = hue / 60f, x = c * (1f - Math.abs(hp % 2f - 1f)), m = l - c / 2f;
+        float[][] t = {{c, x, 0}, {x, c, 0}, {0, c, x}, {0, x, c}, {x, 0, c}, {c, 0, x}};
+        float[] r = t[Math.max(0, Math.min(5, (int) hp))];
+        return Color.rgb(Math.round((r[0] + m) * 255), Math.round((r[1] + m) * 255), Math.round((r[2] + m) * 255));
     }
 
     // ---------------------------------------------------------------- view builders (UiHelper delegates here)
 
     private static boolean dark;
+    /** True for the pure black (#000000) dark mode, a setting separate from the standard dark mode. */
+    static boolean black;
 
     /**
      * Places a dropdown menu like Material 3: under its anchor, right-aligned when the anchor sits on the
@@ -276,6 +291,22 @@ final class You {
         return Math.round(v * cx.getResources().getDisplayMetrics().density);
     }
 
+    /**
+     * Material 3 type sizes: the text size in sp (so the phone's font size setting applies exactly like in
+     * other apps) and the matching Material line height, w/o the pixel-font scaling of the upstream kit.
+     * @param tv    the text view
+     * @param units the size the kit asked for, read as sp
+     */
+    static void size(android.widget.TextView tv, float units) {
+        android.util.DisplayMetrics dm = tv.getResources().getDisplayMetrics();
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, units);
+        float lh = units <= 11 ? 16 : units <= 12 ? 16 : units <= 13 ? 18 : units <= 14 ? 20 : units <= 15 ? 20
+                : units <= 16 ? 24 : units <= 17 ? 24 : units <= 19 ? 26 : units <= 22 ? 28 : units <= 24 ? 32
+                : units <= 28 ? 36 : units * 1.25f;
+        tv.setLineHeight(Math.round(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, lh, dm)));
+        tv.setPaintFlags(tv.getPaintFlags() | Paint.ANTI_ALIAS_FLAG);
+    }
+
     /** The medium (500) weight of the regular face, for titles and labels. */
     static android.graphics.Typeface medium() {
         return android.graphics.Typeface.create(UiHelper.font(false), 500, false);
@@ -309,19 +340,19 @@ final class You {
             android.view.View mark, String time, int count, Runnable go, Runnable hold) {
         boolean hot = count > 0;
         android.widget.LinearLayout rw = UiHelper.across(cx);
-        rw.setMinimumHeight(dp(cx, 76));
-        rw.setPadding(dp(cx, 16), dp(cx, 10), dp(cx, 20), dp(cx, 10));
-        rw.setBackground(ripple(new android.graphics.drawable.ColorDrawable(0), new android.graphics.drawable.ColorDrawable(0xffffffff)));
+        rw.setMinimumHeight(dp(cx, 64));
+        rw.setPadding(dp(cx, 8), dp(cx, 8), dp(cx, 16), dp(cx, 8));
+        rw.setBackground(ripple(round(cx, SURF, 100), round(cx, 0xffffffff, 100)));
         rw.addView(lead, new android.widget.LinearLayout.LayoutParams(dp(cx, 48), dp(cx, 48)));
         android.widget.LinearLayout tx = UiHelper.column(cx);
-        tx.setPadding(dp(cx, 16), 0, dp(cx, 8), 0);
+        tx.setPadding(dp(cx, 16), 0, 0, 0);
         android.widget.TextView tt = UiHelper.line(cx, title, UiHelper.TEXT, hot);
-        UiHelper.size(tt, 17);
+        UiHelper.size(tt, 16);
         android.widget.LinearLayout top = UiHelper.across(cx);
         top.addView(tt, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
         android.widget.TextView tm = UiHelper.text(cx, time, hot ? UiHelper.PRIMARY : UiHelper.DIM, false);
         tm.setTypeface(medium());
-        UiHelper.size(tm, 13);
+        UiHelper.size(tm, 12);
         tm.setFontFeatureSettings("tnum");
         tm.setSingleLine(true);
         android.widget.LinearLayout.LayoutParams tp = new android.widget.LinearLayout.LayoutParams(-2, -2);
@@ -333,7 +364,7 @@ final class You {
             g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             g.setColor(UiHelper.PRIMARY);
             dot.setBackground(g);
-            android.widget.LinearLayout.LayoutParams dl = new android.widget.LinearLayout.LayoutParams(dp(cx, 10), dp(cx, 10));
+            android.widget.LinearLayout.LayoutParams dl = new android.widget.LinearLayout.LayoutParams(dp(cx, 12), dp(cx, 12));
             dl.setMarginStart(dp(cx, 8));
             top.addView(dot, dl);
         }
@@ -348,10 +379,10 @@ final class You {
                 pl.addView(mark, lp);
             }
             android.widget.TextView pv = UiHelper.line(cx, preview, hot ? UiHelper.TEXT : UiHelper.DIM, hot);
-            UiHelper.size(pv, 15);
+            UiHelper.size(pv, 14);
             pl.addView(pv, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
             android.widget.LinearLayout.LayoutParams pp = new android.widget.LinearLayout.LayoutParams(-1, -2);
-            pp.topMargin = dp(cx, 4);
+            pp.topMargin = dp(cx, 2);
             tx.addView(pl, pp);
         }
         rw.addView(tx, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
@@ -367,8 +398,8 @@ final class You {
     static android.widget.LinearLayout bar(Context cx, Runnable back, String backName, android.view.View lead, String title,
             android.view.View... acts) {
         android.widget.LinearLayout rw = UiHelper.across(cx);
-        rw.setMinimumHeight(dp(cx, back == null ? 72 : 64));
-        rw.setPadding(back == null ? dp(cx, 20) : dp(cx, 4), 0, dp(cx, 4), 0);
+        rw.setMinimumHeight(dp(cx, 64));
+        rw.setPadding(back == null ? dp(cx, 16) : dp(cx, 4), 0, dp(cx, 4), 0);
         if (back != null) rw.addView(UiHelper.iconButton(cx, "back", backName, 0, UiHelper.TEXT, back));
         if (lead != null) {
             android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-2, -2);
@@ -377,8 +408,8 @@ final class You {
             rw.addView(lead, lp);
         }
         android.widget.TextView t = UiHelper.line(cx, title, UiHelper.TEXT, false);
-        UiHelper.size(t, back == null ? 26 : 19);
-        if (back != null) t.setTypeface(medium());
+        UiHelper.size(t, lead != null ? 16 : 22);
+        if (lead != null) t.setTypeface(medium());
         t.setAccessibilityHeading(true);
         rw.addView(t, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
         for (android.view.View a : acts) rw.addView(a);
@@ -532,19 +563,149 @@ final class You {
     static void send(UiHelper.Press b, boolean rcs) {
         if (!on) return;
         Context cx = b.getContext();
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        g.setColor(rcs ? UiHelper.PRIMARY : SEC_C);
-        b.setBackground(ripple(g, null));
+        b.setBackground(ripple(oval(UiHelper.PRIMARY), null));
         b.setElevation(0);
         Object gl = b.getTag(0x7f0f0002);
-        int ink = rcs ? ON_PRI : ON_SEC_C;
-        if (gl instanceof UiHelper.Glyph) ((UiHelper.Glyph) gl).color(ink);
-        b.glyphColors(ink);
-        b.setMinWidth(dp(cx, 48));
-        b.setMinimumWidth(dp(cx, 48));
-        b.setMinHeight(dp(cx, 48));
-        b.setMinimumHeight(dp(cx, 48));
+        if (gl instanceof UiHelper.Glyph) ((UiHelper.Glyph) gl).color(ON_PRI);
+        b.glyphColors(ON_PRI);
+        b.setMinWidth(dp(cx, 56));
+        b.setMinimumWidth(dp(cx, 56));
+        b.setMinHeight(dp(cx, 56));
+        b.setMinimumHeight(dp(cx, 56));
+    }
+
+    private static android.graphics.drawable.GradientDrawable oval(int c) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        g.setColor(c);
+        return g;
+    }
+
+    // ---------------------------------------------------------------- chat screen (GrapheneOS Messaging sizes)
+
+    /** The widest a bubble may grow: 80% of the screen, at most 360dp. */
+    static int bubbleMax(Context cx) {
+        android.util.DisplayMetrics dm = cx.getResources().getDisplayMetrics();
+        return Math.min(Math.round(dm.widthPixels * .8f) - dp(cx, 32), dp(cx, 360));
+    }
+
+    /**
+     * Rounds a bubble like GrapheneOS Messaging: 24dp corners, 6dp on the sender side where it joins the
+     * bubble above / below in the same run.
+     * @param ln    the row that holds the bubble frame as its last child
+     * @param mine  true for a sent message (right side)
+     * @param first true when it starts a run
+     * @param last  true when it ends a run
+     */
+    static void cluster(android.view.ViewGroup ln, boolean mine, boolean first, boolean last) {
+        if (!on || ln.getChildCount() == 0) return;
+        android.view.View w = ln.getChildAt(ln.getChildCount() - 1);
+        android.view.View b = w instanceof android.view.ViewGroup && ((android.view.ViewGroup) w).getChildCount() > 0
+                ? ((android.view.ViewGroup) w).getChildAt(0) : w;
+        Drawable d = b.getBackground();
+        if (!(d instanceof UiHelper.Box)) return;
+        int a = 24, f = first ? 24 : 6, l = last ? 24 : 6;
+        ((UiHelper.Box) d).corner(mine ? new int[]{a, f, l, a} : new int[]{f, a, a, l});
+        d.invalidateSelf();
+    }
+
+    /** Status line under a bubble: labelSmall, onSurfaceVariant, inset like the bubble text. */
+    static void meta(android.widget.LinearLayout rw) {
+        if (!on) return;
+        Context cx = rw.getContext();
+        rw.setPadding(dp(cx, 16), dp(cx, 2), dp(cx, 16), dp(cx, 2));
+        for (int k = 0; k < rw.getChildCount(); k++) {
+            android.view.View v = rw.getChildAt(k);
+            if (!(v instanceof android.widget.TextView)) continue;
+            android.widget.TextView t = (android.widget.TextView) v;
+            size(t, 11);
+            t.setTypeface(medium());
+        }
+    }
+
+    /** Date separator and chat-type line: labelMedium, onSurfaceVariant. */
+    static void label(android.widget.TextView tv) {
+        if (!on) return;
+        size(tv, 12);
+        tv.setTypeface(medium());
+        tv.setTextColor(UiHelper.DIM);
+    }
+
+    /** Reaction chip that sits on the bubble's lower corner. */
+    static void reaction(android.widget.TextView tv) {
+        if (!on) return;
+        Context cx = tv.getContext();
+        android.graphics.drawable.GradientDrawable g = round(cx, SURF_HIGH, 12);
+        g.setStroke(dp(cx, 2), SURF);
+        tv.setBackground(g);
+        size(tv, 13);
+        tv.setPadding(dp(cx, 7), dp(cx, 2), dp(cx, 7), dp(cx, 2));
+    }
+
+    /** The compose field: a 56dp pill w/ room for the 48dp icons inside. */
+    static void composer(android.widget.EditText ed, android.view.View plus, android.view.View smile,
+            android.widget.LinearLayout row) {
+        if (!on) return;
+        Context cx = ed.getContext();
+        ed.setBackground(round(cx, SURF_HIGH, 28));
+        ed.setMinHeight(dp(cx, 56));
+        ed.setPadding(dp(cx, 52), dp(cx, 16), dp(cx, 52), dp(cx, 16));
+        for (android.view.View v : new android.view.View[]{plus, smile}) {
+            android.widget.FrameLayout.LayoutParams lp = (android.widget.FrameLayout.LayoutParams) v.getLayoutParams();
+            lp.width = dp(cx, 48);
+            lp.height = dp(cx, 48);
+            lp.bottomMargin = dp(cx, 4);
+            lp.setMarginStart(dp(cx, 4));
+            lp.setMarginEnd(dp(cx, 4));
+            v.setLayoutParams(lp);
+        }
+        row.setPadding(dp(cx, 12), dp(cx, 8), dp(cx, 12), dp(cx, 8));
+    }
+
+    /**
+     * Shows a Material 3 dropdown menu above an anchor, e.g. the attach menu over the compose field.
+     * @param anchor the view it opens from
+     * @param items  the labels
+     * @param pick   runs w/ the picked index
+     */
+    static void popup(android.view.View anchor, String[] items, java.util.function.IntConsumer pick) {
+        Context cx = anchor.getContext();
+        android.widget.PopupWindow[] pw = new android.widget.PopupWindow[1];
+        android.widget.LinearLayout mn = UiHelper.menu(cx, items, ix -> {
+            pw[0].dismiss();
+            pick.accept(ix);
+        });
+        mn.setMinimumWidth(dp(cx, 200));
+        pw[0] = new android.widget.PopupWindow(mn, -2, -2, true);
+        pw[0].setElevation(dp(cx, 3));
+        pw[0].setOutsideTouchable(true);
+        mn.measure(android.view.View.MeasureSpec.UNSPECIFIED, android.view.View.MeasureSpec.UNSPECIFIED);
+        pw[0].showAsDropDown(anchor, 0, -(anchor.getHeight() + mn.getMeasuredHeight() + dp(cx, 8)));
+    }
+
+    // ---------------------------------------------------------------- chat list
+
+    /** Chat list padding: 8dp around the pill rows, room for the Start chat button at the end. */
+    static void listPad(android.view.View box) {
+        if (!on) return;
+        Context cx = box.getContext();
+        box.setPadding(dp(cx, 8), dp(cx, 8), dp(cx, 8), dp(cx, 96));
+    }
+
+    /** Swipe backgrounds: pill shaped, archive in secondaryContainer, delete in the error container. */
+    static void swipe(android.widget.TextView start, android.widget.TextView end) {
+        if (!on) return;
+        Context cx = start.getContext();
+        int errC = dark ? 0xff93000a : 0xffffdad6, onErrC = dark ? 0xffffdad6 : 0xff410002;
+        start.setBackground(round(cx, SEC_C, 100));
+        start.setTextColor(ON_SEC_C);
+        end.setBackground(round(cx, errC, 100));
+        end.setTextColor(onErrC);
+        for (android.widget.TextView t : new android.widget.TextView[]{start, end}) {
+            t.setTypeface(medium());
+            size(t, 14);
+            t.setPadding(dp(cx, 24), 0, dp(cx, 24), 0);
+        }
     }
 
     /**

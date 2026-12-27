@@ -234,6 +234,10 @@ final class UiHelper {
      * @param units the size in style pixels, 16 for body text
      */
     static void size(TextView tv, float units) {
+        if (You.on) {
+            You.size(tv, units);
+            return;
+        }
         int u = unit(tv.getContext());
         float fs = tv.getResources().getConfiguration().fontScale;
         tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(units * u * fs * scl));
@@ -702,6 +706,9 @@ final class UiHelper {
             put("pause", 0x0000, 0x0000, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c,
                     0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x0000, 0x0000);
             put("chat", 0x00, 0x7e, 0x42, 0x5a, 0x42, 0x7e, 0x20, 0x00);
+            put("add-circle", 0x3c, 0x42, 0x99, 0xbd, 0xbd, 0x99, 0x42, 0x3c);
+            put("archive", 0x00, 0xff, 0xff, 0x81, 0x99, 0x81, 0xff, 0x00);
+            put("delete", 0x18, 0xff, 0x00, 0x7e, 0x5a, 0x5a, 0x7e, 0x00);
             ALIASES.put("settings", "cog");
             ALIASES.put("add", "plus");
             ALIASES.put("attach", "plus");
@@ -755,6 +762,9 @@ final class UiHelper {
                     + "M 12 6 L 12 3.2 M 16.24 7.76 L 18.22 5.78");
             vec("pin", "f M 9 3 L 15 3 L 14.5 9.5 L 18 13 L 6 13 L 9.5 9.5 Z ; s M 12 13 L 12 21");
             vec("pause", "f U 7 5 4 14 1 ; f U 13 5 4 14 1");
+            vec("add-circle", "s O 12 12 8.5 ; s M 12 8 L 12 16 ; s M 8 12 L 16 12");
+            vec("archive", "s U 3 4 18 4 1 ; s M 5 8 L 5 20 L 19 20 L 19 8 ; s M 10 12 L 14 12");
+            vec("delete", "s M 4 6 L 20 6 ; s M 9 6 L 9 4 L 15 4 L 15 6 ; s M 6 6 L 7 20 L 17 20 L 18 6");
             vec("chat", "s M 5 4 L 19 4 Q 21 4 21 6 L 21 15 Q 21 17 19 17 L 8 17 L 3.5 20.5 L 3.5 5.5 Q 3.5 4 5 4 Z ; s M 7.5 9 L 16.5 9 ; s M 7.5 12.5 L 13.5 12.5");
         }
 
@@ -1804,6 +1814,7 @@ final class UiHelper {
             addView(sv, new FrameLayout.LayoutParams(-1, -1));
             addView(ev, new FrameLayout.LayoutParams(-1, -1));
             addView(r, new FrameLayout.LayoutParams(-1, -2));
+            You.swipe((TextView) sv, (TextView) ev);
             sv.setVisibility(INVISIBLE);
             ev.setVisibility(INVISIBLE);
         }
@@ -1933,6 +1944,10 @@ final class UiHelper {
         tv.setBackground(new Box(cx, fill, light, GROUND, false).corner(tail(side)));
         tv.setPadding(PADB * u, (PADB - 2) * u, PADB * u, (PADB - 2) * u);
         tv.setMaxWidth(max);
+        if (You.on) {
+            tv.setPadding(You.dp(cx, 16), You.dp(cx, 12), You.dp(cx, 16), You.dp(cx, 12));
+            tv.setMaxWidth(You.bubbleMax(cx));
+        }
         return tv;
     }
 

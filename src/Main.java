@@ -1579,6 +1579,7 @@ public final class Main extends Activity implements Chat.Host {
         tset();
         box = UiHelper.column(this);
         box.setPadding(0, 0, 0, 72 * u);
+        You.listPad(box);
         none = UiHelper.text(this, "", UiHelper.DIM, false);
         none.setPadding(16 * u, 16 * u, 16 * u, 16 * u);
         nfold = UiHelper.column(this);
@@ -2918,6 +2919,11 @@ public final class Main extends Activity implements Chat.Host {
         switch (spg) {
             case "look":
                 ttl = "Appearance";
+                bd.addView(UiHelper.choiceRow(this, "Dark mode", new String[]{"Standard", "Pure black"},
+                        sp.getBoolean("black", false) ? 1 : 0, k -> {
+                            sp.edit().putBoolean("black", k == 1).apply();
+                            recreate();
+                        }));
                 bd.addView(UiHelper.choiceRow(this, "Message bubbles",
                         new String[]{"Theme default", "Square", "Rounded"}, shdx(), k -> {
                             sp.edit().putString("shape", k == 1 ? "sq" : k == 2 ? "tl" : "").apply();

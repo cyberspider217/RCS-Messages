@@ -558,6 +558,7 @@ final class Chat {
         rows.setGravity(Gravity.BOTTOM);
         rows.setClipChildren(false);
         rows.setPadding(12 * unit, 0, 12 * unit, 8 * unit);
+        if (You.on) rows.setPadding(You.dp(ac, 16), 0, You.dp(ac, 16), You.dp(ac, 16));
         list = new Lsv(ac, rows);
         list.setFillViewport(true);
         list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> {
@@ -693,7 +694,7 @@ final class Chat {
         String[] mb = host.members(tid);
         String one = group || mb.length == 0 ? null : mb[0];
         bav = new FrameLayout(ac);
-        face(bav, one, tt, 24);
+        face(bav, one, tt, You.on ? 36 : 24);
         UiHelper.Press mr = UiHelper.iconButton(ac, "more", "More options", 0, UiHelper.TEXT, this::more);
         UiHelper.Press sb = UiHelper.iconButton(ac, "search", "Search in chat", 0, UiHelper.TEXT, this::sopn);
         LinearLayout br = one == null ? UiHelper.bar(ac, host::close, "Back", bav, tt, sb, mr)
@@ -1131,13 +1132,27 @@ final class Chat {
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
         sp.setMarginStart(8 * unit);
         rw.addView(sendButton, sp);
+        You.composer(field, plus, smile, rw);
+        if (You.on) UiHelper.swap(plus, "add-circle");
         return UiHelper.column(ac, bars, rw);
     }
 
     /** Runs the plus glyph: it cancels a recording, closes an open panel or opens attach. */
     private void plusTap() {
         if (rec != null) stopRec(false);
+        else if (You.on && panel == 0) amenu();
         else open(panel == 0 ? 1 : 0);
+    }
+
+    /** Messages (fork): the GrapheneOS-style attach menu over the compose field. */
+    private void amenu() {
+        String[] it = {"Choose media", "Take a photo", "Record audio", "Choose a contact", "Choose a file", "Stickers",
+                "Send later"};
+        int[] ix = {0, 1, -1, 4, 3, 2, 5};
+        You.popup(plus, it, k -> {
+            if (ix[k] < 0) record();
+            else tileTap(ix[k]);
+        });
     }
 
     /**
@@ -1154,7 +1169,7 @@ final class Chat {
             View pv = pn == 1 ? attachPanel() : pn == 2 ? emojiPanel() : stickerPanel();
             slot.addView(pv, new FrameLayout.LayoutParams(-1, (pn == 1 ? 196 : pn == 2 ? 216 : 284) * unit));
         }
-        mark(plus, pn == 0 ? "plus" : "close", pn == 0 ? "Attach" : "Close panel");
+        mark(plus, pn == 0 ? (You.on ? "add-circle" : "plus") : "close", pn == 0 ? "Attach" : "Close panel");
     }
 
     /**
@@ -1851,6 +1866,7 @@ final class Chat {
         String hn = hnt;
         String s = !rcs ? "Texting with " + tt + " (SMS/MMS)" : group && tt.equals(Db.GCHAT) ? "RCS group chat" : "RCS chat with " + tt;
         TextView tv = UiHelper.text(ac, s, UiHelper.DIM, false);
+        You.label(tv);
         tv.setGravity(Gravity.CENTER);
         LinearLayout rw = UiHelper.across(ac);
         rw.setGravity(Gravity.CENTER);
@@ -1881,6 +1897,7 @@ final class Chat {
                 : dd.format(DateTimeFormatter.ofPattern(dd.getYear() == td.getYear() ? "EEEE, MMM d" : "EEEE, MMM d, yyyy",
                         Locale.getDefault()));
         TextView tv = UiHelper.text(ac, s, UiHelper.DIM, false);
+        You.label(tv);
         tv.setGravity(Gravity.CENTER);
         tv.setLayoutParams(gap(-1, 16));
         if (!photoBg) return tv;
@@ -1999,6 +2016,7 @@ final class Chat {
             ln.addView(av, ap);
         }
         ln.addView(wrap(mg));
+        You.cluster(ln, mg.mine, first, last);
         cl.addView(ln, new LinearLayout.LayoutParams(-2, -2));
         String code = mg.mine ? null : host.otp(mg.body);
         if (code != null) {
@@ -2012,7 +2030,7 @@ final class Chat {
             mp.setMarginStart(ind);
             cl.addView(meta(mg), mp);
         }
-        cl.setLayoutParams(gap(-1, first ? 8 : 4));
+        cl.setLayoutParams(gap(-1, You.on ? (first ? 12 : 2) : first ? 8 : 4));
         return cl;
     }
 
@@ -2233,6 +2251,7 @@ final class Chat {
         int lt = !mg.mine ? UiHelper.THML : sms ? UiHelper.MSML : UiHelper.MINL;
         int tc = mg.mine ? UiHelper.onf(fl) : UiHelper.THMT;
         int td = mg.mine ? tdx() : 0;
+        if (You.on && td == 0) tc = mg.mine ? You.ON_PRI_C : UiHelper.TEXT;
         if (td > 0) {
             int[][] tb = tints();
             fl = tb[td][0];
@@ -2309,6 +2328,7 @@ final class Chat {
         tv.setFontFeatureSettings("tnum");
         tv.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.BORDER, UiHelper.GROUND, false));
         tv.setPadding(4 * unit, unit, 4 * unit, unit);
+        You.reaction(tv);
         tv.setContentDescription("Reactions " + sb);
         return tv;
     }
@@ -2413,7 +2433,10 @@ final class Chat {
             ((LinearLayout.LayoutParams) sv.getLayoutParams()).setMarginStart(8 * unit);
             rw.addView(sv);
         }
-        if (!mg.mine) return rw;
+        if (!mg.mine) {
+            You.meta(rw);
+            return rw;
+        }
         if (mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WSMS || mg.xp == Db.WMMS)) {
             rw.addView(UiHelper.text(ac, mg.xp == Db.WSMS ? "Resent as SMS" : "Resent as MMS", UiHelper.DIM, false), inset(8));
         }
@@ -2430,6 +2453,10 @@ final class Chat {
             rw.addView(UiHelper.text(ac, "Not delivered yet, tap for options", UiHelper.DIM, false), inset(8));
             rw.setMinimumHeight(24 * unit);
             rw.setOnClickListener(vw -> fall(mg));
+        } else if (You.on && mg.key.equals(lastMine) && st >= SENT && st <= READ) {
+            String sl = st == READ ? "Read" : st == DELIVERED ? "Delivered" : "Sent";
+            tt.setText(tm + " \u2022 " + sl);
+            rw.setContentDescription(tm + ", " + sl);
         } else if (mg.key.equals(lastMine) && st >= SENT && st <= READ) {
             boolean rd = st == READ;
             View mk = UiHelper.marks(ac, rd ? "read" : "sent", st == SENT ? 1 : 2, 4, rd ? UiHelper.LINK : UiHelper.DIM,
@@ -2438,6 +2465,7 @@ final class Chat {
             rw.addView(mk);
             rw.setContentDescription(tm + ", " + (rd ? "Read" : st == DELIVERED ? "Delivered" : "Sent"));
         }
+        You.meta(rw);
         return rw;
     }
 
