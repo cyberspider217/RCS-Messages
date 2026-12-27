@@ -847,6 +847,142 @@ final class You {
         size(tv, 22);
     }
 
+    // ---------------------------------------------------------------- settings-style pages
+
+    private static final int CARD_TAG = 0x7f0f0012;
+
+    /**
+     * GrapheneOS-style page body: rows sit in rounded cards on the surfaceContainer background, grouped
+     * between section headers (20dp outer corners, 4dp between rows of a group, 2dp gaps). Rows added
+     * later (e.g. SIM lines loaded on a worker) get styled too.
+     * @param bd the page body column
+     * @return the same column
+     */
+    static android.widget.LinearLayout cards(android.widget.LinearLayout bd) {
+        if (!on) return bd;
+        Context cx = bd.getContext();
+        bd.setPadding(dp(cx, 16), dp(cx, 8), dp(cx, 16), dp(cx, 24));
+        bd.setClipToPadding(false);
+        Runnable redo = () -> restyle(bd);
+        bd.setOnHierarchyChangeListener(new android.view.ViewGroup.OnHierarchyChangeListener() {
+            @Override
+            public void onChildViewAdded(android.view.View p, android.view.View c) {
+                bd.removeCallbacks(redo);
+                bd.post(redo);
+            }
+
+            @Override
+            public void onChildViewRemoved(android.view.View p, android.view.View c) {
+                bd.removeCallbacks(redo);
+                bd.post(redo);
+            }
+        });
+        restyle(bd);
+        return bd;
+    }
+
+    /** True for a row that belongs in a card: a horizontal clickable / switch row or a nested row list. */
+    private static boolean rowish(android.view.View v) {
+        if (v.getVisibility() == android.view.View.GONE) return false;
+        if (v instanceof android.widget.EditText) return true;
+        if (v instanceof android.widget.TextView) return false;
+        if (v instanceof android.widget.LinearLayout) {
+            android.widget.LinearLayout l = (android.widget.LinearLayout) v;
+            if (l.getOrientation() == android.widget.LinearLayout.HORIZONTAL) return true;
+            return l.getChildCount() > 0 && l.isClickable();
+        }
+        return false;
+    }
+
+    /** The nearest sibling that shows something: skips gone views and empty containers. */
+    private static android.view.View near(android.widget.LinearLayout bd, int k, int dir) {
+        for (int q = k + dir; q >= 0 && q < bd.getChildCount(); q += dir) {
+            android.view.View v = bd.getChildAt(q);
+            if (v.getVisibility() == android.view.View.GONE) continue;
+            if (v instanceof android.view.ViewGroup && !(v instanceof android.widget.EditText)
+                    && ((android.view.ViewGroup) v).getChildCount() == 0) continue;
+            return v;
+        }
+        return null;
+    }
+
+    private static boolean heading(android.view.View v) {
+        return v instanceof android.widget.TextView && v.isAccessibilityHeading();
+    }
+
+    private static void restyle(android.widget.LinearLayout bd) {
+        Context cx = bd.getContext();
+        int n = bd.getChildCount();
+        float big = dp(cx, 20), small = dp(cx, 4);
+        for (int k = 0; k < n; k++) {
+            android.view.View v = bd.getChildAt(k);
+            android.view.ViewGroup.LayoutParams lp0 = v.getLayoutParams();
+            if (!(lp0 instanceof android.view.ViewGroup.MarginLayoutParams)) continue;
+            android.view.ViewGroup.MarginLayoutParams lp = (android.view.ViewGroup.MarginLayoutParams) lp0;
+            if (heading(v)) {
+                android.widget.TextView t = (android.widget.TextView) v;
+                t.setPadding(dp(cx, 16), dp(cx, 16), dp(cx, 16), dp(cx, 8));
+                continue;
+            }
+            if (v instanceof android.view.ViewGroup && ((android.view.ViewGroup) v).getChildCount() == 0) {
+                lp.topMargin = 0;
+                v.setLayoutParams(lp);
+                continue;
+            }
+            if (v instanceof android.widget.LinearLayout && !v.isClickable()
+                    && ((android.widget.LinearLayout) v).getOrientation() == android.widget.LinearLayout.VERTICAL) {
+                android.widget.LinearLayout sub = (android.widget.LinearLayout) v;
+                boolean rows = false;
+                for (int q = 0; q < sub.getChildCount(); q++) rows |= rowish(sub.getChildAt(q));
+                if (rows) {
+                    if (sub.getTag(CARD_TAG) == null) {
+                        sub.setTag(CARD_TAG, Boolean.TRUE);
+                        Runnable re = () -> restyle(sub);
+                        sub.setOnHierarchyChangeListener(new android.view.ViewGroup.OnHierarchyChangeListener() {
+                            @Override
+                            public void onChildViewAdded(android.view.View p, android.view.View c) {
+                                sub.removeCallbacks(re);
+                                sub.post(re);
+                            }
+
+                            @Override
+                            public void onChildViewRemoved(android.view.View p, android.view.View c) {
+                                sub.removeCallbacks(re);
+                                sub.post(re);
+                            }
+                        });
+                    }
+                    restyle(sub);
+                    continue;
+                }
+            }
+            if (!rowish(v)) continue;
+            android.view.View pv = near(bd, k, -1), nv = near(bd, k, 1);
+            boolean first = pv == null || !rowish(pv);
+            boolean last = nv == null || !rowish(nv);
+            float t = first ? big : small, b = last ? big : small;
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setColor(black ? SURF_HIGH : SURF);
+            g.setCornerRadii(new float[]{t, t, t, t, b, b, b, b});
+            boolean tap = v.isClickable() || v.hasOnClickListeners();
+            Drawable old = v.getBackground();
+            if (old == null || v.getTag(CARD_TAG) != null) {
+                v.setBackground(tap ? ripple(g, null) : g);
+                v.setTag(CARD_TAG, Boolean.TRUE);
+            }
+            if (v.getMinimumHeight() < dp(cx, 56)) v.setMinimumHeight(dp(cx, 56));
+            if (v instanceof android.widget.EditText) {
+                v.setBackground(g);
+                v.setPadding(dp(cx, 20), dp(cx, 16), dp(cx, 20), dp(cx, 16));
+            }
+            lp.topMargin = first ? (pv == null ? 0 : dp(cx, 8)) : dp(cx, 2);
+            lp.bottomMargin = 0;
+            lp.leftMargin = 0;
+            lp.rightMargin = 0;
+            v.setLayoutParams(lp);
+        }
+    }
+
     // ---------------------------------------------------------------- chat list
 
     /** Chat list padding: 8dp around the pill rows, room for the Start chat button at the end. */

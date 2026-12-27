@@ -1359,7 +1359,7 @@ public final class Main extends Activity implements Chat.Host {
         tp.addView(cp);
         side(bd, tp, 8);
         side(bd, tx, 8);
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(INFO, cl);
         Context ap = getApplicationContext();
         work.execute(() -> {
@@ -2418,7 +2418,8 @@ public final class Main extends Activity implements Chat.Host {
     private void newChat() {
         int u = UiHelper.unit(this);
         LinearLayout cl = UiHelper.column(this);
-        cl.addView(UiHelper.bar(this, this::back, "Back", null, fwdText != null || fwdUri != null ? "Send to" : "New chat"));
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, fwdText != null || fwdUri != null ? "Send to"
+                : You.on ? "Start new conversation" : "New chat"));
         LinearLayout bd = UiHelper.column(this);
         bd.setPadding(0, 0, 0, 16 * u);
         EditText f = UiHelper.field(this, "Name or number");
@@ -2426,8 +2427,13 @@ public final class Main extends Activity implements Chat.Host {
         f.setSingleLine(true);
         f.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         f.setContentDescription("To");
-        side(bd, UiHelper.label(this, "To", f), 8);
+        TextView tol = UiHelper.label(this, "To", f);
+        side(bd, tol, 8);
         side(bd, f, 4);
+        if (You.on) {
+            tol.setVisibility(View.GONE);
+            f.setHint("To: name or number");
+        }
         toErr = UiHelper.text(this, "", UiHelper.ERROR, false);
         toErr.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         toErr.setVisibility(View.GONE);
@@ -2437,9 +2443,9 @@ public final class Main extends Activity implements Chat.Host {
         trows(pk);
         put(bd, sims(NEW, 0, "With", this::newChat), 8, true);
         UiHelper.Press go = UiHelper.button(this, fwdText != null || fwdUri != null ? "Send" : "Start chat", null, UiHelper.PRIMARY, UiHelper.LINK, this::start);
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(You.on ? -1 : -2, -2);
         gp.topMargin = 16 * u;
-        gp.setMarginStart(16 * u);
+        if (!You.on) gp.setMarginStart(16 * u);
         bd.addView(go, gp);
         bd.addView(UiHelper.header(this, "Suggestions"));
         LinearLayout sg = UiHelper.column(this);
@@ -2482,7 +2488,7 @@ public final class Main extends Activity implements Chat.Host {
                 sugq(sg, pk, s.toString().trim());
             }
         });
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(NEW, cl);
         sugq(sg, pk, "");
         f.requestFocus();
@@ -2869,7 +2875,7 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.bar(this, this::back, "Back", null, "Settings"));
         LinearLayout bd = UiHelper.column(this);
-        bd.addView(srow("Appearance", "Theme, bubbles, font", () -> sopen("look")));
+        bd.addView(srow("Appearance", You.on ? "Dark mode, bubbles, font" : "Theme, bubbles, font", () -> sopen("look")));
         bd.addView(srow("Chats", "Receipts, typing, folders", () -> sopen("chat")));
         bd.addView(srow("Notifications", "Chat bubbles", () -> sopen("note")));
         bd.addView(srow("Messaging", "SIM cards, RCS, resend as text", () -> sopen("send")));
@@ -2878,7 +2884,7 @@ public final class Main extends Activity implements Chat.Host {
         bd.addView(srow("Advanced", "Registration, keys, diagnostics", () -> advanced(sect)));
         bd.addView(srow("About", "Version and bug report", () -> sopen("abot")));
         if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(SETTINGS, cl);
     }
 
@@ -3016,7 +3022,7 @@ public final class Main extends Activity implements Chat.Host {
         if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.bar(this, this::back, "Back", null, ttl));
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(SETTINGS, cl);
         if (sims != null) lines(sims);
     }
@@ -3079,7 +3085,7 @@ public final class Main extends Activity implements Chat.Host {
         ab.setPadding(16 * u, 16 * u, 16 * u, 16 * u);
         put(ab, UiHelper.button(this, "Add folder", null, UiHelper.PRIMARY, UiHelper.LINK, () -> fedit(0, FOLD)), 0, false);
         bd.addView(ab);
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(FOLD, cl);
     }
 
@@ -3174,7 +3180,7 @@ public final class Main extends Activity implements Chat.Host {
             ac.addView(dl, lp);
         }
         bd.addView(ac);
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(FEDIT, cl);
     }
 
@@ -3645,7 +3651,7 @@ public final class Main extends Activity implements Chat.Host {
         caps(bd, "Sign-in features, fixed after Register", "cap16", RcsClient.XV, RcsClient.XN, Tgm.C16);
         caps(bd, "Device features, first list", "cap09", RcsClient.FV, RcsClient.FN, new long[0]);
         caps(bd, "Device features, second list", "cap30", RcsClient.FV, RcsClient.FN, Tgm.C30);
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(ADV, cl);
     }
 
@@ -3758,7 +3764,7 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.bar(this, this::back, "Back", null, "Details"));
         LinearLayout bd = UiHelper.column(this);
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(DETAILS, cl);
         work.execute(() -> {
             Dv dv = new Dv();
@@ -4219,7 +4225,7 @@ public final class Main extends Activity implements Chat.Host {
         bd.addView(UiHelper.row(this, "In your contacts", kn ? "Yes" : "No", null, null));
         int gw = db.gwith(e);
         bd.addView(UiHelper.row(this, "Group chats with you", gw == 0 ? "None" : Integer.toString(gw), null, null));
-        cl.addView(UiHelper.scroll(this, bd), new LinearLayout.LayoutParams(-1, 0, 1f));
+        cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(PERSON, cl);
         work.execute(() -> {
             String rs;
