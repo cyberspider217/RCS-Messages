@@ -5,7 +5,7 @@
 <h1 align="center">RCS Messages</h1>
 
 <p align="center">
-  <img src="docs/app-icon.png"  alt="Miracle Player Icon" width="150"><br>
+  <img src="docs/app-icon.png"  alt="Messages icon" width="150"><br>
   <b>Finally, a degoogled RCS messaging app.</b>
 </p>
 
@@ -40,6 +40,7 @@ Messages is a texting app for Android that gives you RCS without Google Messages
 It's built on a clean Material You design that follows your wallpaper colors, with light, dark and pitch black themes. Folders, stickers, scheduled messages and birthday reminders are included too.
 
 Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) by oddbyte, who did the hard work of making RCS possible outside Google's apps. This project wouldn't exist without them.
+
 <a name="installation"></a>
 
 ## 📲 Installation
@@ -62,16 +63,63 @@ Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) b
 
 ## 🛠️ Building
 
-First, set ANDROID_HOME and ANDROID_NDK. Then, run:
+Messages doesn't use Gradle or Android Studio. One script, `build.sh`, builds everything and packs signed APKs (for arm64-v8a, armeabi-v7a, x86_64, x86) into `out/`. This adds some caveats to the build process:
+1. `git`, `cmake`, `make`, `zip`, a JDK (17 or newer) and Rust must be installed before building the project.
+2. The first build downloads droidbard and Unicorn, so it needs an internet connection and takes a while.
+3. You are **unable** to build this project on Windows, as the build scripts only work on Unix-based systems.
 
+### Droidbard
+
+DroidGuard is required by Jibe to register. In Messages, DG runs inside oddbyte's [droidbard](https://oddbyte.dev/git/oddbyte/droidbard) project. `build.sh` downloads it, pins it to a reviewed commit and builds it for you, along with the MLS engine in `mls/` (Rust, mls-rs 0.58.0).
+
+### Set up the build tools
+
+#### Install the system packages and Java:
+
+```bash
+sudo dnf install git cmake make zip java-21-openjdk-devel
 ```
+
+#### Install the Android SDK and NDK:
+
+Use the SDK from Android Studio, or the [command-line tools](https://developer.android.com/studio#command-tools) unpacked to `~/Android/Sdk/cmdline-tools/latest`. Then install:
+
+```bash
+~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager "build-tools;37.0.0" "platforms;android-36" "ndk;29.0.14206865" "platform-tools"
+```
+
+#### Install Rust and the Android targets:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+```
+
+#### Create a signing key (once):
+
+`build.sh` signs the APKs, so it needs a keystore. Keep it outside the project folder and back it up.
+
+```bash
+keytool -genkeypair -v -keystore ~/keys/messages.jks -alias messages -keyalg RSA -keysize 4096 -validity 10000
+```
+
+### Build the app
+
+Set `ANDROID_HOME`, `ANDROID_NDK` and your signing key (`KS`, `KS_PASS`, and `KS_ALIAS` if your alias isn't `a`). Then run `build.sh`:
+
+```bash
+export ANDROID_HOME=~/Android/Sdk
+export ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865
+export KS=~/keys/messages.jks KS_ALIAS=messages
+read -s -p "Keystore password: " KS_PASS; export KS_PASS; echo
 ./build.sh
 ```
 
-Droidbard
-DroidGuard is required by Jibe to register. In Messages, DG runs inside oddbyte's droidbard project, which you can find here: https://oddbyte.dev/git/oddbyte/droidbard.git
+The signed APKs land in `out/`. Most phones need `messages-arm64-v8a.apk`. Install it with:
 
-The build script builds droidbard, the MLS engine in mls/ (Rust, mls-rs 0.58.0), and packs signed APKs (for arm64-v8a, armeabi-v7a, x86_64, x86) into out/.
+```bash
+~/Android/Sdk/platform-tools/adb install out/messages-arm64-v8a.apk
+```
 
 <a name="credits"></a>
 
@@ -81,7 +129,7 @@ The build script builds droidbard, the MLS engine in mls/ (Rust, mls-rs 0.58.0),
   and its contributors. Messages is an
   independent fork and isn't affiliated with or endorsed by oddbyte.
 
-License: GPL-3.0 (see [`LICENSE`](../LICENSE)).
+License: GPL-3.0-or-later (see [`COPYING.GPL-3.0`](COPYING.GPL-3.0) and [`NOTICE.md`](NOTICE.md)). JivingJibe's own files stay GPL-2.0-or-later (see [`COPYING`](COPYING)).
 
 ## 💛 Support
 
