@@ -1464,6 +1464,7 @@ final class Chat {
         } else {
             typingRow = null;
         }
+        Set<String> oldk = new HashSet<>(ivw.keySet());
         Set<View> keep = new HashSet<>(want);
         View fcvw = rows.getFocusedChild();
         if (fcvw != null && !keep.contains(fcvw)) fpark();
@@ -1479,6 +1480,9 @@ final class Chat {
         }
         ivw.clear();
         ivw.putAll(kmap);
+        if (!oldk.isEmpty()) for (Map.Entry<String, View> en : kmap.entrySet()) {
+            if (!oldk.contains(en.getKey()) && want.indexOf(en.getValue()) >= want.size() - 4) You.enterRow(en.getValue());
+        }
         rows.requestLayout();
         typing();
         strips();
@@ -1938,9 +1942,9 @@ final class Chat {
      * @return the row
      */
     private View typingRow() {
-        LinearLayout bx = UiHelper.across(ac, new Cells(ac));
-        bx.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, false));
-        bx.setPadding(10 * unit, 11 * unit, 10 * unit, 11 * unit);
+        LinearLayout bx = UiHelper.across(ac, You.on ? You.dots(ac) : new Cells(ac));
+        if (!You.on) bx.setBackground(new UiHelper.Box(ac, UiHelper.RAISED, UiHelper.DIVIDER, UiHelper.GROUND, false));
+        if (!You.on) bx.setPadding(10 * unit, 11 * unit, 10 * unit, 11 * unit);
         typingText = UiHelper.line(ac, "", UiHelper.DIM, false);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
         tp.setMarginStart(12 * unit);
@@ -1955,7 +1959,9 @@ final class Chat {
     private void typing() {
         if (typingRow == null) return;
         String[] tp = host.typing(tid);
+        boolean shw = typingRow.getVisibility() != View.VISIBLE && tp.length > 0;
         typingRow.setVisibility(tp.length == 0 ? View.GONE : View.VISIBLE);
+        if (shw) You.fadeIn(typingRow);
         if (tp.length == 0) return;
         String s = tp.length == 1 ? host.name(tp[0]) + " is typing"
                 : tp.length == 2 ? host.name(tp[0]) + " and " + host.name(tp[1]) + " are typing"
@@ -2025,6 +2031,7 @@ final class Chat {
             cl.addView(otp(code), op);
         }
         boolean bz = mg.mine && (busy.contains(mg.key) || mg.st == SENDING || mg.st == FAILED || slow(mg));
+        if (You.on && bz && mg.st != FAILED) ln.setAlpha(.6f);
         if (last || bz) {
             LinearLayout.LayoutParams mp = gap(-2, 4);
             mp.setMarginStart(ind);
@@ -3112,8 +3119,8 @@ final class Chat {
          */
         private void step(float f) {
             eased = f;
-            float k = 1 + f / 8f;
-            scrim.setAlpha(.5f * f);
+            float k = You.on ? 1 : 1 + f / 8f;
+            scrim.setAlpha((You.on ? .18f : .5f) * f);
             for (int n = 0; n < texts.size(); n++) {
                 TextView tv = texts.get(n);
                 int[] sz = sizes.get(n);
@@ -3129,7 +3136,7 @@ final class Chat {
             for (int n = 0; n < rows.getChildCount(); n++) {
                 rows.getChildAt(n).setTranslationY(n < ix ? -Math.round(up * f) : n > ix ? Math.round(down * f) : 0);
             }
-            float sc = .85f + .15f * f;
+            float sc = You.on ? .92f + .08f * f : .85f + .15f * f;
             for (View vw : new View[]{bar, menu}) {
                 vw.setAlpha(f);
                 vw.setScaleX(sc);
@@ -3143,7 +3150,7 @@ final class Chat {
             View fr = copy.getChildAt(0), bb = ((ViewGroup) fr).getChildAt(0);
             if (bb.getWidth() == 0) return;
             int sg = msg.mine ? -1 : 1;
-            float bl = Math.round(startX + sg * 40 * unit * eased - bb.getWidth() / 2f);
+            float bl = Math.round(startX + (You.on ? 0 : sg * 40 * unit * eased) - bb.getWidth() / 2f);
             float bt = Math.round(startY + shift * eased - bb.getHeight() / 2f);
             float ct = bt - fr.getTop() - bb.getTop();
             copy.setTranslationX(bl - fr.getLeft() - bb.getLeft());
@@ -3183,7 +3190,9 @@ final class Chat {
                     shut();
                     react(msg, em, me);
                 });
-                rb.addView(tv, new LinearLayout.LayoutParams(32 * unit, 44 * unit));
+                rb.addView(tv, You.on ? new LinearLayout.LayoutParams(You.dp(ac, 40), You.dp(ac, 44))
+                        : new LinearLayout.LayoutParams(32 * unit, 44 * unit));
+                if (You.on) You.reactCell(tv, me);
             }
             UiHelper.Press mr = UiHelper.iconButton(ac, "emoji", "More reactions", 0, UiHelper.DIM, () -> {
                 shut();
@@ -3192,6 +3201,7 @@ final class Chat {
             });
             mr.setBackground(press(0));
             rb.addView(mr);
+            You.reactBar(rb);
             return rb;
         }
 

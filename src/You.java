@@ -683,6 +683,136 @@ final class You {
         pw[0].showAsDropDown(anchor, 0, -(anchor.getHeight() + mn.getMeasuredHeight() + dp(cx, 8)));
     }
 
+    // ---------------------------------------------------------------- motion (timed from the GrapheneOS RCS video)
+
+    /** Material 3 emphasized decelerate, for things that enter. */
+    static final android.animation.TimeInterpolator DECEL = new android.view.animation.PathInterpolator(.05f, .7f, .1f, 1f);
+    /** Material 3 standard easing. */
+    static final android.animation.TimeInterpolator STD = new android.view.animation.PathInterpolator(.2f, 0f, 0f, 1f);
+    private static final int IME_TAG = 0x7f0f0011;
+
+    /**
+     * A new message bubble: slides up 16dp and fades in over ~120ms, like a send in the video.
+     * @param v the message row
+     */
+    static void enterRow(android.view.View v) {
+        if (!on) return;
+        v.setAlpha(0f);
+        v.setTranslationY(dp(v.getContext(), 16));
+        v.animate().alpha(1f).translationY(0f).setDuration(150).setInterpolator(DECEL).start();
+    }
+
+    /**
+     * Fades a view in, e.g. the typing indicator.
+     * @param v the view
+     */
+    static void fadeIn(android.view.View v) {
+        if (!on) return;
+        v.setAlpha(0f);
+        v.animate().alpha(1f).setDuration(150).setInterpolator(STD).start();
+    }
+
+    /**
+     * Screen change: the new screen slides in a little from the side it comes from and fades in.
+     * @param v       the new screen content
+     * @param forward true when going deeper (list to chat), false when going back
+     */
+    static void enter(android.view.View v, boolean forward) {
+        if (!on) return;
+        float dx = dp(v.getContext(), 48) * (forward ? 1 : -1);
+        v.setAlpha(0f);
+        v.setTranslationX(dx);
+        v.animate().alpha(1f).translationX(0f).setDuration(280).setInterpolator(DECEL).start();
+    }
+
+    /**
+     * Moves the screen with the keyboard frame by frame, instead of jumping when it has finished opening.
+     * @param fr the root frame that takes the system bar and keyboard insets as padding
+     */
+    static void ime(android.view.View fr) {
+        if (!on) return;
+        fr.setWindowInsetsAnimationCallback(new android.view.WindowInsetsAnimation.Callback(
+                android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override
+            public void onPrepare(android.view.WindowInsetsAnimation a) {
+                if ((a.getTypeMask() & android.view.WindowInsets.Type.ime()) != 0) fr.setTag(IME_TAG, Boolean.TRUE);
+            }
+
+            @Override
+            public android.view.WindowInsets onProgress(android.view.WindowInsets in,
+                    java.util.List<android.view.WindowInsetsAnimation> run) {
+                android.graphics.Insets b = in.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.ime());
+                fr.setPadding(b.left, b.top, b.right, b.bottom);
+                bottom(fr, b.bottom);
+                return in;
+            }
+
+            @Override
+            public void onEnd(android.view.WindowInsetsAnimation a) {
+                if ((a.getTypeMask() & android.view.WindowInsets.Type.ime()) == 0) return;
+                fr.setTag(IME_TAG, null);
+                fr.requestApplyInsets();
+            }
+        });
+    }
+
+    /**
+     * Tells if the keyboard is moving, so the insets listener leaves the padding to {@link #ime}.
+     * @param fr the root frame
+     * @return true while the keyboard animates
+     */
+    static boolean imeBusy(android.view.View fr) {
+        return on && fr.getTag(IME_TAG) != null;
+    }
+
+    /**
+     * The typing indicator: three dots in a small bubble that rise and brighten one after another.
+     * @param cx any context
+     * @return the indicator
+     */
+    static android.view.View dots(Context cx) {
+        android.view.View v = new android.view.View(cx) {
+            private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(Canvas c) {
+                float r = dp(getContext(), 3.5f), gap = dp(getContext(), 11), rise = dp(getContext(), 3);
+                float cx0 = getWidth() / 2f - gap, cy = getHeight() / 2f;
+                long t = android.os.SystemClock.uptimeMillis();
+                for (int k = 0; k < 3; k++) {
+                    double ph = ((t % 900) / 900.0 - k * .18) * 2 * Math.PI;
+                    float w = (float) Math.max(0, Math.sin(ph));
+                    pt.setColor(UiHelper.DIM);
+                    pt.setAlpha(Math.round(255 * (.45f + .55f * w)));
+                    c.drawCircle(cx0 + k * gap, cy - rise * w, r, pt);
+                }
+                if (isShown()) postInvalidateOnAnimation();
+            }
+        };
+        android.widget.FrameLayout bx = new android.widget.FrameLayout(cx);
+        bx.setBackground(round(cx, SURF_HIGH, 20));
+        bx.addView(v, new android.widget.FrameLayout.LayoutParams(dp(cx, 52), dp(cx, 36)));
+        return bx;
+    }
+
+    /** The long-press reaction bar: a raised pill like in the video. */
+    static void reactBar(android.widget.LinearLayout rb) {
+        if (!on) return;
+        Context cx = rb.getContext();
+        rb.setBackground(round(cx, dark ? SURF_TOP : SURF, 100));
+        rb.setElevation(dp(cx, 3));
+        rb.setPadding(dp(cx, 6), dp(cx, 2), dp(cx, 6), dp(cx, 2));
+    }
+
+    /** One emoji of the reaction bar; my current reaction gets a tonal circle. */
+    static void reactCell(android.widget.TextView tv, boolean me) {
+        Context cx = tv.getContext();
+        android.graphics.drawable.GradientDrawable g = oval(me ? SEC_C : 0);
+        tv.setBackground(ripple(g, oval(0xffffffff)));
+        size(tv, 22);
+    }
+
     // ---------------------------------------------------------------- chat list
 
     /** Chat list padding: 8dp around the pill rows, room for the Start chat button at the end. */

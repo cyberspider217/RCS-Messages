@@ -789,6 +789,7 @@ public final class Main extends Activity implements Chat.Host {
      * @param content the screen view
      */
     private void show(int v, View content) {
+        int was = vw;
         if (chat != null && v != CHAT) {
             chat.close();
             chat = null;
@@ -806,10 +807,13 @@ public final class Main extends Activity implements Chat.Host {
         fr.addView(notes, lp);
         fr.setOnApplyWindowInsetsListener((x, in) -> {
             Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+            if (You.imeBusy(x)) return in;
             x.setPadding(b.left, b.top, b.right, b.bottom);
             You.bottom(x, b.bottom);
             return in;
         });
+        You.ime(fr);
+        if (vw != was) You.enter(content, v != INBOX && was == INBOX || v == CHAT && was != CHAT);
         setContentView(fr);
         backs();
     }
