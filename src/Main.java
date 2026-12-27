@@ -81,7 +81,7 @@ public final class Main extends Activity implements Chat.Host {
     static final int INBOX = 0, CHAT = 1, SETTINGS = 2, ADV = 3, FOLD = 4, NEW = 5, DETAILS = 6, STICKERS = 7, PERSON = 8, FEDIT = 9,
             REACTS = 10;
     static final int WELCOME = 11, RCS = 12, DCL = 13, BUBBLES = 14, INFO = 15;
-    private static final int ROLE = 30, PAIR = 31, PERMS = 32, STICK = 48, FONT = 50, DUMP = 51;
+    private static final int ROLE = 30, PAIR = 31, PERMS = 32, STICK = 48, FONT = 50, DUMP = 51, LOGS = 52;
     private static final int RCS_FILL = 0xff6c3295, RCS_LIGHT = 0xff8a48b6;
     private static final String CODE =
             "adb shell appops set app.kururin.messages USE_ICC_AUTH_WITH_DEVICE_IDENTIFIER allow";
@@ -239,6 +239,7 @@ public final class Main extends Activity implements Chat.Host {
         super.onCreate(st);
         skin();
         UiHelper.window(this);
+        You.bars(this, Theme.dark(this));
         String fe = fonts();
         db = Db.one(this);
         Later.rearm(this);
@@ -295,12 +296,12 @@ public final class Main extends Activity implements Chat.Host {
      * @return the theme name
      */
     String theme() {
-        String t4 = prefs().getString("theme", Theme.PIX);
-        return Theme.known(t4) ? t4 : Theme.PIX;
+        return Theme.YOU;
     }
 
     /** Loads the palette of the chosen theme for the dark mode the system reports. */
     private void skin() {
+        You.init(this);
         Theme.load(theme(), Theme.dark(this));
         int tz = prefs().getInt("tsz", 1);
         UiHelper.MSGS = tz == 0 ? 2 / 3f : tz == 2 ? 4 / 3f : 1f;
@@ -806,6 +807,7 @@ public final class Main extends Activity implements Chat.Host {
         fr.setOnApplyWindowInsetsListener((x, in) -> {
             Insets b = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
             x.setPadding(b.left, b.top, b.right, b.bottom);
+            You.bottom(x, b.bottom);
             return in;
         });
         setContentView(fr);
@@ -899,8 +901,7 @@ public final class Main extends Activity implements Chat.Host {
             return;
         }
         asks();
-        if (!sp.getBoolean("thseen", false)) themePage();
-        else if (!off && RcsKeep.need(this)) rcsPage();
+        if (!off && RcsKeep.need(this)) rcsPage();
         else if (!off && Dcl.blocked(this)) dclPage();
         else if (!sp.getBoolean("bubseen", false)
                 && bubp() == NotificationManager.BUBBLE_PREFERENCE_NONE) bubblePage();
@@ -1316,6 +1317,7 @@ public final class Main extends Activity implements Chat.Host {
         else if (rq == STICK) Stickers.result(this, code, data);
         else if (rq == FONT && code == RESULT_OK && data != null && data.getData() != null) fset(data.getData());
         else if (rq == DUMP && code == RESULT_OK && data != null && data.getData() != null) dsave(data.getData());
+        else if (rq == LOGS && code == RESULT_OK && data != null && data.getData() != null) LogShare.save(this, data.getData());
     }
 
     /**
@@ -1432,11 +1434,11 @@ public final class Main extends Activity implements Chat.Host {
     /** Shows the font list: Pixel Operator, System font, and Custom font. */
     private void fpick() {
         SharedPreferences sp = prefs();
-        String k = sp.getString("font", "px");
+        String k = sp.getString("font", Theme.font(theme()));
         int u = UiHelper.unit(this);
         LinearLayout ls = UiHelper.column(this);
         final android.app.Dialog[] dl = new android.app.Dialog[1];
-        String[][] ops = {{"px", "Pixel Operator", null}, {"sys", "System font", null},
+        String[][] ops = {{"sys", "System font", null},
                 {"file", "Custom font", k.equals("file") ? sp.getString("fontn", "") : null}};
         for (String[] op : ops) {
             LinearLayout it = UiHelper.column(this);
@@ -1546,14 +1548,15 @@ public final class Main extends Activity implements Chat.Host {
             mb.setOnClickListener(vw -> {
                 LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
                 m.put("Mark all read", () -> lact("marking all chats read", () -> db.readAll()));
+                if (You.on) m.put("Settings", this::settings);
                 popm(mb, m);
             });
-            nbar = UiHelper.bar(this, null, null, null, "Messages",
-                    UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
-                        srch = true;
-                        inbox();
-                    }),
-                    mb,
+            View sb = UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
+                srch = true;
+                inbox();
+            });
+            nbar = You.on ? UiHelper.bar(this, null, null, null, "Messages", sb, mb)
+                    : UiHelper.bar(this, null, null, null, "Messages", sb, mb,
                     UiHelper.iconButton(this, "cog", "Settings", 0, UiHelper.TEXT, this::settings));
         }
         hbx = UiHelper.column(this, nbar);
@@ -1586,11 +1589,13 @@ public final class Main extends Activity implements Chat.Host {
         pl.state(pulling);
         FrameLayout fr = new FrameLayout(this);
         fr.addView(pl, new FrameLayout.LayoutParams(-1, -1));
-        UiHelper.Press add = UiHelper.iconButton(this, "plus", "New chat", UiHelper.PRIMARY, UiHelper.TEXT,
-                () -> {
-                    to.clear();
-                    newChat();
-                });
+        You.sheet(fr);
+        Runnable nc = () -> {
+            to.clear();
+            newChat();
+        };
+        UiHelper.Press add = You.on ? You.efab(this, "Start chat", "chat", nc)
+                : UiHelper.iconButton(this, "plus", "New chat", UiHelper.PRIMARY, UiHelper.TEXT, nc);
         add.setMinWidth(48 * u);
         add.setMinHeight(48 * u);
         FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
@@ -2902,8 +2907,6 @@ public final class Main extends Activity implements Chat.Host {
         switch (spg) {
             case "look":
                 ttl = "Appearance";
-                bd.addView(UiHelper.choiceRow(this, "Theme", new String[]{"Pixel", "Normal"},
-                        theme().equals(Theme.NRM) ? 1 : 0, k -> thset(k == 1 ? Theme.NRM : Theme.PIX)));
                 bd.addView(UiHelper.choiceRow(this, "Message bubbles",
                         new String[]{"Theme default", "Square", "Rounded"}, shdx(), k -> {
                             sp.edit().putString("shape", k == 1 ? "sq" : k == 2 ? "tl" : "").apply();
@@ -2978,6 +2981,8 @@ public final class Main extends Activity implements Chat.Host {
                     sp.edit().putBoolean("adv", v).apply();
                     settings();
                 }));
+                bd.addView(UiHelper.row(this, "Share RCS log (private info removed)", null, null,
+                        () -> startActivityForResult(LogShare.pick(), LOGS)));
                 bd.addView(UiHelper.row(this, "Save a bug report", null, null, () -> {
                     Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/zip")

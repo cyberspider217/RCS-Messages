@@ -622,7 +622,9 @@ final class Chat {
         jp.bottomMargin = 8 * unit;
         lf.addView(jmp, jp);
         col.addView(lf, new LinearLayout.LayoutParams(-1, 0, 1f));
-        col.addView(composer(), new LinearLayout.LayoutParams(-1, -2));
+        View cmp = composer();
+        col.addView(cmp, new LinearLayout.LayoutParams(-1, -2));
+        if (host.wall(tid).isEmpty()) You.chatSheet(lf, cmp);
         slot = new FrameLayout(ac);
         slot.setVisibility(View.GONE);
         col.addView(slot, new LinearLayout.LayoutParams(-1, -2));
@@ -1093,6 +1095,7 @@ final class Chat {
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         field.setMaxLines(5);
         field.setPadding(44 * unit, 10 * unit, 44 * unit, 10 * unit);
+        if (You.on) field.setMinHeight(48 * unit);
         field.setOnClickListener(vw -> {
             if (panel != 0) open(0);
         });
@@ -1120,6 +1123,7 @@ final class Chat {
         fb.addView(recBar, rp);
         sendButton = UiHelper.iconButton(ac, "mic", "Record voice message", rcs ? UiHelper.MINE : UiHelper.MSMS,
                 rcs ? UiHelper.MINL : UiHelper.MSML, this::sendTap);
+        You.send(sendButton, rcs);
         LinearLayout rw = UiHelper.across(ac);
         rw.setGravity(Gravity.BOTTOM);
         rw.setPadding(12 * unit, 8 * unit, 12 * unit, 8 * unit);
@@ -1179,6 +1183,7 @@ final class Chat {
         if (rec == null) field.setHint(hint());
         sendButton.setBackground(new UiHelper.Box(ac, rcs ? UiHelper.MINE : UiHelper.MSMS,
                 rcs ? UiHelper.MINL : UiHelper.MSML, UiHelper.GROUND, true));
+        You.send(sendButton, rcs);
         refresh();
     }
 

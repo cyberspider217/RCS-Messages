@@ -11,6 +11,8 @@ import android.content.res.Configuration;
 final class Theme {
     static final String PIX = "pixel";
     static final String NRM = "normal";
+    /** Messages (fork): Material You, the default look. */
+    static final String YOU = "you";
 
     /**
      * Not instantiable.
@@ -34,7 +36,7 @@ final class Theme {
      * @return the stored font key
      */
     static String font(String n) {
-        return NRM.equals(n) ? "sys" : "px";
+        return NRM.equals(n) || YOU.equals(n) ? "sys" : "px";
     }
 
     /**
@@ -43,7 +45,7 @@ final class Theme {
      * @return true for a known name
      */
     static boolean known(String n) {
-        return PIX.equals(n) || NRM.equals(n);
+        return PIX.equals(n) || NRM.equals(n) || YOU.equals(n);
     }
 
     /**
@@ -52,7 +54,10 @@ final class Theme {
      * @param dk true for the dark half
      */
     static void load(String n, boolean dk) {
-        if (NRM.equals(n)) {
+        You.on = false;
+        if (YOU.equals(n)) {
+            You.load(dk);
+        } else if (NRM.equals(n)) {
             if (dk) nrmDark(); else nrmLite();
             UiHelper.RAD = 18;
             UiHelper.EDG = false;

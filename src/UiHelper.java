@@ -299,6 +299,12 @@ final class UiHelper {
         TextView tv = text(cx, s, DIM, true);
         tv.setAccessibilityHeading(true);
         tv.setPadding(px(cx, 16), px(cx, 16), px(cx, 16), px(cx, 4));
+        if (You.on) {
+            tv.setTextColor(PRIMARY);
+            tv.setTypeface(You.medium());
+            size(tv, 14);
+            tv.setPadding(px(cx, 20), px(cx, 20), px(cx, 20), px(cx, 8));
+        }
         return tv;
     }
 
@@ -695,6 +701,7 @@ final class UiHelper {
                     0x1ff8, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0000);
             put("pause", 0x0000, 0x0000, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c,
                     0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x0000, 0x0000);
+            put("chat", 0x00, 0x7e, 0x42, 0x5a, 0x42, 0x7e, 0x20, 0x00);
             ALIASES.put("settings", "cog");
             ALIASES.put("add", "plus");
             ALIASES.put("attach", "plus");
@@ -748,6 +755,7 @@ final class UiHelper {
                     + "M 12 6 L 12 3.2 M 16.24 7.76 L 18.22 5.78");
             vec("pin", "f M 9 3 L 15 3 L 14.5 9.5 L 18 13 L 6 13 L 9.5 9.5 Z ; s M 12 13 L 12 21");
             vec("pause", "f U 7 5 4 14 1 ; f U 13 5 4 14 1");
+            vec("chat", "s M 5 4 L 19 4 Q 21 4 21 6 L 21 15 Q 21 17 19 17 L 8 17 L 3.5 20.5 L 3.5 5.5 Q 3.5 4 5 4 Z ; s M 7.5 9 L 16.5 9 ; s M 7.5 12.5 L 13.5 12.5");
         }
 
         /** One contour of a vector glyph, drawn filled or stroked. */
@@ -1150,6 +1158,16 @@ final class UiHelper {
         }
 
         /**
+         * Messages (fork): recolors the glyph for both rest and pressed states.
+         * @param c the color
+         */
+        void glyphColors(int c) {
+            rest = c;
+            down = c;
+            if (icon != null) icon.color(c);
+        }
+
+        /**
          * Accepts the glyph as a drawable of this view.
          * @param d the drawable
          * @return true when {@code d} is the glyph / the base class accepts it
@@ -1207,6 +1225,7 @@ final class UiHelper {
      * @return the button
      */
     static Press button(Context cx, String label, String glyph, int fill, int light, Runnable go) {
+        if (You.on) return You.button(cx, label, glyph, fill, go);
         Press b = new Press(cx);
         int tc = onf(fill);
         b.setText(label);
@@ -1252,6 +1271,7 @@ final class UiHelper {
      * @return the button
      */
     static Press chip(Context cx, String label, int fill, int light, Runnable go) {
+        if (You.on) return You.chip(cx, label, fill, go);
         Press b = button(cx, label, null, fill, light, go);
         int u = unit(cx), d = 2 * u;
         b.setPadding(12 * u, 8 * u, 12 * u + d, 8 * u + d);
@@ -1276,7 +1296,9 @@ final class UiHelper {
         Press b = new Press(cx);
         int u = unit(cx);
         int d = 0;
-        if (fill != 0) {
+        if (fill != 0 && You.on) {
+            You.fab(b, cx, glyph);
+        } else if (fill != 0) {
             Box bx = new Box(cx, fill, tone, GROUND, true);
             b.setBackground(bx);
             d = bx.depth();
@@ -1286,11 +1308,14 @@ final class UiHelper {
         }
         b.setContentDescription(name);
         b.setTooltipText(name);
-        b.setMinWidth(44 * u + d);
-        b.setMinimumWidth(44 * u + d);
-        b.setMinHeight(44 * u + d);
-        b.setMinimumHeight(44 * u + d);
+        if (!(fill != 0 && You.on)) {
+            b.setMinWidth(44 * u + d);
+            b.setMinimumWidth(44 * u + d);
+            b.setMinHeight(44 * u + d);
+            b.setMinimumHeight(44 * u + d);
+        }
         b.setPadding(0, 0, 0, 0);
+        if (fill == 0 && You.on) b.setBackground(You.ripple(null, null));
         b.setOnClickListener(v -> go.run());
         return b;
     }
@@ -1439,6 +1464,10 @@ final class UiHelper {
          * @param c the canvas
          */
         private void vdraw(Canvas c) {
+            if (You.on) {
+                You.toggle(c, this, isChecked(), pos, pt);
+                return;
+            }
             int w = 34 * u, h = 20 * u;
             float x = (getWidth() - w) / 2f, y = (getHeight() - h) / 2f, mid = getHeight() / 2f;
             pt.setAntiAlias(true);
@@ -1470,9 +1499,9 @@ final class UiHelper {
     static LinearLayout row(Context cx, String title, String value, View end, Runnable go) {
         int u = unit(cx);
         LinearLayout rw = across(cx);
-        rw.setMinimumHeight(44 * u);
-        rw.setPadding(16 * u, 0, 12 * u, 0);
-        TextView t = text(cx, title, TEXT, true);
+        rw.setMinimumHeight((You.on ? 56 : 44) * u);
+        rw.setPadding((You.on ? 20 : 16) * u, 0, (You.on ? 16 : 12) * u, 0);
+        TextView t = text(cx, title, TEXT, !You.on);
         rw.addView(t, value == null ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2, 0f));
         if (value != null) {
             TextView v = line(cx, value, DIM, false);
@@ -1559,6 +1588,7 @@ final class UiHelper {
      * @return the bar
      */
     static LinearLayout bar(Context cx, Runnable back, String backName, View lead, String title, View... acts) {
+        if (You.on) return You.bar(cx, back, backName, lead, title, acts);
         int u = unit(cx);
         LinearLayout rw = across(cx);
         rw.setMinimumHeight(56 * u);
@@ -1595,6 +1625,11 @@ final class UiHelper {
         tv.setFocusable(false);
         tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         int ink = onf(fill);
+        if (You.on) {
+            int[] tn = You.avatar(fill);
+            fill = tn[0];
+            ink = tn[1];
+        }
         int hf = units / 2;
         tv.setTextColor(ink);
         tv.setBackground(new Box(cx, fill, 0, DEEP, false).corner(new int[]{hf, hf, hf, hf}));
@@ -1676,6 +1711,7 @@ final class UiHelper {
      */
     static LinearLayout listRow(Context cx, View lead, String title, CharSequence preview, View mark, String time,
             int count, int fill, Runnable go, Runnable hold) {
+        if (You.on) return You.listRow(cx, lead, title, preview, mark, time, count, go, hold);
         int u = unit(cx);
         boolean hot = count > 0;
         LinearLayout rw = across(cx);
@@ -1898,6 +1934,7 @@ final class UiHelper {
      */
     private static int[] tail(int side) {
         if (RAD <= 0) return null;
+        if (You.on) return new int[]{RAD, RAD, RAD, RAD};
         if (side == 1) return new int[]{RAD, RAD, 0, RAD};
         if (side == 2) return new int[]{RAD, RAD, RAD, 0};
         return new int[]{RAD, RAD, RAD, RAD};
@@ -2021,6 +2058,7 @@ final class UiHelper {
         ed.setMinHeight(44 * u);
         ed.setBackground(new Box(cx, RAISED, BORDER, GROUND, false));
         ed.setPadding(10 * u, 10 * u, 10 * u, 10 * u);
+        if (You.on) You.field(ed);
         return ed;
     }
 
@@ -2168,10 +2206,11 @@ final class UiHelper {
                 tv.setStateDescription("Chosen");
                 pk[0] = tv;
             }
+            if (You.on) You.tab(tv, on);
             tv.setOnClickListener(v -> pick.accept(ix));
             if (hold != null) tv.setOnLongClickListener(v -> hold.test(ix));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.setMarginEnd(k == ls.length - 1 ? 0 : 4 * u);
+            lp.setMarginEnd(k == ls.length - 1 ? 0 : (You.on ? 8 : 4) * u);
             rw.addView(tv, lp);
         }
         HorizontalScrollView hs = new HorizontalScrollView(cx);
@@ -2181,6 +2220,10 @@ final class UiHelper {
         if (pk[0] != null) {
             TextView tv = pk[0];
             tv.post(() -> tv.requestRectangleOnScreen(new Rect(0, 0, tv.getWidth(), tv.getHeight()), true));
+        }
+        if (You.on) {
+            rw.setPadding(16 * u, 4 * u, 16 * u, 8 * u);
+            return column(cx, hs);
         }
         return column(cx, hs, divider(cx));
     }
@@ -2224,6 +2267,7 @@ final class UiHelper {
             it.setOnClickListener(v -> pick.accept(ix));
             mn.addView(it, new LinearLayout.LayoutParams(-1, -2));
         }
+        if (You.on) You.menu(mn);
         return mn;
     }
 
@@ -2249,6 +2293,7 @@ final class UiHelper {
         TextView tt = text(cx, title, TEXT, true);
         tt.setAccessibilityHeading(true);
         tt.setPadding(0, 0, 0, 8 * u);
+        if (You.on) You.panel(bx, tt);
         bx.addView(tt);
         bx.addView(body);
         LinearLayout acts = across(cx);
