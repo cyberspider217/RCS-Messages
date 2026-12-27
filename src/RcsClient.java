@@ -1701,14 +1701,15 @@ public class RcsClient {
             if (!mg.isEmpty() && !ended(cx,line,mg))
                 return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
             int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE,Long.MAX_VALUE);
-            switch (RcsAuto.pick(md,fp,seen,alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
+            switch (RcsAuto.pick(md,fp,useq(db,th,md,seen),alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
                 case RCS: return md == Db.RCS && cp >= 0 && (cp & 1) == 0 ? (many ? "RCS without MLS, a member has no RCS" : "RCS without MLS, peer has no RCS") : "RCS without MLS";
                 case LOOK: return "Automagic: RCS when available, otherwise " + (many ? "MMS" : "SMS or MMS");
                 case SMS: return "SMS for text, MMS for files.";
                 case MMS: return "MMS for text and files.";
-                default: return md == Db.RCS ? "Waiting for RCS registration" : "Waiting for encryption. Your message stays in drafts.";
+                default: return md == Db.RCS ? "Waiting for RCS registration"
+                        : offer(md,fp,tk) ? "RCS message, encryption not ready yet" : "Waiting for encryption. Your message stays in drafts.";
             }
         } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
             if (md == Db.E2EE || mlock(md,fp) || seen && md == Db.AUTO) return "Waiting for encryption. Your message stays in drafts.";
@@ -1839,8 +1840,9 @@ public class RcsClient {
                 if (!gi.isEmpty()) return RcsAuto.mls(cx,db,th,ln,gi,gi,mg,tx,tk);
                 return RcsAuto.mls(cx,db,th,ln,pe[0],RcsAuto.nums(cx,ln,pe)[0],mg,tx,tk);
             }
-            RcsAuto.Way way = RcsAuto.pick(md,fp,seen,live,tk!=null,many,ur!=null||sj,-1);
+            RcsAuto.Way way = RcsAuto.pick(md,fp,useq(db,th,md,seen),live,tk!=null,many,ur!=null||sj,-1);
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
+            if (way == RcsAuto.Way.WAIT && offer(md,fp,tk)) return MWRN + NOTREADY;
             if (way == RcsAuto.Way.WAIT) return md == Db.RCS ? "This line needs an RCS registration. Nothing sent." : "Waiting for encryption. Nothing sent.";
             String ad = db.addr(th);
             boolean id = !db.loc(th) && ad.matches("[0-9a-f]{32}");
@@ -1853,9 +1855,10 @@ public class RcsClient {
                 np = RcsAuto.nums(cx,ln,pe);
                 if (cp < 0) cp = RcsAuto.capc(db,ln.msis,np,tk);
                 if (many && !db.rgid(th).isEmpty()) cp |= 1;
-                way = RcsAuto.pick(md,fp,db.seen(th),alive(db,th,ln.msis,tk,sp),true,many,ur!=null||sj,cp);
+                way = RcsAuto.pick(md,fp,useq(db,th,md,db.seen(th)),alive(db,th,ln.msis,tk,sp),true,many,ur!=null||sj,cp);
             }
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
+            if (way == RcsAuto.Way.WAIT && offer(md,fp,tk)) return MWRN + NOTREADY;
             if (way == RcsAuto.Way.WAIT) return "Waiting for encryption. Nothing sent.";
             if (way == RcsAuto.Way.ETF) {
                 if (id || many || ur != null || pe.length != 1) return "Legacy encryption supports direct text only. Nothing sent.";
@@ -1914,6 +1917,35 @@ public class RcsClient {
         } finally {
             if (!ok) db.sfin(key,false,-1);
         }
+    }
+
+    /** Messages (fork): the reason shown with the "Send without encryption" button. */
+    static final String NOTREADY = "encryption isn't ready for this chat yet. You can send it as plain RCS, "
+            + "which isn't end-to-end encrypted.";
+
+    /**
+     * Messages (fork): tells pick if the chat counts as having encrypted history. A chat the user let go w/o
+     * MLS (Send without encryption, kept for a day by {@link #mpln}) doesn't, so Automagic picks RCS or SMS.
+     * @param db   the app database
+     * @param th   the thread id
+     * @param md   the resolved mode
+     * @param seen the chat's history flag
+     * @return the flag to hand to {@link RcsAuto#pick}
+     */
+    static boolean useq(Db db, long th, int md, boolean seen) {
+        return seen && !(md == Db.AUTO && pl(db.gv("mp:" + th), 0L) > System.currentTimeMillis());
+    }
+
+    /**
+     * Messages (fork): tells if a chat that waits for encryption may offer to send w/o it. Only Automagic chats
+     * that the user didn't pin to MLS / legacy encryption and that have an RCS registration.
+     * @param md the resolved mode
+     * @param fp the encryption pathway
+     * @param tk the registration token, or null
+     * @return true to offer
+     */
+    static boolean offer(int md, int fp, byte[] tk) {
+        return md == Db.AUTO && !mlock(md, fp) && fp != Db.PETF && tk != null;
     }
 
     /**

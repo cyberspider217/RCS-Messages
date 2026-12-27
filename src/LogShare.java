@@ -166,6 +166,9 @@ final class LogShare {
         return out.toString();
     }
 
+    private static final Pattern PREF = Pattern.compile(
+            "(?i)^(\\s*[A-Za-z0-9_.]*(?:serial|imei|imsi|iccid|meid|msisdn|tok|token|cookie|_ck|prv|pub|chain|inst|secret|key|nonce|android_id|gsf|aid|iid)[A-Za-z0-9_.]*(?::\\S+)?)(\\s+)(\\S.*)$");
+
     /** Drops the time and pid prefix so the block markers can be found; the full line is still written. */
     private static String strip(String ln) {
         int a = ln.indexOf(' ');
@@ -176,6 +179,8 @@ final class LogShare {
 
     /** Redacts one line. */
     private static String line(String ln) {
+        Matcher pf = PREF.matcher(ln);
+        if (pf.matches()) return pf.group(1) + pf.group(2) + "[removed]";
         Matcher h = HDR.matcher(strip(ln));
         if (h.matches()) {
             int c = ln.indexOf(':', ln.length() - strip(ln).length());

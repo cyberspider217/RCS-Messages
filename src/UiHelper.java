@@ -1057,6 +1057,15 @@ final class UiHelper {
             c.translate(x, y);
             c.scale(k4, k4);
             pt.setAntiAlias(true);
+            android.graphics.Path mi = You.on ? Icons.get(Glyphs.key(n)) : null;
+            if (mi != null) {
+                pt.setStyle(Paint.Style.FILL);
+                pt.setColor(color);
+                pt.setAlpha(al * (color >>> 24) / 255);
+                c.drawPath(mi, pt);
+                c.restoreToCount(sv);
+                return;
+            }
             pt.setStrokeWidth(2f);
             pt.setStrokeCap(Paint.Cap.ROUND);
             pt.setStrokeJoin(Paint.Join.ROUND);

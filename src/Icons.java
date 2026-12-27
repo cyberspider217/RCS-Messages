@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+// Copyright (C) 2026 Kururin
+// Icon path data: Material Icons (Round) by Google, https://github.com/google/material-design-icons,
+// Apache License 2.0. See NOTICE.md.
+package dev.oddbyte.jivingjibe;
+
+import android.graphics.Path;
+import android.graphics.RectF;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Messages (fork): Material Icons (Round) for the Material You look, keyed by the UiHelper glyph names.
+ * Paths are on the same 24 by 24 grid as UiHelper's own vector glyphs and are drawn filled.
+ */
+final class Icons {
+    private static final Map<String, String> P = new HashMap<>();
+    private static final Map<String, Path> CACHE = new HashMap<>();
+
+    static {
+        P.put("add-circle", "M12 7c-.55 0-1 .45-1 1v3H8c-.55 0-1 .45-1 1s.45 1 1 1h3v3c0 .55.45 1 1 1s1-.45 1-1v-3h3c.55 0 1-.45 1-1s-.45-1-1-1h-3V8c0-.55-.45-1-1-1zm0-5C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"); // add_circle_outline
+        P.put("archive", "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zm-8.89 11.92L6.5 12H10v-2h4v2h3.5l-5.15 5.15c-.19.19-.51.19-.7 0zM5.12 5l.81-1h12l.94 1H5.12z"); // archive
+        P.put("back", "M19 11H7.83l4.88-4.88c.39-.39.39-1.03 0-1.42-.39-.39-1.02-.39-1.41 0l-6.59 6.59c-.39.39-.39 1.02 0 1.41l6.59 6.59c.39.39 1.02.39 1.41 0 .39-.39.39-1.02 0-1.41L7.83 13H19c.55 0 1-.45 1-1s-.45-1-1-1z"); // arrow_back
+        P.put("call", "M19.23 15.26l-2.54-.29c-.61-.07-1.21.14-1.64.57l-1.84 1.84c-2.83-1.44-5.15-3.75-6.59-6.59l1.85-1.85c.43-.43.64-1.03.57-1.64l-.29-2.52c-.12-1.01-.97-1.77-1.99-1.77H5.03c-1.13 0-2.07.94-2 2.07.53 8.54 7.36 15.36 15.89 15.89 1.13.07 2.07-.87 2.07-2v-1.73c.01-1.01-.75-1.86-1.76-1.98z"); // call
+        P.put("camera", "M20 4h-3.17l-1.24-1.35c-.37-.41-.91-.65-1.47-.65H9.88c-.56 0-1.1.24-1.48.65L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 13c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"); // photo_camera
+        P.put("chat", "M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM7 9h10c.55 0 1 .45 1 1s-.45 1-1 1H7c-.55 0-1-.45-1-1s.45-1 1-1zm6 5H7c-.55 0-1-.45-1-1s.45-1 1-1h6c.55 0 1 .45 1 1s-.45 1-1 1zm4-6H7c-.55 0-1-.45-1-1s.45-1 1-1h10c.55 0 1 .45 1 1s-.45 1-1 1z"); // chat
+        P.put("chevron", "M9.29 6.71c-.39.39-.39 1.02 0 1.41L13.17 12l-3.88 3.88c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0l4.59-4.59c.39-.39.39-1.02 0-1.41L10.7 6.7c-.38-.38-1.02-.38-1.41.01z"); // chevron_right
+        P.put("chevron-down", "M15.88 9.29L12 13.17 8.12 9.29c-.39-.39-1.02-.39-1.41 0-.39.39-.39 1.02 0 1.41l4.59 4.59c.39.39 1.02.39 1.41 0l4.59-4.59c.39-.39.39-1.02 0-1.41-.39-.38-1.03-.39-1.42 0z"); // expand_more
+        P.put("clock", "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm-.22-13h-.06c-.4 0-.72.32-.72.72v4.72c0 .35.18.68.49.86l4.15 2.49c.34.2.78.1.98-.24.21-.34.1-.79-.25-.99l-3.87-2.3V7.72c0-.4-.32-.72-.72-.72z"); // schedule
+        P.put("close", "M18.3 5.71c-.39-.39-1.02-.39-1.41 0L12 10.59 7.11 5.7c-.39-.39-1.02-.39-1.41 0-.39.39-.39 1.02 0 1.41L10.59 12 5.7 16.89c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0L12 13.41l4.89 4.89c.39.39 1.02.39 1.41 0 .39-.39.39-1.02 0-1.41L13.41 12l4.89-4.89c.38-.38.38-1.02 0-1.4z"); // close
+        P.put("cog", "M19.5,12c0-0.23-0.01-0.45-0.03-0.68l1.86-1.41c0.4-0.3,0.51-0.86,0.26-1.3l-1.87-3.23c-0.25-0.44-0.79-0.62-1.25-0.42 l-2.15,0.91c-0.37-0.26-0.76-0.49-1.17-0.68l-0.29-2.31C14.8,2.38,14.37,2,13.87,2h-3.73C9.63,2,9.2,2.38,9.14,2.88L8.85,5.19 c-0.41,0.19-0.8,0.42-1.17,0.68L5.53,4.96c-0.46-0.2-1-0.02-1.25,0.42L2.41,8.62c-0.25,0.44-0.14,0.99,0.26,1.3l1.86,1.41 C4.51,11.55,4.5,11.77,4.5,12s0.01,0.45,0.03,0.68l-1.86,1.41c-0.4,0.3-0.51,0.86-0.26,1.3l1.87,3.23c0.25,0.44,0.79,0.62,1.25,0.42 l2.15-0.91c0.37,0.26,0.76,0.49,1.17,0.68l0.29,2.31C9.2,21.62,9.63,22,10.13,22h3.73c0.5,0,0.93-0.38,0.99-0.88l0.29-2.31 c0.41-0.19,0.8-0.42,1.17-0.68l2.15,0.91c0.46,0.2,1,0.02,1.25-0.42l1.87-3.23c0.25-0.44,0.14-0.99-0.26-1.3l-1.86-1.41 C19.49,12.45,19.5,12.23,19.5,12z M12.04,15.5c-1.93,0-3.5-1.57-3.5-3.5s1.57-3.5,3.5-3.5s3.5,1.57,3.5,3.5S13.97,15.5,12.04,15.5z"); // settings
+        P.put("contact", "M13.17,2H6C4.9,2,4,2.9,4,4v16c0,1.1,0.9,2,2,2h12c1.1,0,2-0.9,2-2V8.83c0-0.53-0.21-1.04-0.59-1.41l-4.83-4.83 C14.21,2.21,13.7,2,13.17,2z M12,10c1.1,0,2,0.9,2,2c0,1.1-0.9,2-2,2s-2-0.9-2-2C10,10.9,10.9,10,12,10z M16,18H8v-0.57 c0-0.81,0.48-1.53,1.22-1.85C10.07,15.21,11.01,15,12,15c0.99,0,1.93,0.21,2.78,0.58C15.52,15.9,16,16.62,16,17.43V18z"); // contact_page
+        P.put("copy", "M15,20H5V7c0-0.55-0.45-1-1-1h0C3.45,6,3,6.45,3,7v13c0,1.1,0.9,2,2,2h10c0.55,0,1-0.45,1-1v0C16,20.45,15.55,20,15,20z M20,16V4c0-1.1-0.9-2-2-2H9C7.9,2,7,2.9,7,4v12c0,1.1,0.9,2,2,2h9C19.1,18,20,17.1,20,16z M18,16H9V4h9V16z"); // content_copy
+        P.put("delete", "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v10zM18 4h-2.5l-.71-.71c-.18-.18-.44-.29-.7-.29H9.91c-.26 0-.52.11-.7.29L8.5 4H6c-.55 0-1 .45-1 1s.45 1 1 1h12c.55 0 1-.45 1-1s-.45-1-1-1z"); // delete
+        P.put("done", "M9 16.17L5.53 12.7c-.39-.39-1.02-.39-1.41 0-.39.39-.39 1.02 0 1.41l4.18 4.18c.39.39 1.02.39 1.41 0L20.29 7.71c.39-.39.39-1.02 0-1.41-.39-.39-1.02-.39-1.41 0L9 16.17z"); // check
+        P.put("down", "M11 5v11.17l-4.88-4.88c-.39-.39-1.03-.39-1.42 0-.39.39-.39 1.02 0 1.41l6.59 6.59c.39.39 1.02.39 1.41 0l6.59-6.59c.39-.39.39-1.02 0-1.41-.39-.39-1.02-.39-1.41 0L13 16.17V5c0-.55-.45-1-1-1s-1 .45-1 1z"); // arrow_downward
+        P.put("emoji", "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm4.41-6.11c-.35-.22-.82-.11-1.03.24-.74 1.17-2 1.87-3.38 1.87s-2.64-.7-3.38-1.88c-.22-.35-.68-.46-1.03-.24-.35.22-.46.68-.24 1.03C8.37 16.54 10.1 17.5 12 17.5s3.63-.97 4.65-2.58c.22-.35.11-.81-.24-1.03z M14 9.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0z M7 9.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0z"); // sentiment_satisfied_alt
+        P.put("file", "M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8.83c0-.53-.21-1.04-.59-1.41l-4.83-4.83c-.37-.38-.88-.59-1.41-.59H6zm7 6V3.5L18.5 9H14c-.55 0-1-.45-1-1z"); // insert_drive_file
+        P.put("image", "M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.9 13.98l2.1 2.53 3.1-3.99c.2-.26.6-.26.8.01l3.51 4.68c.25.33.01.8-.4.8H6.02c-.42 0-.65-.48-.39-.81L8.12 14c.19-.26.57-.27.78-.02z"); // image
+        P.put("lock", "M0 0h24v24H0V0z M0 0h24v24H0V0z M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM9 8V6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9z"); // lock
+        P.put("mic", "M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"); // mic
+        P.put("more", "M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"); // more_vert
+        P.put("pause", "M8 19c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2s-2 .9-2 2v10c0 1.1.9 2 2 2zm6-12v10c0 1.1.9 2 2 2s2-.9 2-2V7c0-1.1-.9-2-2-2s-2 .9-2 2z"); // pause
+        P.put("person", "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v1c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-1c0-2.66-5.33-4-8-4z"); // person
+        P.put("pin", "M19,12.87c0-0.47-0.34-0.85-0.8-0.98C16.93,11.54,16,10.38,16,9V4l1,0 c0.55,0,1-0.45,1-1c0-0.55-0.45-1-1-1H7C6.45,2,6,2.45,6,3c0,0.55,0.45,1,1,1l1,0v5c0,1.38-0.93,2.54-2.2,2.89 C5.34,12.02,5,12.4,5,12.87V13c0,0.55,0.45,1,1,1h4.98L11,21c0,0.55,0.45,1,1,1c0.55,0,1-0.45,1-1l-0.02-7H18c0.55,0,1-0.45,1-1 V12.87z"); // push_pin
+        P.put("plus", "M18 13h-5v5c0 .55-.45 1-1 1s-1-.45-1-1v-5H6c-.55 0-1-.45-1-1s.45-1 1-1h5V6c0-.55.45-1 1-1s1 .45 1 1v5h5c.55 0 1 .45 1 1s-.45 1-1 1z"); // add
+        P.put("read", "M17.3 6.3c-.39-.39-1.02-.39-1.41 0l-5.64 5.64 1.41 1.41L17.3 7.7c.38-.38.38-1.02 0-1.4zm4.24-.01l-9.88 9.88-3.48-3.47c-.39-.39-1.02-.39-1.41 0-.39.39-.39 1.02 0 1.41l4.18 4.18c.39.39 1.02.39 1.41 0L22.95 7.71c.39-.39.39-1.02 0-1.41h-.01c-.38-.4-1.01-.4-1.4-.01zM1.12 14.12L5.3 18.3c.39.39 1.02.39 1.41 0l.7-.7-4.88-4.9c-.39-.39-1.02-.39-1.41 0-.39.39-.39 1.03 0 1.42z"); // done_all
+        P.put("reply", "M10 9V7.41c0-.89-1.08-1.34-1.71-.71L3.7 11.29c-.39.39-.39 1.02 0 1.41l4.59 4.59c.63.63 1.71.19 1.71-.7V14.9c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z"); // reply
+        P.put("search", "M15.5 14h-.79l-.28-.27c1.2-1.4 1.82-3.31 1.48-5.34-.47-2.78-2.79-5-5.59-5.34-4.23-.52-7.79 3.04-7.27 7.27.34 2.8 2.56 5.12 5.34 5.59 2.03.34 3.94-.28 5.34-1.48l.27.28v.79l4.25 4.25c.41.41 1.08.41 1.49 0 .41-.41.41-1.08 0-1.49L15.5 14zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"); // search
+        P.put("send", "M3.4 20.4l17.45-7.48c.81-.35.81-1.49 0-1.84L3.4 3.6c-.66-.29-1.39.2-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"); // send
+        P.put("sent", "M9 16.2l-3.5-3.5c-.39-.39-1.01-.39-1.4 0-.39.39-.39 1.01 0 1.4l4.19 4.19c.39.39 1.02.39 1.41 0L20.3 7.7c.39-.39.39-1.01 0-1.4-.39-.39-1.01-.39-1.4 0L9 16.2z"); // done
+        P.put("star", "m12 17.27 4.15 2.51c.76.46 1.69-.22 1.49-1.08l-1.1-4.72 3.67-3.18c.67-.58.31-1.68-.57-1.75l-4.83-.41-1.89-4.46c-.34-.81-1.5-.81-1.84 0L9.19 8.63l-4.83.41c-.88.07-1.24 1.17-.57 1.75l3.67 3.18-1.1 4.72c-.2.86.73 1.54 1.49 1.08l4.15-2.5z"); // star
+        P.put("sticker", "M19,3H4.99C3.89,3,3,3.9,3,5l0.01,14c0,1.1,0.89,2,1.99,2h10l6-6V5C21,3.9,20.1,3,19,3z M8,8h8c0.55,0,1,0.45,1,1v0 c0,0.55-0.45,1-1,1H8c-0.55,0-1-0.45-1-1v0C7,8.45,7.45,8,8,8z M11,14H8c-0.55,0-1-0.45-1-1v0c0-0.55,0.45-1,1-1h3 c0.55,0,1,0.45,1,1v0C12,13.55,11.55,14,11,14z M14,19.5V15c0-0.55,0.45-1,1-1h4.5L14,19.5z"); // sticky_note_2
+        P.put("stop", "M8 6h8c1.1 0 2 .9 2 2v8c0 1.1-.9 2-2 2H8c-1.1 0-2-.9-2-2V8c0-1.1.9-2 2-2z"); // stop
+        P.put("up", "M13 19V7.83l4.88 4.88c.39.39 1.03.39 1.42 0 .39-.39.39-1.02 0-1.41l-6.59-6.59c-.39-.39-1.02-.39-1.41 0l-6.6 6.58c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0L11 7.83V19c0 .55.45 1 1 1s1-.45 1-1z"); // arrow_upward
+    }
+
+    private Icons() {
+    }
+
+    /**
+     * Gives the Material path for a glyph.
+     * @param name the stored glyph name
+     * @return the path in 24 grid units, or null when there is no Material icon for it
+     */
+    static synchronized Path get(String name) {
+        Path p = CACHE.get(name);
+        if (p != null) return p;
+        String d = P.get(name);
+        if (d == null) return null;
+        p = parse(d);
+        CACHE.put(name, p);
+        return p;
+    }
+
+    // ---------------------------------------------------------------- a small SVG path parser
+
+    private static int at;
+    private static String s;
+
+    private static Path parse(String d) {
+        s = d;
+        at = 0;
+        Path p = new Path();
+        p.setFillType(Path.FillType.WINDING);
+        float x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0;
+        char cmd = 0, prev = 0;
+        while (true) {
+            skip();
+            if (at >= s.length()) break;
+            char c = s.charAt(at);
+            if (Character.isLetter(c)) {
+                cmd = c;
+                at++;
+            } else if (cmd == 'M') {
+                cmd = 'L';
+            } else if (cmd == 'm') {
+                cmd = 'l';
+            }
+            boolean rel = Character.isLowerCase(cmd);
+            float ox = rel ? x : 0, oy = rel ? y : 0;
+            switch (Character.toUpperCase(cmd)) {
+                case 'M':
+                    x = ox + num();
+                    y = oy + num();
+                    p.moveTo(x, y);
+                    sx = x;
+                    sy = y;
+                    break;
+                case 'L':
+                    x = ox + num();
+                    y = oy + num();
+                    p.lineTo(x, y);
+                    break;
+                case 'H':
+                    x = ox + num();
+                    p.lineTo(x, y);
+                    break;
+                case 'V':
+                    y = (rel ? y : 0) + num();
+                    p.lineTo(x, y);
+                    break;
+                case 'C': {
+                    float x1 = ox + num(), y1 = oy + num(), x2 = ox + num(), y2 = oy + num();
+                    x = ox + num();
+                    y = oy + num();
+                    p.cubicTo(x1, y1, x2, y2, x, y);
+                    cx = x2;
+                    cy = y2;
+                    break;
+                }
+                case 'S': {
+                    boolean cu = "CcSs".indexOf(prev) >= 0;
+                    float x1 = cu ? 2 * x - cx : x, y1 = cu ? 2 * y - cy : y;
+                    float x2 = ox + num(), y2 = oy + num();
+                    x = ox + num();
+                    y = oy + num();
+                    p.cubicTo(x1, y1, x2, y2, x, y);
+                    cx = x2;
+                    cy = y2;
+                    break;
+                }
+                case 'Q': {
+                    float x1 = ox + num(), y1 = oy + num();
+                    x = ox + num();
+                    y = oy + num();
+                    p.quadTo(x1, y1, x, y);
+                    cx = x1;
+                    cy = y1;
+                    break;
+                }
+                case 'T': {
+                    boolean qu = "QqTt".indexOf(prev) >= 0;
+                    float x1 = qu ? 2 * x - cx : x, y1 = qu ? 2 * y - cy : y;
+                    x = ox + num();
+                    y = oy + num();
+                    p.quadTo(x1, y1, x, y);
+                    cx = x1;
+                    cy = y1;
+                    break;
+                }
+                case 'A': {
+                    float rx = num(), ry = num(), rot = num();
+                    boolean large = flag(), sweep = flag();
+                    float nx = ox + num(), ny = oy + num();
+                    arc(p, x, y, nx, ny, rx, ry, rot, large, sweep);
+                    x = nx;
+                    y = ny;
+                    break;
+                }
+                case 'Z':
+                    p.close();
+                    x = sx;
+                    y = sy;
+                    break;
+                default:
+                    throw new IllegalArgumentException("bad path command " + cmd);
+            }
+            prev = cmd;
+        }
+        return p;
+    }
+
+    private static void skip() {
+        while (at < s.length() && (s.charAt(at) == ' ' || s.charAt(at) == ',' || s.charAt(at) == '\n')) at++;
+    }
+
+    private static boolean flag() {
+        skip();
+        return s.charAt(at++) == '1';
+    }
+
+    private static float num() {
+        skip();
+        int st = at;
+        if (at < s.length() && (s.charAt(at) == '-' || s.charAt(at) == '+')) at++;
+        boolean dot = false, exp = false;
+        while (at < s.length()) {
+            char c = s.charAt(at);
+            if (Character.isDigit(c)) {
+                at++;
+            } else if (c == '.' && !dot && !exp) {
+                dot = true;
+                at++;
+            } else if ((c == 'e' || c == 'E') && !exp) {
+                exp = true;
+                at++;
+                if (at < s.length() && (s.charAt(at) == '-' || s.charAt(at) == '+')) at++;
+            } else {
+                break;
+            }
+        }
+        return Float.parseFloat(s.substring(st, at));
+    }
+
+    /** SVG elliptical arc to cubic beziers (endpoint to center form, per the SVG spec, F.6.5). */
+    private static void arc(Path p, float x0, float y0, float x, float y, float rx, float ry, float rot,
+            boolean large, boolean sweep) {
+        if (rx == 0 || ry == 0) {
+            p.lineTo(x, y);
+            return;
+        }
+        double phi = Math.toRadians(rot), cs = Math.cos(phi), sn = Math.sin(phi);
+        double dx = (x0 - x) / 2.0, dy = (y0 - y) / 2.0;
+        double x1 = cs * dx + sn * dy, y1 = -sn * dx + cs * dy;
+        double arx = Math.abs(rx), ary = Math.abs(ry);
+        double lam = x1 * x1 / (arx * arx) + y1 * y1 / (ary * ary);
+        if (lam > 1) {
+            arx *= Math.sqrt(lam);
+            ary *= Math.sqrt(lam);
+        }
+        double num = arx * arx * ary * ary - arx * arx * y1 * y1 - ary * ary * x1 * x1;
+        double den = arx * arx * y1 * y1 + ary * ary * x1 * x1;
+        double co = Math.sqrt(Math.max(0, num / den)) * (large == sweep ? -1 : 1);
+        double cxp = co * arx * y1 / ary, cyp = -co * ary * x1 / arx;
+        double ccx = cs * cxp - sn * cyp + (x0 + x) / 2.0, ccy = sn * cxp + cs * cyp + (y0 + y) / 2.0;
+        double th1 = ang(1, 0, (x1 - cxp) / arx, (y1 - cyp) / ary);
+        double dth = ang((x1 - cxp) / arx, (y1 - cyp) / ary, (-x1 - cxp) / arx, (-y1 - cyp) / ary);
+        if (!sweep && dth > 0) dth -= 2 * Math.PI;
+        else if (sweep && dth < 0) dth += 2 * Math.PI;
+        int segs = (int) Math.ceil(Math.abs(dth) / (Math.PI / 2));
+        double step = dth / segs, t = 4.0 / 3.0 * Math.tan(step / 4);
+        double a = th1;
+        for (int k = 0; k < segs; k++) {
+            double c1 = Math.cos(a), s1 = Math.sin(a), c2 = Math.cos(a + step), s2 = Math.sin(a + step);
+            double ex1 = c1 - t * s1, ey1 = s1 + t * c1, ex2 = c2 + t * s2, ey2 = s2 - t * c2;
+            p.cubicTo(px(ex1, ey1, arx, ary, cs, sn, ccx), py(ex1, ey1, arx, ary, cs, sn, ccy),
+                    px(ex2, ey2, arx, ary, cs, sn, ccx), py(ex2, ey2, arx, ary, cs, sn, ccy),
+                    px(c2, s2, arx, ary, cs, sn, ccx), py(c2, s2, arx, ary, cs, sn, ccy));
+            a += step;
+        }
+    }
+
+    private static float px(double ux, double uy, double rx, double ry, double cs, double sn, double c) {
+        return (float) (cs * rx * ux - sn * ry * uy + c);
+    }
+
+    private static float py(double ux, double uy, double rx, double ry, double cs, double sn, double c) {
+        return (float) (sn * rx * ux + cs * ry * uy + c);
+    }
+
+    private static double ang(double ux, double uy, double vx, double vy) {
+        double a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+        return a;
+    }
+}

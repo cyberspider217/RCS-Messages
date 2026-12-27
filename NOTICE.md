@@ -18,4 +18,8 @@ Messages (app ID `app.kururin.messages`) is a fork of
 
 ## Apache-2.0 material in this fork
 
-(none yet)
+- `src/Icons.java`: icon path data from Material Icons (Round), Copyright Google LLC,
+  https://github.com/google/material-design-icons, Apache License 2.0
+  (https://www.apache.org/licenses/LICENSE-2.0). The surrounding code is GPL-3.0-or-later.
+- Sizes, spacing and color roles of the Material You look follow GrapheneOS Messaging
+  (https://github.com/GrapheneOS/Messaging, Apache-2.0); no code or assets are copied from it.
