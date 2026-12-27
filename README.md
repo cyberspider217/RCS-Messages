@@ -64,7 +64,10 @@ Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) b
 
 First, set ANDROID_HOME and ANDROID_NDK. Then, run:
 
+```
 ./build.sh
+```
+
 Droidbard
 DroidGuard is required by Jibe to register. In Messages, DG runs inside oddbyte's droidbard project, which you can find here: https://oddbyte.dev/git/oddbyte/droidbard.git
 
