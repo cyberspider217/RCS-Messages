@@ -813,7 +813,12 @@ public final class Main extends Activity implements Chat.Host {
             return in;
         });
         You.ime(fr);
-        if (vw != was) You.enter(content, v != INBOX && was == INBOX || v == CHAT && was != CHAT);
+        You.frame(content);
+        boolean fwd = v != INBOX && was == INBOX || v == CHAT && was != CHAT || v == SETTINGS && was == SETTINGS && !spg.isEmpty();
+        if (vw != was || v == SETTINGS) {
+            You.leave(this, fr, fwd);
+            You.enter(content, fwd);
+        }
         setContentView(fr);
         backs();
     }
@@ -825,7 +830,8 @@ public final class Main extends Activity implements Chat.Host {
         if (bkc != null) d.unregisterOnBackInvokedCallback(bkc);
         bkc = null;
         if (root()) return;
-        bkc = this::back;
+        bkc = You.back(this, this::back);
+        if (bkc == null) bkc = this::back;
         d.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, bkc);
     }
 
@@ -1551,7 +1557,6 @@ public final class Main extends Activity implements Chat.Host {
             UiHelper.Press mb = UiHelper.iconButton(this, "more", "More", 0, UiHelper.TEXT, null);
             mb.setOnClickListener(vw -> {
                 LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
-                m.put("Mark all read", () -> lact("marking all chats read", () -> db.readAll()));
                 if (You.on) {
                     m.put("Archived", () -> {
                         arcv = true;
@@ -1563,6 +1568,7 @@ public final class Main extends Activity implements Chat.Host {
                     });
                     m.put("Settings", this::settings);
                 }
+                m.put("Mark all read", () -> lact("marking all chats read", () -> db.readAll()));
                 popm(mb, m);
             });
             View sb = UiHelper.iconButton(this, "search", "Search", 0, UiHelper.TEXT, () -> {
@@ -1617,6 +1623,8 @@ public final class Main extends Activity implements Chat.Host {
         ap.setMargins(0, 0, 16 * u, 16 * u);
         fab = srch || arcv || trcv ? null : add;
         if (fab != null) fr.addView(fab, ap);
+        ycard = You.on && fab != null ? You.empty(this, nc) : null;
+        if (ycard != null) fr.addView(ycard);
         cl.addView(fr, new LinearLayout.LayoutParams(-1, 0, 1f));
         show(INBOX, cl);
         if (lst != null) fill(box, lst, lerr, lfs);
@@ -2344,7 +2352,16 @@ public final class Main extends Activity implements Chat.Host {
                 : f == null && tot == 0 && lok ? "Texts and RCS chats on this phone show here."
                 : srch && all > 0 && n == 0 && !q.isEmpty() ? "No chat matches \"" + ft.trim() + "\"." : "");
         none.setVisibility(none.length() > 0 ? View.VISIBLE : View.GONE);
+        if (ycard != null) {
+            boolean em = !arcv && !trcv && !srch && f == null && tot == 0 && lok && pks.isEmpty();
+            ycard.setVisibility(em ? View.VISIBLE : View.GONE);
+            if (em) none.setVisibility(View.GONE);
+            if (fab != null && pks.isEmpty()) fab.setVisibility(em ? View.GONE : View.VISIBLE);
+        }
     }
+
+    /** Messages (fork): the GrapheneOS-style empty chat list card, or null. */
+    private View ycard;
 
     /** Draws the folder tabs w/ their unread counts. */
     private void tset() {
@@ -2492,7 +2509,7 @@ public final class Main extends Activity implements Chat.Host {
         side(bd, f, 4);
         if (You.on) {
             tol.setVisibility(View.GONE);
-            f.setHint("To: name or number");
+            f.setHint("To:  Type name or phone number");
         }
         toErr = UiHelper.text(this, "", UiHelper.ERROR, false);
         toErr.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -2506,7 +2523,21 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(You.on ? -1 : -2, -2);
         gp.topMargin = 16 * u;
         if (!You.on) gp.setMarginStart(16 * u);
+        if (You.on) {
+            gp.topMargin = You.dp(this, 12);
+            gp.setMarginStart(You.dp(this, 16));
+            gp.setMarginEnd(You.dp(this, 16));
+            go.setMinHeight(You.dp(this, 44));
+            go.setPadding(0, 0, 0, 0);
+        }
         bd.addView(go, gp);
+        if (You.on) {
+            TextView hl = UiHelper.text(this, "Enter a contact name or phone number to start a new message", UiHelper.DIM, false);
+            UiHelper.size(hl, 14);
+            hl.setGravity(Gravity.CENTER);
+            hl.setPadding(32 * u, 24 * u, 32 * u, 8 * u);
+            bd.addView(hl, new LinearLayout.LayoutParams(-1, -2));
+        }
         bd.addView(UiHelper.header(this, "Suggestions"));
         LinearLayout sg = UiHelper.column(this);
         side(bd, sg, 0);
@@ -2549,6 +2580,7 @@ public final class Main extends Activity implements Chat.Host {
             }
         });
         cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
+        You.small = true;
         show(NEW, cl);
         sugq(sg, pk, "");
         f.requestFocus();
@@ -2899,6 +2931,11 @@ public final class Main extends Activity implements Chat.Host {
             return UiHelper.row(this, title, "Phone access required: " + ex.getMessage(), null, null);
         }
         if (ls == null || ls.isEmpty()) return UiHelper.row(this, title, "No active SIM", null, null);
+        if (You.on && kind == NEW && ls.size() == 1) {
+            View no = new View(this);
+            no.setVisibility(View.GONE);
+            return no;
+        }
         int cur = kind == CHAT ? db.sbi(th) : kind == NEW ? nsub : Tel.dsub(this);
         ArrayList<Integer> ids = new ArrayList<>();
         ArrayList<String> nms = new ArrayList<>();
@@ -2974,9 +3011,11 @@ public final class Main extends Activity implements Chat.Host {
         rw.setContentDescription(t + ". " + sub);
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.line(this, t, UiHelper.TEXT, false));
-        cl.addView(UiHelper.line(this, sub, UiHelper.DIM, false));
+        TextView st = UiHelper.line(this, sub, UiHelper.DIM, false);
+        if (You.on) UiHelper.size(st, 14);
+        cl.addView(st);
         rw.addView(cl, new LinearLayout.LayoutParams(0, -2, 1f));
-        rw.addView(chev());
+        if (!You.on) rw.addView(chev());
         return rw;
     }
 

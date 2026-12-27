@@ -25,7 +25,7 @@ final class You {
     /** True while the Material You theme is loaded. */
     static boolean on;
     /** Material 3 roles that UiHelper has no slot for. */
-    static int SURF, SURF_LOW, SURF_HIGH, SURF_TOP, PRI_C, ON_PRI_C, SEC_C, ON_SEC_C, ON_PRI, OUT_V;
+    static int SURF, SURF_LOW, SURF_HIGH, SURF_TOP, PRI_C, ON_PRI_C, SEC_C, ON_SEC_C, ON_PRI, OUT_V, SURF_LOWEST;
     private static Context app;
 
     private You() {
@@ -59,6 +59,7 @@ final class You {
             surfHigh = mix(surfHigh, 0xff000000, .35f);
             surfTop = mix(surfTop, 0xff000000, .3f);
         }
+        SURF_LOWEST = black ? 0xff000000 : dk ? mix(surf, 0xff000000, .35f) : 0xffffffff;
         SURF = surf;
         SURF_LOW = surfLow;
         SURF_HIGH = surfHigh;
@@ -525,7 +526,7 @@ final class You {
     /** Material 3 switch, drawn into the 44 square the kit measures. */
     static void toggle(Canvas c, android.view.View v, boolean on, float pos, Paint pt) {
         Context cx = v.getContext();
-        float w = dp(cx, 46), h = dp(cx, 28);
+        float w = dp(cx, 52), h = dp(cx, 32);
         float x = (v.getWidth() - w) / 2f, y = (v.getHeight() - h) / 2f, mid = v.getHeight() / 2f;
         pt.setAntiAlias(true);
         pt.setStyle(Paint.Style.FILL);
@@ -539,9 +540,22 @@ final class You {
             pt.setStyle(Paint.Style.FILL);
         }
         float r = dp(cx, 8) + pos * dp(cx, 4);
-        float l = x + h / 2f, rr = x + w - h / 2f;
+        float l = x + h / 2f, rr = x + w - h / 2f, kx = l + pos * (rr - l);
         pt.setColor(on ? ON_PRI : UiHelper.BORDER);
-        c.drawCircle(l + pos * (rr - l), mid, r, pt);
+        c.drawCircle(kx, mid, r, pt);
+        if (pos > .6f && false) {
+            android.graphics.Path ck = Icons.get("done");
+            if (ck != null) {
+                int sv = c.save();
+                float s = dp(cx, 16) / 24f;
+                c.translate(kx - dp(cx, 8), mid - dp(cx, 8));
+                c.scale(s, s);
+                pt.setColor(UiHelper.PRIMARY);
+                pt.setAlpha(Math.round(255 * (pos - .6f) / .4f));
+                c.drawPath(ck, pt);
+                c.restoreToCount(sv);
+            }
+        }
     }
 
     /**
@@ -753,10 +767,99 @@ final class You {
      */
     static void enter(android.view.View v, boolean forward) {
         if (!on) return;
-        float dx = dp(v.getContext(), 48) * (forward ? 1 : -1);
+        float dx = dp(v.getContext(), 96) * (forward ? 1 : -1);
         v.setAlpha(0f);
         v.setTranslationX(dx);
-        v.animate().alpha(1f).translationX(0f).setDuration(280).setInterpolator(DECEL).start();
+        v.animate().alpha(1f).translationX(0f).setStartDelay(60).setDuration(300).setInterpolator(DECEL).start();
+    }
+
+    /**
+     * Keeps a picture of the screen that is leaving and slides it out under the new one (Material shared
+     * axis X, like GrapheneOS Messaging's screen changes).
+     * @param ac      the activity, before setContentView
+     * @param fr      the new root frame
+     * @param forward true when going deeper
+     */
+    static void leave(Activity ac, android.widget.FrameLayout fr, boolean forward) {
+        if (!on) return;
+        android.view.ViewGroup ct = ac.findViewById(android.R.id.content);
+        if (ct == null || ct.getChildCount() == 0) return;
+        android.view.View old = ct.getChildAt(0);
+        if (old.getWidth() == 0 || old.getHeight() == 0) return;
+        android.graphics.Bitmap bm;
+        try {
+            bm = android.graphics.Bitmap.createBitmap(old.getWidth(), old.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        } catch (OutOfMemoryError e) {
+            return;
+        }
+        old.draw(new Canvas(bm));
+        android.widget.ImageView iv = new android.widget.ImageView(ac);
+        iv.setImageBitmap(bm);
+        iv.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        fr.addView(iv, 0, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        float dx = dp(ac, 96) * (forward ? -1 : 1);
+        iv.animate().alpha(0f).translationX(dx).setDuration(200).setInterpolator(STD)
+                .withEndAction(() -> {
+                    fr.removeView(iv);
+                    bm.recycle();
+                }).start();
+    }
+
+    /**
+     * Predictive back: while the back gesture runs, the screen shrinks toward the edge it's dragged from,
+     * like the system back preview; letting go goes back, cancelling springs back.
+     * @param ac   the activity
+     * @param back the back action
+     * @return the callback to register, or null below Android 14
+     */
+    static android.window.OnBackInvokedCallback back(Activity ac, Runnable back) {
+        if (!on || Build.VERSION.SDK_INT < 34) return null;
+        return new android.window.OnBackAnimationCallback() {
+            private android.view.View page() {
+                android.view.ViewGroup ct = ac.findViewById(android.R.id.content);
+                return ct == null || ct.getChildCount() == 0 ? null : ct.getChildAt(0);
+            }
+
+            @Override
+            public void onBackStarted(android.window.BackEvent e) {
+                android.view.View p = page();
+                if (p != null) {
+                    p.setPivotY(p.getHeight() / 2f);
+                    p.setPivotX(e.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT ? p.getWidth() : 0);
+                    p.setClipToOutline(true);
+                    p.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                        @Override
+                        public void getOutline(android.view.View w, android.graphics.Outline o) {
+                            o.setRoundRect(0, 0, w.getWidth(), w.getHeight(), dp(ac, 32) * (1 - w.getScaleX()) / .1f);
+                        }
+                    });
+                }
+            }
+
+            @Override
+            public void onBackProgressed(android.window.BackEvent e) {
+                android.view.View p = page();
+                if (p == null) return;
+                float f = STD.getInterpolation(e.getProgress());
+                float sc = 1f - .1f * f;
+                p.setScaleX(sc);
+                p.setScaleY(sc);
+                p.setTranslationX(dp(ac, 24) * f * (e.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT ? 1 : -1));
+                p.invalidateOutline();
+            }
+
+            @Override
+            public void onBackCancelled() {
+                android.view.View p = page();
+                if (p != null) p.animate().scaleX(1f).scaleY(1f).translationX(0f).setDuration(150).setInterpolator(STD)
+                        .withEndAction(() -> p.setClipToOutline(false)).start();
+            }
+
+            @Override
+            public void onBackInvoked() {
+                back.run();
+            }
+        };
     }
 
     /**
@@ -860,8 +963,9 @@ final class You {
      */
     static android.widget.LinearLayout cards(android.widget.LinearLayout bd) {
         if (!on) return bd;
+        flat = true;
         Context cx = bd.getContext();
-        bd.setPadding(dp(cx, 16), dp(cx, 8), dp(cx, 16), dp(cx, 24));
+        bd.setPadding(0, 0, 0, dp(cx, 24));
         bd.setClipToPadding(false);
         Runnable redo = () -> restyle(bd);
         bd.setOnHierarchyChangeListener(new android.view.ViewGroup.OnHierarchyChangeListener() {
@@ -910,6 +1014,55 @@ final class You {
         return v instanceof android.widget.TextView && v.isAccessibilityHeading();
     }
 
+    /** True while the page being built is a flat settings-style page (see {@link #cards}). */
+    static boolean flat;
+    /** Set by a flat page that keeps the small title in its top bar (e.g. Start new conversation). */
+    static boolean small;
+
+    /**
+     * Finishes a screen before it shows: a flat settings page gets the surface background w/o the sheet and a
+     * large title under the back arrow, like GrapheneOS Messaging's settings.
+     * @param content the screen content
+     */
+    static void frame(android.view.View content) {
+        boolean fl = flat, sm = small;
+        flat = false;
+        small = false;
+        content.setTag(FLAT_TAG, fl ? Boolean.TRUE : null);
+        if (!on || !fl || sm || !(content instanceof android.widget.LinearLayout)) return;
+        android.widget.LinearLayout cl = (android.widget.LinearLayout) content;
+        if (cl.getChildCount() == 0 || !(cl.getChildAt(0) instanceof android.widget.LinearLayout)) return;
+        android.widget.LinearLayout br = (android.widget.LinearLayout) cl.getChildAt(0);
+        android.widget.TextView tt = null;
+        for (int k = 0; k < br.getChildCount(); k++) {
+            if (br.getChildAt(k) instanceof android.widget.TextView && !(br.getChildAt(k) instanceof UiHelper.Press)) {
+                tt = (android.widget.TextView) br.getChildAt(k);
+            }
+        }
+        if (tt == null || tt.getText().length() == 0 || br.getChildCount() < 2) return;
+        Context cx = cl.getContext();
+        android.widget.TextView big = UiHelper.line(cx, tt.getText(), UiHelper.TEXT, false);
+        size(big, 28);
+        big.setAccessibilityHeading(true);
+        big.setPadding(dp(cx, 16), dp(cx, 12), dp(cx, 16), dp(cx, 20));
+        tt.setVisibility(android.view.View.INVISIBLE);
+        tt.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        android.view.View sc = cl.getChildAt(1);
+        if (sc instanceof android.widget.ScrollView && ((android.widget.ScrollView) sc).getChildCount() > 0
+                && ((android.widget.ScrollView) sc).getChildAt(0) instanceof android.widget.LinearLayout) {
+            ((android.widget.LinearLayout) ((android.widget.ScrollView) sc).getChildAt(0)).addView(big, 0);
+        } else {
+            cl.addView(big, 1);
+        }
+    }
+
+    /** Tells if a screen is a flat settings page. */
+    static boolean flat(android.view.View content) {
+        return on && content != null && content.getTag(FLAT_TAG) != null;
+    }
+
+    private static final int FLAT_TAG = 0x7f0f0013;
+
     private static void restyle(android.widget.LinearLayout bd) {
         Context cx = bd.getContext();
         int n = bd.getChildCount();
@@ -921,7 +1074,15 @@ final class You {
             android.view.ViewGroup.MarginLayoutParams lp = (android.view.ViewGroup.MarginLayoutParams) lp0;
             if (heading(v)) {
                 android.widget.TextView t = (android.widget.TextView) v;
-                t.setPadding(dp(cx, 16), dp(cx, 16), dp(cx, 16), dp(cx, 8));
+                t.setPadding(dp(cx, 16), dp(cx, 24), dp(cx, 16), dp(cx, 8));
+                if (k > 0 && t.getTag(CARD_TAG) == null) {
+                    t.setTag(CARD_TAG, Boolean.TRUE);
+                    android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(
+                            new Drawable[]{new android.graphics.drawable.ColorDrawable(OUT_V)});
+                    ld.setLayerGravity(0, android.view.Gravity.TOP | android.view.Gravity.FILL_HORIZONTAL);
+                    ld.setLayerHeight(0, Math.max(1, dp(cx, 1)));
+                    t.setBackground(ld);
+                }
                 continue;
             }
             if (v instanceof android.view.ViewGroup && ((android.view.ViewGroup) v).getChildCount() == 0) {
@@ -960,22 +1121,24 @@ final class You {
             android.view.View pv = near(bd, k, -1), nv = near(bd, k, 1);
             boolean first = pv == null || !rowish(pv);
             boolean last = nv == null || !rowish(nv);
-            float t = first ? big : small, b = last ? big : small;
-            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-            g.setColor(black ? SURF_HIGH : SURF);
-            g.setCornerRadii(new float[]{t, t, t, t, b, b, b, b});
             boolean tap = v.isClickable() || v.hasOnClickListeners();
             Drawable old = v.getBackground();
+            if (v instanceof android.widget.EditText) {
+                v.setBackground(round(cx, black ? SURF_HIGH : SURF_LOWEST, 16));
+                v.setPadding(dp(cx, 16), dp(cx, 16), dp(cx, 16), dp(cx, 16));
+                lp.leftMargin = dp(cx, 16);
+                lp.rightMargin = dp(cx, 16);
+                lp.topMargin = first ? (pv == null ? dp(cx, 8) : dp(cx, 8)) : dp(cx, 4);
+                v.setLayoutParams(lp);
+                continue;
+            }
             if (old == null || v.getTag(CARD_TAG) != null) {
-                v.setBackground(tap ? ripple(g, null) : g);
+                v.setBackground(tap ? ripple(null, new android.graphics.drawable.ColorDrawable(0xffffffff)) : null);
                 v.setTag(CARD_TAG, Boolean.TRUE);
             }
             if (v.getMinimumHeight() < dp(cx, 56)) v.setMinimumHeight(dp(cx, 56));
-            if (v instanceof android.widget.EditText) {
-                v.setBackground(g);
-                v.setPadding(dp(cx, 20), dp(cx, 16), dp(cx, 20), dp(cx, 16));
-            }
-            lp.topMargin = first ? (pv == null ? 0 : dp(cx, 8)) : dp(cx, 2);
+            v.setPadding(dp(cx, 16), v.getPaddingTop(), dp(cx, 16), v.getPaddingBottom());
+            lp.topMargin = 0;
             lp.bottomMargin = 0;
             lp.leftMargin = 0;
             lp.rightMargin = 0;
@@ -984,6 +1147,34 @@ final class You {
     }
 
     // ---------------------------------------------------------------- chat list
+
+    /**
+     * The empty chat list, like GrapheneOS Messaging: a rounded card w/ a line of text and a Start chat button.
+     * @param cx any context
+     * @param go the Start chat action
+     * @return the card, centered in its frame, hidden at first
+     */
+    static android.view.View empty(Context cx, Runnable go) {
+        android.widget.LinearLayout cd = UiHelper.column(cx);
+        cd.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        cd.setBackground(round(cx, SURF_HIGH, 28));
+        cd.setPadding(dp(cx, 24), dp(cx, 28), dp(cx, 24), dp(cx, 24));
+        android.widget.TextView tx = UiHelper.text(cx, "Once you start a new conversation, you'll see it listed here",
+                UiHelper.DIM, false);
+        size(tx, 16);
+        tx.setGravity(android.view.Gravity.CENTER);
+        cd.addView(tx, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        UiHelper.Press b = efab(cx, "Start chat", "chat", go);
+        android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+        bp.topMargin = dp(cx, 20);
+        cd.addView(b, bp);
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(-1, -2,
+                android.view.Gravity.CENTER);
+        lp.setMargins(dp(cx, 36), 0, dp(cx, 36), dp(cx, 24));
+        cd.setLayoutParams(lp);
+        cd.setVisibility(android.view.View.GONE);
+        return cd;
+    }
 
     /** A picked chat row in selection mode: a secondaryContainer pill. */
     static void picked(android.view.View rw) {
@@ -1021,6 +1212,15 @@ final class You {
      */
     static void bottom(android.view.View fr, int h) {
         if (!on) return;
+        if (fr instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) fr;
+            for (int k = 0; k < g.getChildCount(); k++) {
+                if (flat(g.getChildAt(k))) {
+                    fr.setBackgroundColor(SURF);
+                    return;
+                }
+            }
+        }
         android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(new Drawable[]{
                 new android.graphics.drawable.ColorDrawable(UiHelper.DEEP), new android.graphics.drawable.ColorDrawable(SURF)});
         ld.setLayerGravity(1, android.view.Gravity.BOTTOM | android.view.Gravity.FILL_HORIZONTAL);
