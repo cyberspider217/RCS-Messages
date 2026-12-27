@@ -239,7 +239,7 @@ public final class Main extends Activity implements Chat.Host {
         super.onCreate(st);
         skin();
         UiHelper.window(this);
-        You.bars(this, Theme.dark(this));
+        You.bars(this, You.dark(this));
         String fe = fonts();
         db = Db.one(this);
         Later.rearm(this);
@@ -302,10 +302,10 @@ public final class Main extends Activity implements Chat.Host {
     /** Loads the palette of the chosen theme for the dark mode the system reports. */
     private void skin() {
         You.init(this);
-        Theme.load(theme(), Theme.dark(this));
+        Theme.load(theme(), You.dark(this));
         int tz = prefs().getInt("tsz", 1);
         UiHelper.MSGS = tz == 0 ? 2 / 3f : tz == 2 ? 4 / 3f : 1f;
-        String s4 = prefs().getString("shape", "");
+        String s4 = You.on ? "" : prefs().getString("shape", "");
         if (s4.equals("sq")) {
             UiHelper.RAD = 0;
             UiHelper.EDG = true;
@@ -328,6 +328,7 @@ public final class Main extends Activity implements Chat.Host {
         Typeface m = face("pixel_operator_mono.ttf");
         Typeface po = face("pixel_operator.ttf");
         String k = prefs().getString("font", Theme.font(theme()));
+        if (Theme.YOU.equals(theme())) k = "sys";
         if (k.equals("sys")) {
             UiHelper.init(Typeface.DEFAULT, Typeface.DEFAULT_BOLD, m, false, UiHelper.cap(po) / UiHelper.cap(Typeface.DEFAULT));
             return null;
@@ -1905,6 +1906,18 @@ public final class Main extends Activity implements Chat.Host {
         return UiHelper.column(this, br, fw);
     }
 
+    /**
+     * Messages (fork): opens a web page in the browser.
+     * @param url the address
+     */
+    private void web(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (android.content.ActivityNotFoundException ex) {
+            notice("No browser to open " + url);
+        }
+    }
+
     /** Messages (fork): set to open the single-chat menu instead of the selection on the next hold. */
     private boolean ymenu;
 
@@ -2927,7 +2940,7 @@ public final class Main extends Activity implements Chat.Host {
         SubscriptionInfo in = sm.getActiveSubscriptionInfo(sb);
         if (in == null) return "Unavailable SIM";
         String ms = Tel.line(this, sm, getSystemService(TelephonyManager.class).createForSubscriptionId(sb), sb);
-        return ms.isEmpty() ? "Slot " + (in.getSimSlotIndex() + 1) + ", number not known yet" : ms;
+        return ms.isEmpty() ? "Slot " + (in.getSimSlotIndex() + 1) + ", number not known yet" : You.on ? You.phone(ms) : ms;
     }
 
     /**
@@ -2991,12 +3004,12 @@ public final class Main extends Activity implements Chat.Host {
         bd.addView(You.lead(srow("Chats", "Receipts, typing, folders", () -> sopen("chat")), "chat"));
         bd.addView(You.lead(srow("Notifications", "Chat bubbles", () -> sopen("note")), "bell"));
         if (You.on) bd.addView(You.gap(this));
-        bd.addView(You.lead(srow("Appearance", You.on ? "Dark mode, bubbles, font" : "Theme, bubbles, font", () -> sopen("look")), "palette"));
+        bd.addView(You.lead(srow("Appearance", You.on ? "Theme, message text size" : "Theme, bubbles, font", () -> sopen("look")), "palette"));
         bd.addView(You.lead(srow("Stickers and reactions", "Packs and quick reactions", () -> sopen("stik")), "mood"));
         if (You.on) bd.addView(You.gap(this));
         bd.addView(You.lead(srow("Privacy and safety", "Device identifiers", () -> sopen("priv")), "shield"));
         bd.addView(You.lead(srow("Advanced", "Registration, keys, diagnostics", () -> advanced(sect)), "tune"));
-        bd.addView(You.lead(srow("About", "Version and bug report", () -> sopen("abot")), "info"));
+        bd.addView(You.lead(srow("About", You.on ? "Version, credits, bug reports" : "Version and bug report", () -> sopen("abot")), "info"));
         if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
         cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(SETTINGS, cl);
@@ -3045,11 +3058,19 @@ public final class Main extends Activity implements Chat.Host {
         switch (spg) {
             case "look":
                 ttl = "Appearance";
-                bd.addView(UiHelper.choiceRow(this, "Dark mode", new String[]{"Standard", "Pure black"},
-                        sp.getBoolean("black", false) ? 1 : 0, k -> {
-                            sp.edit().putBoolean("black", k == 1).apply();
-                            recreate();
-                        }));
+                if (You.on) {
+                    int tm = You.mode(this);
+                    bd.addView(UiHelper.choiceRow(this, "Theme", tm < 0 ? new String[]{"Light", "Dark", "Pitch black",
+                            "Follows the system"} : new String[]{"Light", "Dark", "Pitch black"}, tm < 0 ? 3 : tm, k -> {
+                        if (k <= 2) You.mode(this, k);
+                    }));
+                    bd.addView(UiHelper.choiceRow(this, "Message text size",
+                            new String[]{"Small", "Normal", "Large"}, sp.getInt("tsz", 1), k -> {
+                                sp.edit().putInt("tsz", k).apply();
+                                recreate();
+                            }));
+                    break;
+                }
                 bd.addView(UiHelper.choiceRow(this, "Message bubbles",
                         new String[]{"Theme default", "Square", "Rounded"}, shdx(), k -> {
                             sp.edit().putString("shape", k == 1 ? "sq" : k == 2 ? "tl" : "").apply();
@@ -3119,6 +3140,10 @@ public final class Main extends Activity implements Chat.Host {
             default:
                 ttl = "About";
                 bd.addView(UiHelper.row(this, "Version", Info.ver(this), null, null));
+                bd.addView(srow("Based on JivingJibe by oddbyte", "oddbyte.dev/git/oddbyte/jivingjibe",
+                        () -> web("https://oddbyte.dev/git/oddbyte/jivingjibe")));
+                bd.addView(srow("Source code", "github.com/kururin625/RCS-Messages, GPL-3.0-or-later",
+                        () -> web("https://github.com/kururin625/RCS-Messages")));
                 boolean adv = sp.getBoolean("adv", false);
                 bd.addView(UiHelper.switchRow(this, "Show advanced options", adv, v -> {
                     sp.edit().putBoolean("adv", v).apply();

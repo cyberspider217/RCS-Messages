@@ -926,6 +926,8 @@ final class UiHelper {
     static final class Glyph extends Drawable {
         private final Paint pt = new Paint();
         private final int cell;
+        /** Messages (fork): the drawn size; 24dp Material icons in the Material You look. */
+        private final int side;
         private int[] mask;
         private int[] next;
         private String nm;
@@ -944,6 +946,7 @@ final class UiHelper {
          */
         Glyph(Context cx, String name, int color, int scale) {
             this.cell = unit(cx) * scale;
+            this.side = You.on ? You.dp(cx, scale > 1 ? 28 : 24) : 16 * cell;
             this.mask = Glyphs.get(name);
             this.nm = name;
             this.color = color;
@@ -1004,7 +1007,7 @@ final class UiHelper {
          */
         @Override
         public int getIntrinsicWidth() {
-            return 16 * cell;
+            return side;
         }
 
         /**
@@ -1013,7 +1016,7 @@ final class UiHelper {
          */
         @Override
         public int getIntrinsicHeight() {
-            return 16 * cell;
+            return side;
         }
 
         /**
@@ -1047,7 +1050,7 @@ final class UiHelper {
          * @param r the bounds
          */
         private void vdraw(Canvas c, Rect r) {
-            float sz = 16f * cell;
+            float sz = side;
             float x = r.centerX() - sz / 2f, y = r.centerY() - sz / 2f;
             if (nx == null) {
                 vput(c, nm, x, y, sz / 24f, 255);
@@ -2369,6 +2372,10 @@ final class UiHelper {
      * @param pick  runs with the new index
      */
     static void choose(Context cx, String title, String[] opt, int sel, IntConsumer pick) {
+        if (You.on) {
+            You.choose(cx, title, opt, sel, pick);
+            return;
+        }
         final Dialog[] dl = new Dialog[1];
         LinearLayout ls = menu(cx, opt, ix -> {
             dl[0].dismiss();

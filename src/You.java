@@ -53,7 +53,9 @@ final class You {
         int pri = c[0], onPri = c[1], priC = c[2], onPriC = c[3], secC = c[4], onSecC = c[5], surf = c[6],
                 surfLow = c[7], surfC = c[8], surfHigh = c[9], surfTop = c[10], onSurf = c[11], onSurfV = c[12],
                 out = c[13], outV = c[14], err = c[15], sec = c[16];
-        black = dk && app != null && app.getSharedPreferences(Cid.PRF, 0).getBoolean("black", false);
+        black = dk && app != null && (app.getSharedPreferences(Cid.PRF, 0).getInt("thm", -1) == 2
+                || app.getSharedPreferences(Cid.PRF, 0).getInt("thm", -1) < 0
+                && app.getSharedPreferences(Cid.PRF, 0).getBoolean("black", false));
         if (black) {
             surf = 0xff000000;
             surfLow = 0xff000000;
@@ -63,7 +65,7 @@ final class You {
         }
         SURF_LOWEST = black ? 0xff000000 : dk ? mix(surf, 0xff000000, .35f) : 0xffffffff;
         PAGE = black ? 0xff000000 : surfC;
-        CARD = black ? mix(surfHigh, 0xff000000, .2f) : dk ? surfHigh : surf;
+        CARD = black ? mix(surfHigh, 0xff000000, .2f) : dk ? mix(surfHigh, surfTop, .7f) : surf;
         SURF = surf;
         SURF_LOW = surfLow;
         SURF_HIGH = surfHigh;
@@ -83,7 +85,7 @@ final class You {
         UiHelper.BORDER = out;
         UiHelper.LINK = pri;
         UiHelper.PRIMARY = pri;
-        UiHelper.WARNING = dk ? 0xfffdd663 : 0xff7a5900;
+        UiHelper.WARNING = dk ? onSurfV : 0xff7a5900;
         UiHelper.ERROR = err;
         UiHelper.SUCCESS = dk ? 0xff81c995 : 0xff137333;
         UiHelper.INFO = pri;
@@ -192,6 +194,67 @@ final class You {
     }
 
     /**
+     * The app theme the user picked: 0 light, 1 dark, 2 pitch black, -1 none yet (follows the system).
+     * @param cx any context
+     * @return the choice
+     */
+    static int mode(Context cx) {
+        return cx.getSharedPreferences(Cid.PRF, 0).getInt("thm", -1);
+    }
+
+    /**
+     * Stores the app theme and switches the app's night mode (Android 12+ keeps it per app, so dialogs,
+     * notifications and the splash follow too); the activity redraws in the new colors.
+     * @param ac the activity
+     * @param k  0 light, 1 dark, 2 pitch black
+     */
+    static void mode(Activity ac, int k) {
+        ac.getSharedPreferences(Cid.PRF, 0).edit().putInt("thm", k).putBoolean("black", k == 2).apply();
+        if (Build.VERSION.SDK_INT >= 31) {
+            ac.getSystemService(android.app.UiModeManager.class).setApplicationNightMode(
+                    k == 0 ? android.app.UiModeManager.MODE_NIGHT_NO : android.app.UiModeManager.MODE_NIGHT_YES);
+        }
+        ac.recreate();
+    }
+
+    /**
+     * Tells if the app draws dark: the picked theme, else the system (Android 11 has no per-app night mode,
+     * so the choice is applied here).
+     * @param cx any context
+     * @return true for dark
+     */
+    static boolean dark(Context cx) {
+        int k = mode(cx);
+        if (k == 0) return false;
+        if (k > 0) return true;
+        return Theme.dark(cx);
+    }
+
+    /**
+     * Formats a phone number for display: North American numbers as +1 (321) 555-7890, others in the
+     * phone's international format.
+     * @param n the number
+     * @return the formatted number, or n unchanged when it isn't a phone number
+     */
+    static String phone(String n) {
+        if (n == null) return null;
+        String d = n.replaceAll("[^0-9+]", "");
+        String dg = d.replace("+", "");
+        if (!d.matches("\\+?[0-9]{7,15}")) return n;
+        if (dg.length() == 11 && dg.startsWith("1") && (d.startsWith("+") || d.length() == 11)) {
+            return "+1 (" + dg.substring(1, 4) + ") " + dg.substring(4, 7) + "-" + dg.substring(7);
+        }
+        if (dg.length() == 10 && !d.startsWith("+")) {
+            return "+1 (" + dg.substring(0, 3) + ") " + dg.substring(3, 6) + "-" + dg.substring(6);
+        }
+        if (d.startsWith("+")) {
+            String f = android.telephony.PhoneNumberUtils.formatNumber(d, "US");
+            return f == null ? n : f;
+        }
+        return n;
+    }
+
+    /**
      * Sets dark status and navigation bar icons on a light theme.
      * @param ac the activity, after UiHelper.window
      * @param dk true for the dark half
@@ -256,7 +319,7 @@ final class You {
      * @return the bitmap
      */
     static android.graphics.Bitmap avatarBitmap(Context cx, String name, String address) {
-        boolean dk = Theme.dark(cx);
+        boolean dk = dark(cx);
         boolean was = dark;
         dark = dk;
         int[] c = seedColors(address);
@@ -575,6 +638,98 @@ final class You {
         }
     }
 
+    /**
+     * A Material 3 Expressive single-choice dialog: title, radio rows, and Cancel. A tap picks and closes.
+     * @param cx    the activity context
+     * @param title the dialog title
+     * @param opt   the choices
+     * @param sel   the chosen index, or -1
+     * @param pick  runs w/ the new index
+     */
+    static void choose(Context cx, String title, String[] opt, int sel, java.util.function.IntConsumer pick) {
+        android.app.Dialog d = new android.app.Dialog(cx);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.widget.LinearLayout bx = UiHelper.column(cx);
+        bx.setBackground(round(cx, black ? SURF_TOP : SURF_HIGH, 28));
+        bx.setPadding(0, dp(cx, 24), 0, dp(cx, 12));
+        android.widget.TextView tt = UiHelper.text(cx, title, UiHelper.TEXT, false);
+        size(tt, 24);
+        tt.setAccessibilityHeading(true);
+        tt.setPadding(dp(cx, 24), 0, dp(cx, 24), dp(cx, 16));
+        bx.addView(tt);
+        for (int k = 0; k < opt.length; k++) {
+            final int ix = k;
+            boolean on = k == sel;
+            android.widget.LinearLayout rw = UiHelper.across(cx);
+            rw.setMinimumHeight(dp(cx, 56));
+            rw.setPadding(dp(cx, 24), 0, dp(cx, 24), 0);
+            rw.setBackground(ripple(null, new android.graphics.drawable.ColorDrawable(0xffffffff)));
+            rw.addView(radio(cx, on), new android.widget.LinearLayout.LayoutParams(dp(cx, 20), dp(cx, 20)));
+            android.widget.TextView tv = UiHelper.text(cx, opt[k], UiHelper.TEXT, false);
+            size(tv, 16);
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMarginStart(dp(cx, 16));
+            rw.addView(tv, lp);
+            rw.setContentDescription(opt[k]);
+            rw.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+                @Override
+                public void onInitializeAccessibilityNodeInfo(android.view.View h, android.view.accessibility.AccessibilityNodeInfo in) {
+                    super.onInitializeAccessibilityNodeInfo(h, in);
+                    in.setClassName(android.widget.RadioButton.class.getName());
+                    in.setCheckable(true);
+                    in.setChecked(on);
+                }
+            });
+            rw.setOnClickListener(v -> {
+                d.dismiss();
+                if (ix != sel) pick.accept(ix);
+            });
+            bx.addView(rw, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        }
+        android.widget.LinearLayout acts = UiHelper.across(cx);
+        acts.setGravity(android.view.Gravity.END);
+        acts.setPadding(dp(cx, 24), dp(cx, 8), dp(cx, 16), 0);
+        UiHelper.Press cn = UiHelper.link(cx, "Cancel", d::dismiss);
+        cn.setTextColor(UiHelper.PRIMARY);
+        cn.setTypeface(medium());
+        size(cn, 14);
+        cn.setMinHeight(dp(cx, 40));
+        cn.setPadding(dp(cx, 12), 0, dp(cx, 12), 0);
+        cn.setBackground(ripple(null, round(cx, 0xffffffff, 100)));
+        acts.addView(cn);
+        bx.addView(acts, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        d.setContentView(UiHelper.scroll(cx, bx));
+        android.view.Window w = d.getWindow();
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        w.setDimAmount(.32f);
+        int wd = cx.getResources().getDisplayMetrics().widthPixels;
+        if (cx instanceof Activity) wd = ((Activity) cx).getWindowManager().getCurrentWindowMetrics().getBounds().width();
+        w.setLayout(Math.min(wd - dp(cx, 48), dp(cx, 360)), -2);
+        d.show();
+    }
+
+    /** A Material radio button mark (outer ring, inner dot when chosen). */
+    private static android.view.View radio(Context cx, boolean on) {
+        android.view.View v = new android.view.View(cx) {
+            private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(Canvas c) {
+                float r = Math.min(getWidth(), getHeight()) / 2f, sw = dp(cx, 2);
+                pt.setStyle(Paint.Style.STROKE);
+                pt.setStrokeWidth(sw);
+                pt.setColor(on ? UiHelper.PRIMARY : UiHelper.DIM);
+                c.drawCircle(getWidth() / 2f, getHeight() / 2f, r - sw / 2f, pt);
+                if (on) {
+                    pt.setStyle(Paint.Style.FILL);
+                    c.drawCircle(getWidth() / 2f, getHeight() / 2f, r * .5f, pt);
+                }
+            }
+        };
+        v.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return v;
+    }
+
     /** Material 3 dialog surface. */
     static void panel(android.widget.LinearLayout bx, android.widget.TextView title) {
         Context cx = bx.getContext();
@@ -843,11 +998,21 @@ final class You {
      */
     static void enter(android.view.View v, boolean forward) {
         if (!on) return;
-        float dx = dp(v.getContext(), 96) * (forward ? 1 : -1);
         v.setAlpha(0f);
-        v.setTranslationX(dx);
-        v.animate().alpha(1f).translationX(0f).setStartDelay(60).setDuration(300).setInterpolator(DECEL).start();
+        if (backPage != null) {
+            // after a back gesture: the screen behind grows into place while the shrunk one fades away
+            v.setScaleX(.94f);
+            v.setScaleY(.94f);
+            v.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(60).setDuration(260).setInterpolator(DECEL).start();
+            return;
+        }
+        // shared axis X: the old screen fades out first, then the new one slides in and fades in
+        v.setTranslationX(dp(v.getContext(), 30) * (forward ? 1 : -1));
+        v.animate().alpha(1f).translationX(0f).setStartDelay(90).setDuration(210).setInterpolator(DECEL).start();
     }
+
+    /** The scale, shift and pivot the back gesture left on the page, or null w/o a back gesture. */
+    private static float[] backPage;
 
     /**
      * Keeps a picture of the screen that is leaving and slides it out under the new one (Material shared
@@ -872,9 +1037,35 @@ final class You {
         android.widget.ImageView iv = new android.widget.ImageView(ac);
         iv.setImageBitmap(bm);
         iv.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        fr.addView(iv, 0, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        float dx = dp(ac, 96) * (forward ? -1 : 1);
-        iv.animate().alpha(0f).translationX(dx).setDuration(200).setInterpolator(STD)
+        fr.addView(iv, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        float[] bp = backPage;
+        if (bp != null) {
+            // keep the shrunk, rounded page where the gesture left it, then let it slide off and fade
+            iv.setPivotX(bp[2]);
+            iv.setPivotY(bp[3]);
+            iv.setScaleX(bp[0]);
+            iv.setScaleY(bp[0]);
+            iv.setTranslationX(bp[1]);
+            float rr = dp(ac, 28);
+            iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(android.view.View w, android.graphics.Outline o) {
+                    o.setRoundRect(0, 0, w.getWidth(), w.getHeight(), rr);
+                }
+            });
+            iv.setClipToOutline(true);
+            iv.setElevation(dp(ac, 2));
+            iv.animate().alpha(0f).scaleX(bp[0] - .05f).scaleY(bp[0] - .05f)
+                    .translationX(bp[1] + Math.signum(bp[1] == 0 ? 1 : bp[1]) * dp(ac, 24))
+                    .setDuration(150).setInterpolator(STD)
+                    .withEndAction(() -> {
+                        fr.removeView(iv);
+                        bm.recycle();
+                    }).start();
+            return;
+        }
+        float dx = dp(ac, 30) * (forward ? -1 : 1);
+        iv.animate().alpha(0f).translationX(dx).setDuration(90).setInterpolator(STD)
                 .withEndAction(() -> {
                     fr.removeView(iv);
                     bm.recycle();
@@ -933,7 +1124,20 @@ final class You {
 
             @Override
             public void onBackInvoked() {
-                back.run();
+                android.view.View p = page();
+                backPage = p == null || p.getScaleX() >= .999f ? null
+                        : new float[]{p.getScaleX(), p.getTranslationX(), p.getPivotX(), p.getPivotY()};
+                try {
+                    back.run();
+                } finally {
+                    backPage = null;
+                }
+                if (p != null) {
+                    p.setScaleX(1f);
+                    p.setScaleY(1f);
+                    p.setTranslationX(0f);
+                    p.setClipToOutline(false);
+                }
             }
         };
     }
@@ -1339,7 +1543,7 @@ final class You {
             return android.graphics.drawable.Icon.createWithAdaptiveBitmap(bm);
         }
         boolean was = dark;
-        dark = Theme.dark(cx);
+        dark = dark(cx);
         int[] c = seedColors(address);
         dark = was;
         cv.drawColor(c[0]);
