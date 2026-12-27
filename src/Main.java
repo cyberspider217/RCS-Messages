@@ -3180,12 +3180,11 @@ public final class Main extends Activity implements Chat.Host {
                     else settings();
                 }));
                 if (You.on && !up && !sp.getBoolean("norcs", false)) {
-                    bd.addView(UiHelper.switchRow(this, "Try again every day", sp.getBoolean("rcsdaily", false),
-                            v -> sp.edit().putBoolean("rcsdaily", v).apply()));
-                    side(bd, UiHelper.text(this, "RCS isn't registered right now, so chats go as SMS/MMS. Messages tries "
-                            + "again on its own, waiting longer after each failed try (up to a few days). With Try "
-                            + "again every day it never waits more than a day. Turn RCS chats on to try right now.",
-                            UiHelper.DIM, false), 0);
+                    bd.addView(UiHelper.switchRow(this, "Automatic retry", sp.getBoolean("rcsauto", true),
+                            v -> sp.edit().putBoolean("rcsauto", v).apply()));
+                    side(bd, UiHelper.text(this, "RCS isn't registered right now, so chats go as SMS/MMS. With Automatic "
+                            + "retry, Messages tries again on its own, waiting longer after each failed try. Turn RCS chats "
+                            + "on to try right now.", UiHelper.DIM, false), 0);
                 }
                 bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {

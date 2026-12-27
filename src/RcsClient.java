@@ -549,9 +549,12 @@ public class RcsClient {
                 lt = nw;
                 sp.edit().putLong(tk, lt).commit();
             }
-            long gap = n == 0 ? 0L : RGAP << Math.min(n - 1, RMAX);
-            if (sp.getBoolean("rcsdaily", false)) gap = Math.min(gap, 86400L);
-            long at = n == 0 ? 0L : lt + gap;
+            long at = n == 0 ? 0L : lt + (RGAP << Math.min(n - 1, RMAX));
+            // Messages (fork): w/ Automatic retry off, only a Register the user starts tries again
+            if (!frc && n > 0 && !sp.getBoolean("rcsauto", true)) {
+                throw new IOException((ns ? "no registration yet, " : "refresh failed, ") + n
+                        + " failed Register tries, automatic retry is off", e4);
+            }
             if (!frc && nw < at) {
                 throw new IOException((ns ? "no registration yet, " : "refresh failed, ") + n
                         + " failed Register tries, next Register try in " + (at - nw) + " s", e4);
