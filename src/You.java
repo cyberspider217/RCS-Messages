@@ -87,10 +87,11 @@ final class You {
         UiHelper.ERROR = err;
         UiHelper.SUCCESS = dk ? 0xff81c995 : 0xff137333;
         UiHelper.INFO = pri;
-        UiHelper.MINE = priC;
-        UiHelper.MINL = priC;
-        UiHelper.MSMS = priC;
-        UiHelper.MSML = priC;
+        int rcsB = dk ? priC : mix(priC, pri, .30f), smsB = dk ? mix(priC, pri, .28f) : priC;
+        UiHelper.MINE = rcsB;
+        UiHelper.MINL = rcsB;
+        UiHelper.MSMS = smsB;
+        UiHelper.MSML = smsB;
         UiHelper.THEM = surfHigh;
         UiHelper.THML = surfHigh;
         UiHelper.THMT = onSurf;
@@ -992,31 +993,37 @@ final class You {
     }
 
     /**
-     * Screen change: the new screen slides in a little from the side it comes from and fades in.
+     * Screen change, like Android's own page transitions: going deeper, the new page slides in from the right
+     * over the old one, which drifts left and dims; going back, the old page slides off to the right and the
+     * page behind drifts back in. Both pages stay opaque the whole time, so nothing shows through.
      * @param v       the new screen content
      * @param forward true when going deeper (list to chat), false when going back
      */
     static void enter(android.view.View v, boolean forward) {
         if (!on) return;
-        v.setAlpha(0f);
+        Context cx = v.getContext();
+        boolean bg = v.getBackground() == null;
+        if (bg) v.setBackgroundColor(flat(v) ? PAGE : UiHelper.DEEP);
+        Runnable done = () -> {
+            if (bg) v.setBackground(null);
+        };
+        float w = cx.getResources().getDisplayMetrics().widthPixels;
         if (backPage != null) {
-            // after a back gesture: the screen behind grows into place while the shrunk one fades away
-            v.setScaleX(.94f);
-            v.setScaleY(.94f);
-            v.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(60).setDuration(260).setInterpolator(DECEL).start();
+            // after a back gesture: the page behind settles from where the system preview left it
+            v.setScaleX(.92f);
+            v.setScaleY(.92f);
+            v.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(DECEL).withEndAction(done).start();
             return;
         }
-        // shared axis X: the old screen fades out first, then the new one slides in and fades in
-        v.setTranslationX(dp(v.getContext(), 30) * (forward ? 1 : -1));
-        v.animate().alpha(1f).translationX(0f).setStartDelay(90).setDuration(210).setInterpolator(DECEL).start();
+        v.setTranslationX(forward ? w : -w * .25f);
+        v.animate().translationX(0f).setDuration(forward ? 400 : 350).setInterpolator(DECEL).withEndAction(done).start();
     }
 
     /** The scale, shift and pivot the back gesture left on the page, or null w/o a back gesture. */
     private static float[] backPage;
 
     /**
-     * Keeps a picture of the screen that is leaving and slides it out under the new one (Material shared
-     * axis X).
+     * Keeps a picture of the screen that is leaving and moves it out (see {@link #enter}).
      * @param ac      the activity, before setContentView
      * @param fr      the new root frame
      * @param forward true when going deeper
@@ -1027,6 +1034,11 @@ final class You {
         if (ct == null || ct.getChildCount() == 0) return;
         android.view.View old = ct.getChildAt(0);
         if (old.getWidth() == 0 || old.getHeight() == 0) return;
+        float[] bp = backPage;
+        float osx = old.getScaleX(), otx = old.getTranslationX();
+        old.setScaleX(1f);
+        old.setScaleY(1f);
+        old.setTranslationX(0f);
         android.graphics.Bitmap bm;
         try {
             bm = android.graphics.Bitmap.createBitmap(old.getWidth(), old.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
@@ -1036,40 +1048,52 @@ final class You {
         old.draw(new Canvas(bm));
         android.widget.ImageView iv = new android.widget.ImageView(ac);
         iv.setImageBitmap(bm);
+        iv.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
         iv.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        fr.addView(iv, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        float[] bp = backPage;
+        // the old frame covered the whole window; the new one gets its system bar padding later, so the
+        // picture is pulled back by that padding to stay exactly where the old screen was
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(old.getWidth(), old.getHeight());
+        lp.leftMargin = -old.getPaddingLeft();
+        lp.topMargin = -old.getPaddingTop();
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
+        boolean top = !forward || bp != null;
+        if (top) fr.addView(iv, lp);
+        else fr.addView(iv, 0, lp);
+        Runnable gone = () -> {
+            fr.removeView(iv);
+            bm.recycle();
+        };
+        float w = old.getWidth();
         if (bp != null) {
-            // keep the shrunk, rounded page where the gesture left it, then let it slide off and fade
+            // keep the shrunk, rounded page where the gesture left it, then slide it off the side it was pulled to
             iv.setPivotX(bp[2]);
             iv.setPivotY(bp[3]);
-            iv.setScaleX(bp[0]);
-            iv.setScaleY(bp[0]);
-            iv.setTranslationX(bp[1]);
-            float rr = dp(ac, 28);
+            iv.setScaleX(osx < .999f ? osx : bp[0]);
+            iv.setScaleY(osx < .999f ? osx : bp[0]);
+            iv.setTranslationX(osx < .999f ? otx : bp[1]);
+            float rr = dp(ac, 32);
             iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
                 @Override
-                public void getOutline(android.view.View w, android.graphics.Outline o) {
-                    o.setRoundRect(0, 0, w.getWidth(), w.getHeight(), rr);
+                public void getOutline(android.view.View x, android.graphics.Outline o) {
+                    o.setRoundRect(0, 0, x.getWidth(), x.getHeight(), rr);
                 }
             });
             iv.setClipToOutline(true);
-            iv.setElevation(dp(ac, 2));
-            iv.animate().alpha(0f).scaleX(bp[0] - .05f).scaleY(bp[0] - .05f)
-                    .translationX(bp[1] + Math.signum(bp[1] == 0 ? 1 : bp[1]) * dp(ac, 24))
-                    .setDuration(150).setInterpolator(STD)
-                    .withEndAction(() -> {
-                        fr.removeView(iv);
-                        bm.recycle();
-                    }).start();
+            iv.setElevation(dp(ac, 6));
+            float dir = bp[1] < 0 ? -1 : 1;
+            iv.animate().translationX(iv.getTranslationX() + dir * w).setDuration(250).setInterpolator(STD)
+                    .withEndAction(gone).start();
             return;
         }
-        float dx = dp(ac, 30) * (forward ? -1 : 1);
-        iv.animate().alpha(0f).translationX(dx).setDuration(90).setInterpolator(STD)
-                .withEndAction(() -> {
-                    fr.removeView(iv);
-                    bm.recycle();
-                }).start();
+        if (forward) {
+            // under the new page: drift left and dim
+            iv.animate().translationX(-w * .25f).alpha(.55f).setDuration(400).setInterpolator(DECEL)
+                    .withEndAction(gone).start();
+        } else {
+            // on top: slide off to the right
+            iv.setElevation(dp(ac, 6));
+            iv.animate().translationX(w).setDuration(350).setInterpolator(DECEL).withEndAction(gone).start();
+        }
     }
 
     /**
@@ -1132,7 +1156,7 @@ final class You {
                 } finally {
                     backPage = null;
                 }
-                if (p != null) {
+                if (p != null && p.isAttachedToWindow()) {
                     p.setScaleX(1f);
                     p.setScaleY(1f);
                     p.setTranslationX(0f);
@@ -1664,34 +1688,42 @@ final class You {
      * @param tk the class from {@link #wire}
      * @return the line
      */
-    static android.view.View wireLine(Context cx, int tk) {
+    static android.view.View wireLine(Context cx, int tk, String name) {
         android.widget.LinearLayout rw = UiHelper.across(cx);
         rw.setGravity(android.view.Gravity.CENTER);
         rw.setPadding(0, dp(cx, 12), 0, dp(cx, 4));
-        if (tk == 3) {
-            android.view.View lk = new android.view.View(cx) {
-                private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-                @Override
-                protected void onDraw(Canvas c) {
-                    Path p = Icons.get("lock");
-                    if (p == null) return;
-                    float s = getWidth() / 24f;
-                    c.scale(s, s);
-                    pt.setColor(UiHelper.DIM);
-                    c.drawPath(p, pt);
-                }
-            };
-            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(dp(cx, 14), dp(cx, 14));
-            lp.setMarginEnd(dp(cx, 4));
-            rw.addView(lk, lp);
-        }
-        android.widget.TextView tv = UiHelper.text(cx, tk == 1 ? "SMS/MMS" : "RCS chat", UiHelper.DIM, false);
+        if (tk == 3) rw.addView(lockMark(cx));
+        String nm = name == null || name.isEmpty() ? "" : " with " + name;
+        android.widget.TextView tv = UiHelper.text(cx, tk == 1 ? "Texting" + nm + " (SMS/MMS)" : "RCS chat" + nm,
+                UiHelper.DIM, false);
+        tv.setGravity(android.view.Gravity.CENTER);
         label(tv);
         rw.addView(tv);
         rw.setContentDescription(tk == 1 ? "Text messages, SMS or MMS" : tk == 3 ? "End-to-end encrypted RCS chat" : "RCS chat");
         rw.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, -2));
         return rw;
+    }
+
+    /** A small lock icon (14dp) w/ a 4dp gap after it, e.g. before an encrypted message's time. */
+    static android.view.View lockMark(Context cx) {
+        android.view.View lk = new android.view.View(cx) {
+            private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(Canvas c) {
+                Path p = Icons.get("lock");
+                if (p == null) return;
+                float s = getWidth() / 24f;
+                c.scale(s, s);
+                pt.setColor(UiHelper.DIM);
+                c.drawPath(p, pt);
+            }
+        };
+        lk.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(dp(cx, 13), dp(cx, 13));
+        lp.setMarginEnd(dp(cx, 4));
+        lk.setLayoutParams(lp);
+        return lk;
     }
 
     // ---------------------------------------------------------------- chat list

@@ -1929,6 +1929,45 @@ public final class Main extends Activity implements Chat.Host {
         }
     }
 
+    /**
+     * Messages (fork): tells if any active SIM line holds a live RCS registration.
+     * @return true when a line reads Registered
+     */
+    private boolean rcsUp() {
+        try {
+            List<SubscriptionInfo> ls = getSystemService(SubscriptionManager.class).getActiveSubscriptionInfoList();
+            if (ls == null) return false;
+            for (SubscriptionInfo in : ls) {
+                if ("Registered".equals(RcsKeep.status(this, in.getSubscriptionId()))) return true;
+            }
+        } catch (SecurityException | IllegalStateException ex) {
+            return false;
+        }
+        return false;
+    }
+
+    /** Messages (fork): registers RCS now (like Advanced > Register) and redraws Settings w/ the result. */
+    private void rcsTry() {
+        notice("Registering RCS");
+        Context ap = getApplicationContext();
+        work.execute(() -> {
+            String out;
+            try {
+                RcsClient.SUB = "";
+                out = RcsClient.act(ap, "reg", "");
+            } catch (RuntimeException ex) {
+                out = ex.toString();
+            }
+            String fo = out;
+            hd.post(() -> {
+                if (isDestroyed()) return;
+                RcsClient.p("settings: RCS register: " + fo);
+                notice(rcsUp() ? "RCS is on" : "RCS couldn't register: " + fo);
+                if (vw == SETTINGS) settings();
+            });
+        });
+    }
+
     /** Messages (fork): set to open the single-chat menu instead of the selection on the next hold. */
     private boolean ymenu;
 
@@ -3121,13 +3160,19 @@ public final class Main extends Activity implements Chat.Host {
                 bd.addView(sims);
                 sco = sims;
                 bd.addView(sims(SETTINGS, 0, "New chats use", this::settings));
-                bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false), v -> {
+                boolean up = !You.on || rcsUp();
+                bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false) && up, v -> {
                     sp.edit().putBoolean("norcs", !v).apply();
                     RcsKeep.start(getApplicationContext());
                     if (!v) RcsKeep.disr(getApplicationContext());
                     if (v && RcsKeep.need(this)) rcsPage();
+                    else if (v && You.on && !rcsUp()) rcsTry();
                     else settings();
                 }));
+                if (You.on && !up && !sp.getBoolean("norcs", false)) {
+                    side(bd, UiHelper.text(this, "RCS isn't registered right now, so chats go as SMS/MMS. Turn RCS chats "
+                            + "on to try registering again.", UiHelper.DIM, false), 0);
+                }
                 bd.addView(UiHelper.switchRow(this, "Automagically resend as text (SMS/MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {
                             sp.edit().putBoolean(RcsAuto.AFB, v).apply();
@@ -4235,6 +4280,13 @@ public final class Main extends Activity implements Chat.Host {
     @Override
     public boolean texting(long t) {
         String h = RcsClient.hint(this, db, t);
+        if (You.on) {
+            // Messages (fork): "Text message" until RCS is confirmed (looked-up caps, a live MLS link, an RCS
+            // group); unknown caps and "waiting" states count as texting
+            boolean ok = h.startsWith("MLS encrypted RCS") || h.startsWith("Waiting for encrypted file")
+                    || h.startsWith("Legacy encryption") || h.startsWith("RCS without MLS") && !h.contains("no RCS");
+            return db.mode(t) == Db.SMSMMS || !ok;
+        }
         return db.mode(t) == Db.SMSMMS || h.startsWith("SMS") || h.startsWith("MMS");
     }
 

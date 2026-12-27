@@ -1702,7 +1702,8 @@ public class RcsClient {
             if (!mg.isEmpty() && !ended(cx,line,mg))
                 return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
             int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE,Long.MAX_VALUE);
-            boolean pr = !many && rc.length == 1 && offer(cx,db,th,md,fp,tk) && nomls(cp);
+            boolean pr = tk == null && md == Db.AUTO && !pinned(cx,db,th)
+                    || !many && rc.length == 1 && offer(cx,db,th,md,fp,tk) && nomls(cp);
             switch (RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,seen,pr),alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
@@ -1845,8 +1846,10 @@ public class RcsClient {
             }
             // Messages (fork): a peer w/ RCS but no MLS at all (e.g. an iPhone) can't do encryption, so an
             // Automagic chat sends plain RCS right away instead of waiting for encryption that never comes.
-            boolean pr = false;
-            if (!many && pe.length == 1 && offer(cx,db,th,md,fp,tk)) {
+            // Messages (fork): w/o an RCS registration an Automagic chat acts like RCS is off and texts
+            boolean pr = tk == null && md == Db.AUTO && !pinned(cx,db,th);
+            if (pr) p("send: thread " + th + " has no RCS registration, sending as text");
+            if (!pr && !many && pe.length == 1 && offer(cx,db,th,md,fp,tk)) {
                 if (cp < 0) cp = RcsAuto.capc(db,ln.msis,RcsAuto.nums(cx,ln,pe),tk);
                 pr = nomls(cp);
                 if (pr) p("send: thread " + th + " peer caps " + cp + ", RCS w/o MLS, sending plain RCS");

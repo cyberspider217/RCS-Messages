@@ -1456,7 +1456,7 @@ final class Chat {
             if (!dd.equals(dy)) want.add(rget(prev, Arrays.asList("d", dd, tday), () -> dayLine(dd)));
             dy = dd;
             int tk = You.on && !group ? You.wire(mg.xp) : 0;
-            if (tk != 0 && ptk != 0 && tk != ptk) want.add(rget(prev, Arrays.asList("x", mg.key, tk), () -> You.wireLine(ac, tk)));
+            if (tk != 0 && ptk != 0 && tk != ptk) want.add(rget(prev, Arrays.asList("x", mg.key, tk, ttl), () -> You.wireLine(ac, tk, ttl)));
             if (tk != 0) ptk = tk;
             if (!newKey.isEmpty() && newKey.equals(mg.key)) want.add(rget(prev, Arrays.asList("n", newKey), this::newLine));
             int cidx = ix;
@@ -1887,7 +1887,7 @@ final class Chat {
         LinearLayout rw = UiHelper.across(ac);
         rw.setGravity(Gravity.CENTER);
         if (rcs && hn != null && hn.startsWith("MLS encrypted RCS")) {
-            rw.addView(UiHelper.glyphView(ac, "lock", UiHelper.DIM, 1));
+            rw.addView(You.on ? You.lockMark(ac) : UiHelper.glyphView(ac, "lock", UiHelper.DIM, 1));
             tv.setContentDescription("Encrypted " + s);
             rw.addView(tv, inset(8));
         } else {
@@ -2446,6 +2446,7 @@ final class Chat {
         String tm = time(mg.ts);
         TextView tt = UiHelper.text(ac, tm, UiHelper.DIM, false);
         tt.setFontFeatureSettings("tnum");
+        if (You.on && (mg.xp == Db.WMLS || mg.xp == Db.WETF)) rw.addView(You.lockMark(ac));
         rw.addView(tt);
         if (host.starred(mg.key)) {
             View sv = UiHelper.glyphView(ac, "star", UiHelper.WARNING, 1);
