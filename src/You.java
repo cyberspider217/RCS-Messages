@@ -64,8 +64,9 @@ final class You {
             surfTop = mix(surfTop, 0xff000000, .3f);
         }
         SURF_LOWEST = black ? 0xff000000 : dk ? mix(surf, 0xff000000, .35f) : 0xffffffff;
-        PAGE = black ? 0xff000000 : surfC;
-        CARD = black ? mix(surfHigh, 0xff000000, .2f) : dk ? mix(surfHigh, surfTop, .7f) : surf;
+        // dark: a near-black page w/ clearly lifted groups, like the system's own settings
+        PAGE = black ? 0xff000000 : dk ? surf : surfC;
+        CARD = black ? mix(surfHigh, 0xff000000, .2f) : dk ? surfHigh : surf;
         SURF = surf;
         SURF_LOW = surfLow;
         SURF_HIGH = surfHigh;
