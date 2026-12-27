@@ -41,8 +41,8 @@
     <application
         android:name="dev.oddbyte.jivingjibe.Main$App"
         android:label="Messages"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_messages"
+        android:roundIcon="@mipmap/ic_messages"
         android:theme="@style/Messages"
         android:allowBackup="false"
         android:extractNativeLibs="true"

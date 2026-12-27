@@ -1909,7 +1909,7 @@ public final class Main extends Activity implements Chat.Host {
     private boolean ymenu;
 
     /**
-     * Messages (fork): the GrapheneOS-style selection top bar: close, the count, archive, delete and an
+     * Messages (fork): the Material 3 selection top bar: close, the count, archive, delete and an
      * overflow menu w/ the other actions (and the full chat menu when one chat is picked).
      */
     private View ysbar(ArrayList<Object[]> ps, LinkedHashMap<Long, String> dm, boolean ur, boolean pa, boolean aa,
@@ -2360,7 +2360,7 @@ public final class Main extends Activity implements Chat.Host {
         }
     }
 
-    /** Messages (fork): the GrapheneOS-style empty chat list card, or null. */
+    /** Messages (fork): the Material 3 empty chat list card, or null. */
     private View ycard;
 
     /** Draws the folder tabs w/ their unread counts. */

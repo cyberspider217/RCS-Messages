@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Kururin -->
+<!-- Notification icon: the Messages bubbles on a 24dp grid (white, the system tints it). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="-12"
+        android:translateY="-12"
+        android:scaleX="1.25"
+        android:scaleY="1.25"
+        android:pivotX="54"
+        android:pivotY="54">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M38,34h22a7,7 0,0 1,7 7v12a7,7 0,0 1,-7 7H47l-9,7v-7a7,7 0,0 1,-7 -7V41a7,7 0,0 1,7 -7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M71,47a7,7 0,0 1,7 7v12a7,7 0,0 1,-7 7v7l-9,-7H50a7,7 0,0 1,-7 -7v-2h17a11,11 0,0 0,11 -11z" />
+    </group>
+</vector>

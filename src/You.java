@@ -214,7 +214,7 @@ final class You {
                 : new int[]{hsl(h[0], .58f, .82f), hsl(h[0], .82f, .22f)};
     }
 
-    /** HSL to an opaque color, like GrapheneOS Messaging's avatar fallback colors. */
+    /** HSL to an opaque color, for soft avatar fallback colors. */
     private static int hsl(float hue, float s, float l) {
         float c = (1f - Math.abs(2f * l - 1f)) * s, hp = hue / 60f, x = c * (1f - Math.abs(hp % 2f - 1f)), m = l - c / 2f;
         float[][] t = {{c, x, 0}, {x, c, 0}, {0, c, x}, {0, x, c}, {x, 0, c}, {c, 0, x}};
@@ -595,7 +595,7 @@ final class You {
         return g;
     }
 
-    // ---------------------------------------------------------------- chat screen (GrapheneOS Messaging sizes)
+    // ---------------------------------------------------------------- chat screen (Material 3 sizes)
 
     /** The widest a bubble may grow: 80% of the screen, at most 360dp. */
     static int bubbleMax(Context cx) {
@@ -604,7 +604,7 @@ final class You {
     }
 
     /**
-     * Rounds a bubble like GrapheneOS Messaging: 24dp corners, 6dp on the sender side where it joins the
+     * Rounds a bubble: 24dp corners, 6dp on the sender side where it joins the
      * bubble above / below in the same run.
      * @param ln    the row that holds the bubble frame as its last child
      * @param mine  true for a sent message (right side)
@@ -697,7 +697,7 @@ final class You {
         pw[0].showAsDropDown(anchor, 0, -(anchor.getHeight() + mn.getMeasuredHeight() + dp(cx, 8)));
     }
 
-    // ---------------------------------------------------------------- motion (timed from the GrapheneOS RCS video)
+    // ---------------------------------------------------------------- motion (Material 3 durations and easing)
 
     /** Material 3 emphasized decelerate, for things that enter. */
     static final android.animation.TimeInterpolator DECEL = new android.view.animation.PathInterpolator(.05f, .7f, .1f, 1f);
@@ -775,7 +775,7 @@ final class You {
 
     /**
      * Keeps a picture of the screen that is leaving and slides it out under the new one (Material shared
-     * axis X, like GrapheneOS Messaging's screen changes).
+     * axis X).
      * @param ac      the activity, before setContentView
      * @param fr      the new root frame
      * @param forward true when going deeper
@@ -955,7 +955,7 @@ final class You {
     private static final int CARD_TAG = 0x7f0f0012;
 
     /**
-     * GrapheneOS-style page body: rows sit in rounded cards on the surfaceContainer background, grouped
+     * Material 3 page body: rows sit in rounded cards on the surfaceContainer background, grouped
      * between section headers (20dp outer corners, 4dp between rows of a group, 2dp gaps). Rows added
      * later (e.g. SIM lines loaded on a worker) get styled too.
      * @param bd the page body column
@@ -1021,7 +1021,7 @@ final class You {
 
     /**
      * Finishes a screen before it shows: a flat settings page gets the surface background w/o the sheet and a
-     * large title under the back arrow, like GrapheneOS Messaging's settings.
+     * large title under the back arrow.
      * @param content the screen content
      */
     static void frame(android.view.View content) {
@@ -1149,7 +1149,7 @@ final class You {
     // ---------------------------------------------------------------- chat list
 
     /**
-     * The empty chat list, like GrapheneOS Messaging: a rounded card w/ a line of text and a Start chat button.
+     * The empty chat list: a rounded card w/ a line of text and a Start chat button.
      * @param cx any context
      * @param go the Start chat action
      * @return the card, centered in its frame, hidden at first

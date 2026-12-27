@@ -12,6 +12,7 @@
         <item name="android:navigationBarColor">#121212</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowSplashScreenBackground">#121212</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_fg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_msg_fg</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_msg_bg</item>
     </style>
 </resources>

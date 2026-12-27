@@ -1149,7 +1149,7 @@ final class Chat {
         else open(panel == 0 ? 1 : 0);
     }
 
-    /** Messages (fork): the GrapheneOS-style attach menu over the compose field. */
+    /** Messages (fork): the attach menu over the compose field. */
     private void amenu() {
         String[] it = {"Choose media", "Take a photo", "Record audio", "Choose a contact", "Choose a file", "Stickers",
                 "Send later"};

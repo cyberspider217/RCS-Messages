@@ -339,7 +339,7 @@ final class Notify {
             in.setData(Uri.parse("jj://late/" + th)).putExtra(EXTRA_THREAD, th).putExtra(Main.EXTRA_SIG, Main.tsig(cx, th));
         }
         nm.notify(TLATE, ID, new Notification.Builder(cx, LATE)
-                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setSmallIcon(Icon.createWithResource(cx, R.drawable.ic_msg_notif))
                 .setColor(PURPLE)
                 .setContentTitle(n == 1 ? "Message not delivered" : "Messages not delivered")
                 .setContentText(th < 0 ? "Recipients may be offline" : who + " may be offline")
@@ -361,7 +361,7 @@ final class Notify {
                 NotificationManager.IMPORTANCE_DEFAULT));
         String ln = sb < 0 ? "" : Cid.nz(new Tel(cx, sb).msis);
         nm.notify(SIMF, ID, new Notification.Builder(cx, SIMF)
-                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setSmallIcon(Icon.createWithResource(cx, R.drawable.ic_msg_notif))
                 .setColor(PURPLE)
                 .setContentTitle("SIM storage full")
                 .setContentText(ln.isEmpty() ? "Delete messages stored on the SIM to receive more."
@@ -386,7 +386,7 @@ final class Notify {
         nm.createNotificationChannel(new NotificationChannel(AREA, "Area messages",
                 NotificationManager.IMPORTANCE_LOW));
         nm.notify(AREA, serial, new Notification.Builder(cx, AREA)
-                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setSmallIcon(Icon.createWithResource(cx, R.drawable.ic_msg_notif))
                 .setColor(PURPLE)
                 .setContentTitle("Area message")
                 .setContentText(body)
@@ -409,7 +409,7 @@ final class Notify {
         String tx = one ? names.get(0) + " has a birthday today"
                 : String.join(", ", names) + " have a birthday today";
         nm.notify(BDAY, 1, new Notification.Builder(cx, BDAY)
-                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setSmallIcon(Icon.createWithResource(cx, R.drawable.ic_msg_notif))
                 .setColor(PURPLE)
                 .setContentTitle(one ? "Birthday today" : "Birthdays today")
                 .setContentText(tx)
@@ -606,7 +606,7 @@ final class Notify {
         Bundle ex = new Bundle();
         ex.putLong(EXTRA_THREAD, thread);
         Notification.Builder b4 = new Notification.Builder(cx, ch)
-                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setSmallIcon(Icon.createWithResource(cx, R.drawable.ic_msg_notif))
                 .setColor(PURPLE)
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setStyle(ms)
@@ -647,7 +647,7 @@ final class Notify {
                 .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ).build());
         nm.notify(tag(thread), ID, b4.build());
         nm.notify(TAG_SUMMARY, ID, new Notification.Builder(cx, CHANNEL)
-                .setSmallIcon(Icon.createWithBitmap(art(ART_LOGO, 4, WHITE, 0)))
+                .setSmallIcon(Icon.createWithResource(cx, R.drawable.ic_msg_notif))
                 .setColor(PURPLE)
                 .setContentTitle("Messages")
                 .setCategory(Notification.CATEGORY_MESSAGE)
