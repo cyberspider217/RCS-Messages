@@ -699,7 +699,41 @@ final class You {
         if (!on) return;
         v.setAlpha(0f);
         v.setTranslationY(dp(v.getContext(), 16));
-        v.animate().alpha(1f).translationY(0f).setDuration(150).setInterpolator(DECEL).start();
+        // start on the next frame, after the list rebuild, so a busy frame doesn't eat the motion
+        v.postOnAnimation(() -> v.animate().alpha(1f).translationY(0f).setDuration(150).setInterpolator(DECEL).start());
+    }
+
+    /**
+     * Glides the message list up by the height a new row added, instead of jumping (the list has already
+     * scrolled; the rows start where they were and slide into place).
+     * @param rows the row column
+     * @param dy   the scroll the new row caused, in px
+     */
+    static void glide(android.view.View rows, int dy) {
+        if (!on || dy > dp(rows.getContext(), 480)) return;
+        rows.animate().cancel();
+        rows.setTranslationY(rows.getTranslationY() + dy);
+        rows.postOnAnimation(() -> rows.animate().translationY(0f).setDuration(180).setInterpolator(DECEL).start());
+    }
+
+    /**
+     * Draws one frame of a Material circular progress indicator in the 24 unit glyph grid.
+     * @param c     the canvas, already scaled to the grid
+     * @param pt    the paint
+     * @param color the ink
+     * @param al    the alpha
+     */
+    static void spin(Canvas c, Paint pt, int color, int al) {
+        long t = android.os.SystemClock.uptimeMillis();
+        float rot = (t % 1333) / 1333f * 360f;
+        float ph = (t % 1333) / 1333f;
+        float sweep = 30 + 240 * (float) (0.5 - 0.5 * Math.cos(ph * 2 * Math.PI));
+        pt.setStyle(Paint.Style.STROKE);
+        pt.setStrokeWidth(2.5f);
+        pt.setStrokeCap(Paint.Cap.ROUND);
+        pt.setColor(color);
+        pt.setAlpha(al * (color >>> 24) / 255);
+        c.drawArc(new RectF(4.5f, 4.5f, 19.5f, 19.5f), rot - 90, sweep, false, pt);
     }
 
     /**

@@ -706,6 +706,7 @@ final class UiHelper {
             put("pause", 0x0000, 0x0000, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c,
                     0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x0000, 0x0000);
             put("chat", 0x00, 0x7e, 0x42, 0x5a, 0x42, 0x7e, 0x20, 0x00);
+            put("spin", 0x3c, 0x42, 0x81, 0x81, 0x81, 0x81, 0x42, 0x3c);
             put("add-circle", 0x3c, 0x42, 0x99, 0xbd, 0xbd, 0x99, 0x42, 0x3c);
             put("archive", 0x00, 0xff, 0xff, 0x81, 0x99, 0x81, 0xff, 0x00);
             put("delete", 0x18, 0xff, 0x00, 0x7e, 0x5a, 0x5a, 0x7e, 0x00);
@@ -762,6 +763,7 @@ final class UiHelper {
                     + "M 12 6 L 12 3.2 M 16.24 7.76 L 18.22 5.78");
             vec("pin", "f M 9 3 L 15 3 L 14.5 9.5 L 18 13 L 6 13 L 9.5 9.5 Z ; s M 12 13 L 12 21");
             vec("pause", "f U 7 5 4 14 1 ; f U 13 5 4 14 1");
+            vec("spin", "s O 12 12 8");
             vec("add-circle", "s O 12 12 8.5 ; s M 12 8 L 12 16 ; s M 8 12 L 16 12");
             vec("archive", "s U 3 4 18 4 1 ; s M 5 8 L 5 20 L 19 20 L 19 8 ; s M 10 12 L 14 12");
             vec("delete", "s M 4 6 L 20 6 ; s M 9 6 L 9 4 L 15 4 L 15 6 ; s M 6 6 L 7 20 L 17 20 L 18 6");
@@ -1067,6 +1069,12 @@ final class UiHelper {
             c.translate(x, y);
             c.scale(k4, k4);
             pt.setAntiAlias(true);
+            if (You.on && "spin".equals(n)) {
+                You.spin(c, pt, color, al);
+                c.restoreToCount(sv);
+                scheduleSelf(this::invalidateSelf, SystemClock.uptimeMillis() + 16);
+                return;
+            }
             android.graphics.Path mi = You.on ? Icons.get(Glyphs.key(n)) : null;
             if (mi != null) {
                 pt.setStyle(Paint.Style.FILL);

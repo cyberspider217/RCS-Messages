@@ -511,6 +511,8 @@ final class Chat {
     private final List<Msg> win = new ArrayList<>();
     private final Map<String, Msg> refs = new HashMap<>();
     private final Map<String, View> ivw = new HashMap<>();
+    /** Messages (fork): true when the next scroll to the end comes from a new row and should glide. */
+    private boolean glide;
     private final Map<String, int[]> asz = new HashMap<>();
     private final Set<String> abad = new HashSet<>();
     private final List<long[]> hits = new ArrayList<>();
@@ -583,7 +585,10 @@ final class Chat {
                 int bmax = Math.max(0, rows.getHeight() - list.getHeight());
                 if (bmax != list.getScrollY()) {
                     vel = 0;
-                    shf(bmax - list.getScrollY());
+                    int gdy = bmax - list.getScrollY();
+                    shf(gdy);
+                    if (glide && gdy > 0 && !list.dn) You.glide(rows, gdy);
+                    glide = false;
                 }
             } else {
                 View av = ank == null ? null : ivw.get(ank);
@@ -1481,7 +1486,10 @@ final class Chat {
         ivw.clear();
         ivw.putAll(kmap);
         if (!oldk.isEmpty()) for (Map.Entry<String, View> en : kmap.entrySet()) {
-            if (!oldk.contains(en.getKey()) && want.indexOf(en.getValue()) >= want.size() - 4) You.enterRow(en.getValue());
+            if (!oldk.contains(en.getKey()) && want.indexOf(en.getValue()) >= want.size() - 4) {
+                You.enterRow(en.getValue());
+                glide = You.on;
+            }
         }
         rows.requestLayout();
         typing();
@@ -3745,7 +3753,7 @@ final class Chat {
         boolean ct = attach != null || field.getText().toString().trim().length() > 0;
         if (rec != null) mark(sendButton, "send", "Send voice message");
         else if (ct) mark(sendButton, "send", "Send");
-        else if (sending > 0) mark(sendButton, "clock", "Sending");
+        else if (sending > 0) mark(sendButton, You.on ? "spin" : "clock", "Sending");
         else mark(sendButton, "mic", "Record voice message");
     }
 
