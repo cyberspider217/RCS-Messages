@@ -738,7 +738,7 @@ final class Notify {
     private static Icon face(Context cx, String sender) {
         Uri u4 = cok(cx) ? Contacts.photo(cx, sender) : null;
         if (u4 == null) {
-            return Icon.createWithBitmap(art(ART_PERSON, 8, WHITE, PURPLE));
+            return Icon.createWithBitmap(You.avatarBitmap(cx, cok(cx) ? Contacts.name(cx, sender) : null, sender));
         }
         try (InputStream in4 = cx.getContentResolver().openInputStream(u4)) {
             Bitmap bm = BitmapFactory.decodeStream(in4);

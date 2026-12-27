@@ -1776,7 +1776,7 @@ public final class Main extends Activity implements Chat.Host {
                 if (rw.getParent() != null) ((ViewGroup) rw.getParent()).removeView(rw);
             } else {
                 View lead = pk ? ptile() : r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
-                        : UiHelper.avatar(this, nm, (Integer) r[7], 44);
+                        : yav(((String[]) r[5]).length == 1 ? ((String[]) r[5])[0] : null, () -> UiHelper.avatar(this, nm, (Integer) r[7], 44));
                 rw = UiHelper.listRow(this, lead, nm, pv, pn ? UiHelper.glyphView(this, "pin", UiHelper.DIM, 1)
                                 : nd ? UiHelper.glyphView(this, "reply", UiHelper.DIM, 1) : null,
                         tm, uc, UiHelper.PRIMARY, () -> {
@@ -2360,6 +2360,21 @@ public final class Main extends Activity implements Chat.Host {
         }
     }
 
+    /**
+     * Messages (fork): builds an avatar whose fallback colors come from the address.
+     * @param address the address, or null for a group / unknown
+     * @param mk      builds the avatar
+     * @return the avatar
+     */
+    private static <V extends View> V yav(String address, java.util.function.Supplier<V> mk) {
+        You.nextSeed = You.on ? (address == null ? "" : address) : null;
+        try {
+            return mk.get();
+        } finally {
+            You.nextSeed = null;
+        }
+    }
+
     /** Messages (fork): the Material 3 empty chat list card, or null. */
     private View ycard;
 
@@ -2845,7 +2860,7 @@ public final class Main extends Activity implements Chat.Host {
             String nm = r[0].isEmpty() ? r[1] : r[0];
             LinearLayout rw = UiHelper.across(this);
             rw.setMinimumHeight(52 * u);
-            rw.addView(UiHelper.avatar(this, nm, db.colr(r[1], nm), 40));
+            rw.addView(yav(r[1], () -> UiHelper.avatar(this, nm, db.colr(r[1], nm), 40)));
             LinearLayout tx = UiHelper.column(this, UiHelper.line(this, nm, UiHelper.TEXT, false),
                     UiHelper.line(this, r[1], UiHelper.DIM, false));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -4260,7 +4275,7 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout who = UiHelper.column(this);
         who.setGravity(Gravity.CENTER_HORIZONTAL);
         who.setPadding(16 * u, 8 * u, 16 * u, 16 * u);
-        View av = UiHelper.avatar(this, nm, db.colr(n, nm), 64);
+        View av = yav(n, () -> UiHelper.avatar(this, nm, db.colr(n, nm), 64));
         Uri pu = photo(n);
         if (pu != null) {
             try {

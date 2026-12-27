@@ -3709,7 +3709,9 @@ final class Chat {
      */
     private void face(FrameLayout fr, String number, String name, int units) {
         int sd = units * unit;
+        You.nextSeed = You.on ? (number == null ? "" : number) : null;
         fr.addView(UiHelper.avatar(ac, name, number == null ? fill(name) : host.color(number, name), units), new FrameLayout.LayoutParams(sd, sd));
+        You.nextSeed = null;
         if (number == null) return;
         Consumer<Bitmap> put = bm -> {
             fr.removeAllViews();

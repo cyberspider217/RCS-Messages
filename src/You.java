@@ -208,10 +208,82 @@ final class You {
      * @return {container, on container}
      */
     static int[] avatar(int fill) {
+        String sd = nextSeed;
+        nextSeed = null;
+        if (sd != null) return seedColors(sd);
         float[] h = new float[3];
         Color.colorToHSV(fill, h);
-        return dark ? new int[]{hsl(h[0], .48f, .30f), hsl(h[0], .70f, .88f)}
-                : new int[]{hsl(h[0], .58f, .82f), hsl(h[0], .82f, .22f)};
+        return tone(h[0]);
+    }
+
+    /** Set right before UiHelper.avatar so the next fallback avatar takes its colors from this address. */
+    static String nextSeed;
+
+    /**
+     * Fallback avatar colors from an address: a stable FNV-1a hash of the address w/o whitespace turned
+     * into a hue by the golden angle, then fixed lightness / saturation per theme. No address gives the
+     * primary container colors.
+     * @param address the phone number / address, or null
+     * @return {background, content}
+     */
+    static int[] seedColors(String address) {
+        String sd = address == null ? "" : address.replaceAll("\\s+", "");
+        if (sd.isEmpty()) return new int[]{PRI_C, ON_PRI_C};
+        int h = 0x811c9dc5;
+        for (int k = 0; k < sd.length(); k++) {
+            h ^= sd.charAt(k);
+            h *= 0x01000193;
+        }
+        float hue = (float) (((h & Integer.MAX_VALUE) * 137.508d) % 360d);
+        return tone(hue);
+    }
+
+    private static int[] tone(float hue) {
+        return dark ? new int[]{hsl(hue, .48f, .30f), hsl(hue, .70f, .88f)}
+                : new int[]{hsl(hue, .58f, .82f), hsl(hue, .82f, .22f)};
+    }
+
+    /**
+     * A notification avatar bitmap in the same colors: the first letter of a name, or the person icon for a
+     * number.
+     * @param cx      any context
+     * @param name    the display name, or null
+     * @param address the address, the color seed
+     * @return the bitmap
+     */
+    static android.graphics.Bitmap avatarBitmap(Context cx, String name, String address) {
+        boolean dk = Theme.dark(cx);
+        boolean was = dark;
+        dark = dk;
+        int[] c = seedColors(address);
+        dark = was;
+        int n = dp(cx, 64);
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bm);
+        Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pt.setColor(c[0]);
+        cv.drawCircle(n / 2f, n / 2f, n / 2f, pt);
+        pt.setColor(c[1]);
+        String s = name == null ? "" : name.trim();
+        if (!s.isEmpty() && Character.isLetter(s.codePointAt(0))) {
+            pt.setTextSize(n * .45f);
+            pt.setTextAlign(Paint.Align.CENTER);
+            pt.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 500, false));
+            Rect r = new Rect();
+            String l = new String(Character.toChars(s.codePointAt(0))).toUpperCase(java.util.Locale.ROOT);
+            pt.getTextBounds(l, 0, l.length(), r);
+            cv.drawText(l, n / 2f, n / 2f + r.height() / 2f, pt);
+        } else {
+            Path p = Icons.get("person");
+            if (p != null) {
+                cv.save();
+                cv.translate(n * .25f, n * .25f);
+                cv.scale(n * .5f / 24f, n * .5f / 24f);
+                cv.drawPath(p, pt);
+                cv.restore();
+            }
+        }
+        return bm;
     }
 
     /** HSL to an opaque color, for soft avatar fallback colors. */
