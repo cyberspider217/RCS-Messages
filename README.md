@@ -48,7 +48,7 @@ Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) b
 <details>
   <summary>For Obtainium users</summary>
   
-> When adding it to Obtainium, **turn on "Include prereleases"**. Miracle Player is still in pre-release, and Obtainium will skip it otherwise. You can turn it off once stable releases are available.
+> When adding it to Obtainium, **turn on "Include prereleases"**. Messages is still in pre-release, and Obtainium will skip it otherwise. You can turn it off once stable releases are available.
   
 </details>
 <details>
