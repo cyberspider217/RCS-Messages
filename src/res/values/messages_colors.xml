@@ -2,5 +2,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Kururin -->
 <resources>
-    <color name="ic_msg_bg">#DDE3FF</color>
+    <color name="ic_msg_bg">#FFFFFF</color>
 </resources>

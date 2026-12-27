@@ -992,31 +992,54 @@ final class You {
         v.animate().alpha(1f).setDuration(150).setInterpolator(STD).start();
     }
 
+    /** The platform's fast_out_extra_slow_in curve, used by Android's own activity transitions. */
+    private static final android.animation.TimeInterpolator FOESI;
+
+    static {
+        Path p = new Path();
+        p.moveTo(0, 0);
+        p.cubicTo(.05f, 0, .133333f, .06f, .166666f, .4f);
+        p.cubicTo(.208333f, .82f, .25f, 1f, 1f, 1f);
+        FOESI = new android.view.animation.PathInterpolator(p);
+    }
+
     /**
-     * Screen change, like Android's own page transitions: going deeper, the new page slides in from the right
-     * over the old one, which drifts left and dims; going back, the old page slides off to the right and the
-     * page behind drifts back in. Both pages stay opaque the whole time, so nothing shows through.
+     * Screen change, the way Android animates moving between screens of an app: opening, the new screen
+     * fades in fast while sliding the last 10% of the width from the right, over the old one, which moves 10%
+     * to the left; going back, the screen that closes slides 10% to the right and fades out over the one
+     * behind, which slides back in from 10% on the left. 450ms, fast_out_extra_slow_in.
      * @param v       the new screen content
-     * @param forward true when going deeper (list to chat), false when going back
+     * @param forward true when going deeper, false when going back
      */
     static void enter(android.view.View v, boolean forward) {
         if (!on) return;
         Context cx = v.getContext();
+        float w = cx.getResources().getDisplayMetrics().widthPixels;
         boolean bg = v.getBackground() == null;
         if (bg) v.setBackgroundColor(flat(v) ? PAGE : UiHelper.DEEP);
         Runnable done = () -> {
             if (bg) v.setBackground(null);
         };
-        float w = cx.getResources().getDisplayMetrics().widthPixels;
         if (backPage != null) {
-            // after a back gesture: the page behind settles from where the system preview left it
-            v.setScaleX(.92f);
-            v.setScaleY(.92f);
-            v.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(DECEL).withEndAction(done).start();
+            // after a back gesture: the screen behind is already on show; it just settles
+            v.setScaleX(.95f);
+            v.setScaleY(.95f);
+            v.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(FOESI).withEndAction(done).start();
             return;
         }
-        v.setTranslationX(forward ? w : -w * .25f);
-        v.animate().translationX(0f).setDuration(forward ? 400 : 350).setInterpolator(DECEL).withEndAction(done).start();
+        if (forward) {
+            v.setAlpha(0f);
+            v.setTranslationX(w * .10f);
+            v.animate().translationX(0f).setDuration(450).setInterpolator(FOESI).withEndAction(done).start();
+            v.animate().alpha(1f);
+            android.animation.ObjectAnimator fa = android.animation.ObjectAnimator.ofFloat(v, android.view.View.ALPHA, 0f, 1f);
+            fa.setDuration(83);
+            fa.setInterpolator(new android.view.animation.LinearInterpolator());
+            fa.start();
+        } else {
+            v.setTranslationX(-w * .10f);
+            v.animate().translationX(0f).setDuration(450).setInterpolator(FOESI).withEndAction(done).start();
+        }
     }
 
     /** The scale, shift and pivot the back gesture left on the page, or null w/o a back gesture. */
@@ -1050,8 +1073,6 @@ final class You {
         iv.setImageBitmap(bm);
         iv.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
         iv.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        // the old frame covered the whole window; the new one gets its system bar padding later, so the
-        // picture is pulled back by that padding to stay exactly where the old screen was
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(old.getWidth(), old.getHeight());
         lp.leftMargin = -old.getPaddingLeft();
         lp.topMargin = -old.getPaddingTop();
@@ -1065,7 +1086,7 @@ final class You {
         };
         float w = old.getWidth();
         if (bp != null) {
-            // keep the shrunk, rounded page where the gesture left it, then slide it off the side it was pulled to
+            // the back gesture already showed the shrunk page; it fades away where it is
             iv.setPivotX(bp[2]);
             iv.setPivotY(bp[3]);
             iv.setScaleX(osx < .999f ? osx : bp[0]);
@@ -1079,20 +1100,19 @@ final class You {
                 }
             });
             iv.setClipToOutline(true);
-            iv.setElevation(dp(ac, 6));
-            float dir = bp[1] < 0 ? -1 : 1;
-            iv.animate().translationX(iv.getTranslationX() + dir * w).setDuration(250).setInterpolator(STD)
-                    .withEndAction(gone).start();
+            iv.animate().alpha(0f).setDuration(150).setInterpolator(STD).withEndAction(gone).start();
             return;
         }
         if (forward) {
-            // under the new page: drift left and dim
-            iv.animate().translationX(-w * .25f).alpha(.55f).setDuration(400).setInterpolator(DECEL)
-                    .withEndAction(gone).start();
+            // under the new screen, which covers it within 83ms
+            iv.animate().translationX(-w * .10f).setDuration(450).setInterpolator(FOESI).withEndAction(gone).start();
         } else {
-            // on top: slide off to the right
-            iv.setElevation(dp(ac, 6));
-            iv.animate().translationX(w).setDuration(350).setInterpolator(DECEL).withEndAction(gone).start();
+            iv.animate().translationX(w * .10f).setDuration(450).setInterpolator(FOESI).withEndAction(gone).start();
+            android.animation.ObjectAnimator fa = android.animation.ObjectAnimator.ofFloat(iv, android.view.View.ALPHA, 1f, 0f);
+            fa.setStartDelay(35);
+            fa.setDuration(83);
+            fa.setInterpolator(new android.view.animation.LinearInterpolator());
+            fa.start();
         }
     }
 

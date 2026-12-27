@@ -1708,7 +1708,7 @@ public class RcsClient {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
                 case RCS: return md == Db.RCS && cp >= 0 && (cp & 1) == 0 ? (many ? "RCS without MLS, a member has no RCS" : "RCS without MLS, peer has no RCS") : "RCS without MLS";
-                case LOOK: return "Automagic: RCS when available, otherwise " + (many ? "MMS" : "SMS or MMS");
+                case LOOK: return "Automatic: RCS when available, otherwise " + (many ? "MMS" : "SMS or MMS");
                 case SMS: return "SMS for text, MMS for files.";
                 case MMS: return "MMS for text and files.";
                 default: return md == Db.RCS ? "Waiting for RCS registration"
@@ -2025,10 +2025,10 @@ public class RcsClient {
                 : "Waiting for RCS registration. Nothing sent.";
         if (md == Db.E2EE && nomls(cp)) return "The other phone has RCS but doesn't support RCS encryption (MLS), "
                 + "which is normal for iPhones right now. Encrypted RCS can't work with it. Set Transport in the chat "
-                + "details to Automagic (encrypts when it can) or Plaintext RCS. Nothing sent.";
+                + "details to Automatic (encrypts when it can) or Plaintext RCS. Nothing sent.";
         if (md == Db.E2EE) return sm == Db.E2EE
                 ? "This chat is set to Encrypted RCS only and encryption isn't ready. To send anyway, open the chat "
-                + "details and set Transport to Automagic or Plaintext RCS. Nothing sent."
+                + "details and set Transport to Automatic or Plaintext RCS. Nothing sent."
                 : "Your Default transport is Encrypted RCS and encryption isn't ready for this chat. Change it in "
                 + "Settings > About > advanced options, or set this chat's Transport in its details. Nothing sent.";
         if (fp == Db.PETF) return "This chat is pinned to legacy encryption, which isn't ready. Nothing sent.";

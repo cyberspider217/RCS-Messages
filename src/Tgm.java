@@ -2723,7 +2723,7 @@ final class Tgm {
             case 35: return "Group not found";
             case 36: return "Not a member of this group";
             case 37: return "Group admin only";
-            case 38: return "Automagic sign-in restricted";
+            case 38: return "Automatic sign-in restricted";
             case 39: return "Register again";
             case 40: return "Recipient doesn't use RCS";
             case 41: return "Number can't be added, not eligible";

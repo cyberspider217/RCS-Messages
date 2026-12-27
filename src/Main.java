@@ -826,11 +826,16 @@ public final class Main extends Activity implements Chat.Host {
         });
         You.ime(fr);
         You.frame(content);
-        boolean fwd = v != INBOX && was == INBOX || v == CHAT && was != CHAT || v == SETTINGS && was == SETTINGS && !spg.isEmpty();
-        if (vw != was || v == SETTINGS) {
+        String pk = v + "|" + (v == SETTINGS ? spg : "") + "|" + (v == INBOX ? (arcv ? "a" : trcv ? "t" : "") : "")
+                + "|" + (v == CHAT ? tid : 0);
+        int dep = v == INBOX ? (arcv || trcv ? 1 : 0) : v == SETTINGS ? (spg.isEmpty() ? 1 : 2) : v == ADV ? 2 : 1;
+        if (!pk.equals(pageKey) && pageKey != null) {
+            boolean fwd = dep > pageDepth || dep == pageDepth && v != INBOX;
             You.leave(this, fr, fwd);
             You.enter(content, fwd);
         }
+        pageKey = pk;
+        pageDepth = dep;
         setContentView(fr);
         backs();
     }
@@ -1967,6 +1972,10 @@ public final class Main extends Activity implements Chat.Host {
             });
         });
     }
+
+    /** Messages (fork): the page on screen (screen, settings page, list view, chat) and how deep it is. */
+    private String pageKey;
+    private int pageDepth;
 
     /** Messages (fork): set to open the single-chat menu instead of the selection on the next hold. */
     private boolean ymenu;
@@ -3173,7 +3182,7 @@ public final class Main extends Activity implements Chat.Host {
                     side(bd, UiHelper.text(this, "RCS isn't registered right now, so chats go as SMS/MMS. Turn RCS chats "
                             + "on to try registering again.", UiHelper.DIM, false), 0);
                 }
-                bd.addView(UiHelper.switchRow(this, "Automagically resend as text (SMS/MMS)",
+                bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {
                             sp.edit().putBoolean(RcsAuto.AFB, v).apply();
                             RcsAuto.plan(getApplicationContext(), db);
