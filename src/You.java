@@ -241,7 +241,7 @@ final class You {
         rw.getLocationInWindow(a);
         fr.getLocationInWindow(b);
         int cx = a[0] - b[0] + rw.getWidth() / 2;
-        if (cx < fr.getWidth() / 2) return;
+        if (cx < fr.getWidth() / 2 || rw.getWidth() > fr.getWidth() / 2) return;
         int gap = b[0] + fr.getWidth() - fr.getPaddingRight() - (a[0] + rw.getWidth());
         lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
         lp.setMarginStart(0);
@@ -984,6 +984,11 @@ final class You {
     }
 
     // ---------------------------------------------------------------- chat list
+
+    /** A picked chat row in selection mode: a secondaryContainer pill. */
+    static void picked(android.view.View rw) {
+        rw.setBackground(ripple(round(rw.getContext(), SEC_C, 100), null));
+    }
 
     /** Chat list padding: 8dp around the pill rows, room for the Start chat button at the end. */
     static void listPad(android.view.View box) {

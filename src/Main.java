@@ -1777,7 +1777,8 @@ public final class Main extends Activity implements Chat.Host {
                         }, () -> hold(t));
                 rw.setContentDescription(nm + ", " + pv + ", " + tm + (uc > 0 ? ", " + uc + " unread" : "")
                         + (pn ? ", pinned" : "") + (nd ? ", waiting for your reply" : ""));
-                if (pk) rw.setBackgroundColor(UiHelper.RAISED);
+                if (pk && You.on) You.picked(rw);
+                else if (pk) rw.setBackgroundColor(UiHelper.RAISED);
                 boolean ar = (Boolean) r[9];
                 long rts = (Long) r[3];
                 String rnm = (String) r[1];
@@ -1813,9 +1814,10 @@ public final class Main extends Activity implements Chat.Host {
         int u = UiHelper.unit(this);
         FrameLayout tl = new FrameLayout(this);
         tl.setBackground(new UiHelper.Box(this, UiHelper.PRIMARY, 0, UiHelper.DEEP, false));
-        tl.addView(UiHelper.glyphView(this, "done", UiHelper.TEXT, 1), new FrameLayout.LayoutParams(16 * u, 16 * u, Gravity.CENTER));
+        tl.addView(UiHelper.glyphView(this, "done", You.on ? You.ON_PRI : UiHelper.TEXT, 1), new FrameLayout.LayoutParams(16 * u, 16 * u, Gravity.CENTER));
+        if (You.on) tl.setLayoutParams(new LinearLayout.LayoutParams(You.dp(this, 48), You.dp(this, 48)));
         tl.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tl.setLayoutParams(new LinearLayout.LayoutParams(44 * u, 44 * u));
+        if (!You.on) tl.setLayoutParams(new LinearLayout.LayoutParams(44 * u, 44 * u));
         return tl;
     }
 
@@ -1863,6 +1865,7 @@ public final class Main extends Activity implements Chat.Host {
         boolean pa = ps.stream().allMatch(r -> (Long) r[10] > 0);
         boolean aa = ps.stream().allMatch(r -> (Boolean) r[9]);
         boolean ma = ps.stream().allMatch(r -> ((Integer) r[8] & Db.TMU) != 0);
+        if (You.on) return ysbar(ps, dm, ur, pa, aa, ma);
         LinearLayout br = UiHelper.across(this);
         br.setMinimumHeight(56 * u);
         br.setPadding(0, 0, 4 * u, 0);
@@ -1892,6 +1895,62 @@ public final class Main extends Activity implements Chat.Host {
             drop(dm, "Deleted " + (dm.size() == 1 ? dm.values().iterator().next() : dm.size() + " chats"));
         }));
         return UiHelper.column(this, br, fw);
+    }
+
+    /** Messages (fork): set to open the single-chat menu instead of the selection on the next hold. */
+    private boolean ymenu;
+
+    /**
+     * Messages (fork): the GrapheneOS-style selection top bar: close, the count, archive, delete and an
+     * overflow menu w/ the other actions (and the full chat menu when one chat is picked).
+     */
+    private View ysbar(ArrayList<Object[]> ps, LinkedHashMap<Long, String> dm, boolean ur, boolean pa, boolean aa,
+            boolean ma) {
+        LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
+        m.put(ur ? "Mark as read" : "Mark as unread", () -> {
+            lact(ur ? "marking chats read" : "marking chats unread", () -> ps.forEach(r -> {
+                if (!ur) db.sunr((Long) r[0], true);
+                else if ((Integer) r[4] > 0) markRead((Long) r[0]);
+            }));
+            sclr();
+        });
+        m.put(pa ? "Unpin" : "Pin", () -> {
+            lact(pa ? "unpinning chats" : "pinning chats", () -> ps.forEach(r -> {
+                if (pa || (Long) r[10] == 0) db.spin((Long) r[0], !pa);
+            }));
+            sclr();
+        });
+        m.put(ma ? "Unmute" : "Mute", () -> {
+            lact(ma ? "unmuting chats" : "muting chats", () -> ps.forEach(r -> {
+                if (ma || ((Integer) r[8] & Db.TMU) == 0) db.scmu((Long) r[0], ma ? 0 : -1);
+            }));
+            sclr();
+        });
+        if (ps.size() == 1) {
+            long one = (Long) ps.get(0)[0];
+            m.put("More options for this chat", () -> {
+                sclr();
+                ymenu = true;
+                hold(one);
+            });
+        }
+        UiHelper.Press more = UiHelper.iconButton(this, "more", "More options", 0, UiHelper.TEXT, null);
+        more.setOnClickListener(v -> popm(more, m));
+        View arch = UiHelper.iconButton(this, "archive", aa ? "Unarchive" : "Archive", 0, UiHelper.TEXT, () -> {
+            lact(aa ? "unarchiving chats" : "archiving chats", () -> ps.forEach(r -> {
+                if (aa) db.sarc((Long) r[0], 0);
+                else if (!(Boolean) r[9]) db.sarc((Long) r[0], Math.max(System.currentTimeMillis(), (Long) r[3]));
+            }));
+            sclr();
+        });
+        View del = UiHelper.iconButton(this, "delete", "Delete", 0, UiHelper.TEXT, () -> {
+            pks.clear();
+            drop(dm, "Deleted " + (dm.size() == 1 ? dm.values().iterator().next() : dm.size() + " chats"));
+        });
+        LinearLayout br = UiHelper.bar(this, this::sclr, "Close selection", null, String.valueOf(pks.size()), arch, del, more);
+        UiHelper.swap(br.getChildAt(0), "close");
+        ((TextView) br.getChildAt(1)).setFontFeatureSettings("tnum");
+        return br;
     }
 
     /**
@@ -1942,10 +2001,11 @@ public final class Main extends Activity implements Chat.Host {
      * @param t the thread id
      */
     private void hold(long t) {
-        if (!pks.isEmpty()) {
+        if (!pks.isEmpty() || You.on && !ymenu) {
             ptog(t);
             return;
         }
+        ymenu = false;
         Object[] tg = (Object[]) rfind(t).getTag();
         String[] pe = (String[]) tg[1];
         boolean one = pe.length == 1 && ((Integer) tg[3] & 1) != 0;
