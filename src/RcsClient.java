@@ -1702,7 +1702,8 @@ public class RcsClient {
             if (!mg.isEmpty() && !ended(cx,line,mg))
                 return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
             int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE,Long.MAX_VALUE);
-            switch (RcsAuto.pick(md,fpq(cx,db,th,md,fp),useq(db,th,md,seen),alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
+            boolean pr = !many && rc.length == 1 && offer(cx,db,th,md,fp,tk) && nomls(cp);
+            switch (RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,seen,pr),alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
                 case RCS: return md == Db.RCS && cp >= 0 && (cp & 1) == 0 ? (many ? "RCS without MLS, a member has no RCS" : "RCS without MLS, peer has no RCS") : "RCS without MLS";
@@ -1842,7 +1843,15 @@ public class RcsClient {
                 if (!gi.isEmpty()) return RcsAuto.mls(cx,db,th,ln,gi,gi,mg,tx,tk);
                 return RcsAuto.mls(cx,db,th,ln,pe[0],RcsAuto.nums(cx,ln,pe)[0],mg,tx,tk);
             }
-            RcsAuto.Way way = RcsAuto.pick(md,fpq(cx,db,th,md,fp),useq(db,th,md,seen),live,tk!=null,many,ur!=null||sj,-1);
+            // Messages (fork): a peer w/ RCS but no MLS at all (e.g. an iPhone) can't do encryption, so an
+            // Automagic chat sends plain RCS right away instead of waiting for encryption that never comes.
+            boolean pr = false;
+            if (!many && pe.length == 1 && offer(cx,db,th,md,fp,tk)) {
+                if (cp < 0) cp = RcsAuto.capc(db,ln.msis,RcsAuto.nums(cx,ln,pe),tk);
+                pr = nomls(cp);
+                if (pr) p("send: thread " + th + " peer caps " + cp + ", RCS w/o MLS, sending plain RCS");
+            }
+            RcsAuto.Way way = RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,seen,pr),live,tk!=null,many,ur!=null||sj,pr ? cp : -1);
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT && offer(cx,db,th,md,fp,tk)) return MWRN + NOTREADY;
             if (way == RcsAuto.Way.WAIT) return md == Db.RCS ? "This line needs an RCS registration. Nothing sent." : "Waiting for encryption. Nothing sent.";
@@ -1857,7 +1866,7 @@ public class RcsClient {
                 np = RcsAuto.nums(cx,ln,pe);
                 if (cp < 0) cp = RcsAuto.capc(db,ln.msis,np,tk);
                 if (many && !db.rgid(th).isEmpty()) cp |= 1;
-                way = RcsAuto.pick(md,fpq(cx,db,th,md,fp),useq(db,th,md,db.seen(th)),alive(db,th,ln.msis,tk,sp),true,many,ur!=null||sj,cp);
+                way = RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,db.seen(th),pr),alive(db,th,ln.msis,tk,sp),true,many,ur!=null||sj,cp);
             }
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT && offer(cx,db,th,md,fp,tk)) return MWRN + NOTREADY;
@@ -1958,8 +1967,17 @@ public class RcsClient {
      * @param seen the chat's history flag
      * @return the flag to hand to {@link RcsAuto#pick}
      */
-    static boolean useq(Db db, long th, int md, boolean seen) {
-        return seen && !plain(db, th, md);
+    static boolean useq(Db db, long th, int md, boolean seen, boolean pr) {
+        return seen && !(pr || plain(db, th, md));
+    }
+
+    /**
+     * Messages (fork): tells if looked-up caps show a peer w/ RCS but w/o any MLS support.
+     * @param cp the caps bits, below 0 when unknown
+     * @return true for RCS w/o MLS
+     */
+    static boolean nomls(int cp) {
+        return cp >= 0 && (cp & 1) != 0 && (cp & 12) == 0;
     }
 
     /**
@@ -1972,8 +1990,8 @@ public class RcsClient {
      * @param fp the stored / default pathway
      * @return the pathway for pick
      */
-    static int fpq(Context cx, Db db, long th, int md, int fp) {
-        return fp == Db.PMLS && plain(db, th, md) && !pinned(cx, db, th) ? Db.PNONE : fp;
+    static int fpq(Context cx, Db db, long th, int md, int fp, boolean pr) {
+        return fp == Db.PMLS && (pr || plain(db, th, md)) && !pinned(cx, db, th) ? Db.PNONE : fp;
     }
 
     /**
