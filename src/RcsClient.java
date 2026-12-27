@@ -1257,6 +1257,7 @@ public class RcsClient {
      */
     static int umb(byte[] b4) throws IOException {
         String[] t4 = utag(b4);
+        if (t4[0].contains("rcs.mls")) p("caps: peer tag " + t4[0] + "=" + t4[1]);
         int o4 = t4[0].equals(Tgm.MTAG[1][0]) && t4[1].matches("[+-]?[0-9]+") && new java.math.BigInteger(t4[1]).equals(new java.math.BigInteger(Tgm.MTAG[1][1])) ? 4
                 : t4[0].equals(Tgm.MTAG[2][0]) && Boolean.parseBoolean(t4[1]) ? 8 : 0;
         if (t4[0].equals("+g.3gpp.iari-ref") && (t4[1].contains("iari.rcse.im") || t4[1].contains("iari.rcs.fthttp"))) o4 |= 1;
@@ -1804,6 +1805,7 @@ public class RcsClient {
             if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && !sj && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
                 cp = RcsAuto.capc(db,ln.msis,new String[]{to},tk);
+                p("send: thread " + th + " peer caps " + cp + " (1 RCS, 4 MLS launch " + Tgm.MTAG[1][1] + ", 8 MLS groups), MLS start needs 1+4");
                 if ((cp & 5) == 5) {
                     gt = to;
                     gm = new String[]{to};
