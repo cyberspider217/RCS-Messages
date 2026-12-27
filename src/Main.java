@@ -2935,7 +2935,7 @@ public final class Main extends Activity implements Chat.Host {
             rw.setMinimumHeight(52 * u);
             rw.addView(yav(r[1], () -> UiHelper.avatar(this, nm, db.colr(r[1], nm), 40)));
             LinearLayout tx = UiHelper.column(this, UiHelper.line(this, nm, UiHelper.TEXT, false),
-                    UiHelper.line(this, r[1], UiHelper.DIM, false));
+                    UiHelper.line(this, You.on ? You.phone(r[1]) : r[1], UiHelper.DIM, false));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
             lp.setMarginStart(12 * u);
             rw.addView(tx, lp);

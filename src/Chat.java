@@ -1450,7 +1450,7 @@ final class Chat {
         for (int cpos = 0; cpos < rows.getChildCount(); cpos++) prev.put(rows.getChildAt(cpos).getTag(), rows.getChildAt(cpos));
         List<View> want = new ArrayList<>();
         Map<String, View> kmap = new HashMap<>();
-        if (wtop) want.add(rget(prev, Arrays.asList("t", rcs, ttl, hnt), this::topLine));
+        if (wtop) want.add(rget(prev, Arrays.asList("t", rcs, ttl, hnt, msgs.isEmpty() ? 0 : msgs.get(0).xp), this::topLine));
         LocalDate dy = null, tday = LocalDate.now();
         int ptk = 0;
         for (int ix = 0; ix < msgs.size(); ix++) {
@@ -1883,13 +1883,17 @@ final class Chat {
     private View topLine() {
         String tt = ttl;
         String hn = hnt;
-        String s = !rcs ? "Texting with " + tt + " (SMS/MMS)" : group && tt.equals(Db.GCHAT) ? "RCS group chat" : "RCS chat with " + tt;
+        int ftk = You.on && !group && !msgs.isEmpty() ? You.wire(msgs.get(0).xp) : 0;
+        boolean trcs = ftk == 0 ? rcs : ftk != 1;
+        if (ftk == 2) hn = "";
+        if (ftk == 3) hn = "MLS encrypted RCS";
+        String s = !trcs ? "Texting with " + tt + " (SMS/MMS)" : group && tt.equals(Db.GCHAT) ? "RCS group chat" : "RCS chat with " + tt;
         TextView tv = UiHelper.text(ac, s, UiHelper.DIM, false);
         You.label(tv);
         tv.setGravity(Gravity.CENTER);
         LinearLayout rw = UiHelper.across(ac);
         rw.setGravity(Gravity.CENTER);
-        if (rcs && hn != null && hn.startsWith("MLS encrypted RCS")) {
+        if (trcs && hn != null && hn.startsWith("MLS encrypted RCS")) {
             rw.addView(You.on ? You.lockMark(ac) : UiHelper.glyphView(ac, "lock", UiHelper.DIM, 1));
             tv.setContentDescription("Encrypted " + s);
             rw.addView(tv, inset(8));
