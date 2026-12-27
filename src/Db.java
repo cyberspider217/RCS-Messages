@@ -2859,7 +2859,17 @@ final class Db extends SQLiteOpenHelper {
          * @return true when the folder hides the chat from All
          */
         boolean hides(int k4, long t4) {
-            return hid && !exc.contains(t4) && (inc.contains(t4) || (ty & k4) != 0);
+            return hid && holds(k4, t4);
+        }
+
+        /**
+         * Messages (fork): checks whether a chat belongs to the folder (the unread filter doesn't count).
+         * @param k4 the type bits of the chat, from {@link Fs#kind}
+         * @param t4 the thread id
+         * @return true when the chat belongs to the folder
+         */
+        boolean holds(int k4, long t4) {
+            return !exc.contains(t4) && (inc.contains(t4) || (ty & k4) != 0);
         }
 
         /**

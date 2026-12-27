@@ -2391,6 +2391,8 @@ public final class Main extends Activity implements Chat.Host {
      */
     private boolean hidn(int kd, long t) {
         for (Db.Fol f : fvis()) if (f.hides(kd, t)) return true;
+        // Messages (fork): a hidden folder hides its chats too; a search still finds them
+        for (Db.Fol f : fls) if (fhid(f.id) && f.holds(kd, t)) return true;
         return false;
     }
 
@@ -2461,7 +2463,7 @@ public final class Main extends Activity implements Chat.Host {
             boolean tr = (Boolean) ((Object[]) tg[5])[11];
             if (tr) nt++;
             else if (ar) na++;
-            boolean in = trcv ? tr : !tr && (arcv ? ar : !ar && (f == null ? !hidn((Integer) tg[3], (Long) tg[2]) : f.has((Integer) tg[3], (Long) tg[2], (Integer) tg[4])));
+            boolean in = trcv ? tr : !tr && (arcv ? ar : !ar && (f == null ? srch && !q.isEmpty() || !hidn((Integer) tg[3], (Long) tg[2]) : f.has((Integer) tg[3], (Long) tg[2], (Integer) tg[4])));
             if (in) all++;
             boolean ok = in && (!srch || q.isEmpty() || ((String) tg[0]).contains(q) || mnum(ft.trim(), (String[]) tg[1]) != null);
             v.setVisibility(ok ? View.VISIBLE : View.GONE);
