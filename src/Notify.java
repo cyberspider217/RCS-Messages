@@ -631,18 +631,18 @@ final class Notify {
                         .setDesiredHeight(600).build());
         if (cd != null) {
             b4.addAction(new Notification.Action.Builder(
-                    Icon.createWithBitmap(art(ART_COPY, 2, WHITE, 0)), "Copy " + cd,
+                    You.icon(cx, "copy", WHITE), "Copy " + cd,
                     receiver(cx, thread, NotifyActions.COPY, cd, false)).build());
         }
         b4.addAction(new Notification.Action.Builder(
-                Icon.createWithBitmap(art(ART_REPLY, 2, WHITE, 0)), "Reply",
+                You.icon(cx, "reply", WHITE), "Reply",
                 receiver(cx, thread, NotifyActions.REPLY, null, true))
                 .addRemoteInput(new RemoteInput.Builder(NotifyActions.KEY_REPLY)
                         .setLabel("Reply").build())
                 .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
                 .setAllowGeneratedReplies(true).build());
         b4.addAction(new Notification.Action.Builder(
-                Icon.createWithBitmap(art(ART_READ, 2, WHITE, 0)), "Mark as read",
+                You.icon(cx, "read", WHITE), "Mark as read",
                 receiver(cx, thread, NotifyActions.READ, null, false))
                 .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ).build());
         nm.notify(tag(thread), ID, b4.build());
@@ -703,12 +703,35 @@ final class Notify {
                         .putExtra(EXTRA_THREAD, thread)
                         .putExtra(Main.EXTRA_SIG, Main.tsig(cx, thread)))
                 .setLocusId(new LocusId(sid))
-                .setIcon(pe.getIcon())
+                .setIcon(adaptive(cx, pe))
                 .setCategories(Collections.singleton(ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION));
         if (!group) {
             sb.setPerson(pe);
         }
         cx.getSystemService(ShortcutManager.class).pushDynamicShortcut(sb.build());
+    }
+
+    /**
+     * Messages (fork): the launcher shortcut icon of a person, as an adaptive bitmap the launcher masks.
+     * @param cx any context
+     * @param pe the person (key = address)
+     * @return the icon, the person's own icon when the photo can't be read
+     */
+    private static Icon adaptive(Context cx, Person pe) {
+        String ad = pe.getKey();
+        if (ad == null) return pe.getIcon();
+        try {
+            Uri u4 = cok(cx) ? Contacts.photo(cx, ad) : null;
+            Bitmap bm = null;
+            if (u4 != null) {
+                try (InputStream in4 = cx.getContentResolver().openInputStream(u4)) {
+                    bm = BitmapFactory.decodeStream(in4);
+                }
+            }
+            return You.contactIcon(cx, cok(cx) ? Contacts.name(cx, ad) : null, ad, bm, true);
+        } catch (IOException | RuntimeException e4) {
+            return pe.getIcon();
+        }
     }
 
     /**
@@ -738,14 +761,14 @@ final class Notify {
     private static Icon face(Context cx, String sender) {
         Uri u4 = cok(cx) ? Contacts.photo(cx, sender) : null;
         if (u4 == null) {
-            return Icon.createWithBitmap(You.avatarBitmap(cx, cok(cx) ? Contacts.name(cx, sender) : null, sender));
+            return You.contactIcon(cx, cok(cx) ? Contacts.name(cx, sender) : null, sender, null);
         }
         try (InputStream in4 = cx.getContentResolver().openInputStream(u4)) {
             Bitmap bm = BitmapFactory.decodeStream(in4);
             if (bm == null) {
                 throw new IllegalStateException("contact photo does not decode: " + u4);
             }
-            return Icon.createWithBitmap(bm);
+            return You.contactIcon(cx, null, sender, bm);
         } catch (IOException e4) {
             throw new IllegalStateException("contact photo does not open: " + u4, e4);
         }

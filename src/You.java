@@ -26,6 +26,8 @@ final class You {
     static boolean on;
     /** Material 3 roles that UiHelper has no slot for. */
     static int SURF, SURF_LOW, SURF_HIGH, SURF_TOP, PRI_C, ON_PRI_C, SEC_C, ON_SEC_C, ON_PRI, OUT_V, SURF_LOWEST;
+    /** Settings-style pages: the page color and the grouped row container color. */
+    static int PAGE, CARD;
     private static Context app;
 
     private You() {
@@ -60,6 +62,8 @@ final class You {
             surfTop = mix(surfTop, 0xff000000, .3f);
         }
         SURF_LOWEST = black ? 0xff000000 : dk ? mix(surf, 0xff000000, .35f) : 0xffffffff;
+        PAGE = black ? 0xff000000 : surfC;
+        CARD = black ? mix(surfHigh, 0xff000000, .2f) : dk ? surfHigh : surf;
         SURF = surf;
         SURF_LOW = surfLow;
         SURF_HIGH = surfHigh;
@@ -615,7 +619,7 @@ final class You {
         float l = x + h / 2f, rr = x + w - h / 2f, kx = l + pos * (rr - l);
         pt.setColor(on ? ON_PRI : UiHelper.BORDER);
         c.drawCircle(kx, mid, r, pt);
-        if (pos > .6f && false) {
+        if (pos > .6f) {
             android.graphics.Path ck = Icons.get("done");
             if (ck != null) {
                 int sv = c.save();
@@ -1037,7 +1041,8 @@ final class You {
         if (!on) return bd;
         flat = true;
         Context cx = bd.getContext();
-        bd.setPadding(0, 0, 0, dp(cx, 24));
+        bd.setPadding(dp(cx, 16), 0, dp(cx, 16), dp(cx, 32));
+        bd.setClipToPadding(false);
         bd.setClipToPadding(false);
         Runnable redo = () -> restyle(bd);
         bd.setOnHierarchyChangeListener(new android.view.ViewGroup.OnHierarchyChangeListener() {
@@ -1114,9 +1119,9 @@ final class You {
         if (tt == null || tt.getText().length() == 0 || br.getChildCount() < 2) return;
         Context cx = cl.getContext();
         android.widget.TextView big = UiHelper.line(cx, tt.getText(), UiHelper.TEXT, false);
-        size(big, 28);
+        size(big, 32);
         big.setAccessibilityHeading(true);
-        big.setPadding(dp(cx, 16), dp(cx, 12), dp(cx, 16), dp(cx, 20));
+        big.setPadding(dp(cx, 4), dp(cx, 24), dp(cx, 4), dp(cx, 24));
         tt.setVisibility(android.view.View.INVISIBLE);
         tt.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         android.view.View sc = cl.getChildAt(1);
@@ -1146,15 +1151,8 @@ final class You {
             android.view.ViewGroup.MarginLayoutParams lp = (android.view.ViewGroup.MarginLayoutParams) lp0;
             if (heading(v)) {
                 android.widget.TextView t = (android.widget.TextView) v;
-                t.setPadding(dp(cx, 16), dp(cx, 24), dp(cx, 16), dp(cx, 8));
-                if (k > 0 && t.getTag(CARD_TAG) == null) {
-                    t.setTag(CARD_TAG, Boolean.TRUE);
-                    android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(
-                            new Drawable[]{new android.graphics.drawable.ColorDrawable(OUT_V)});
-                    ld.setLayerGravity(0, android.view.Gravity.TOP | android.view.Gravity.FILL_HORIZONTAL);
-                    ld.setLayerHeight(0, Math.max(1, dp(cx, 1)));
-                    t.setBackground(ld);
-                }
+                t.setPadding(dp(cx, 20), dp(cx, 20), dp(cx, 20), dp(cx, 6));
+                t.setBackground(null);
                 continue;
             }
             if (v instanceof android.view.ViewGroup && ((android.view.ViewGroup) v).getChildCount() == 0) {
@@ -1196,7 +1194,7 @@ final class You {
             boolean tap = v.isClickable() || v.hasOnClickListeners();
             Drawable old = v.getBackground();
             if (v instanceof android.widget.EditText) {
-                v.setBackground(round(cx, black ? SURF_HIGH : SURF_LOWEST, 16));
+                v.setBackground(round(cx, CARD, 16));
                 v.setPadding(dp(cx, 16), dp(cx, 16), dp(cx, 16), dp(cx, 16));
                 lp.leftMargin = dp(cx, 16);
                 lp.rightMargin = dp(cx, 16);
@@ -1204,18 +1202,205 @@ final class You {
                 v.setLayoutParams(lp);
                 continue;
             }
+            float tr = first ? dp(cx, 24) : dp(cx, 4), brd = last ? dp(cx, 24) : dp(cx, 4);
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setColor(CARD);
+            g.setCornerRadii(new float[]{tr, tr, tr, tr, brd, brd, brd, brd});
             if (old == null || v.getTag(CARD_TAG) != null) {
-                v.setBackground(tap ? ripple(null, new android.graphics.drawable.ColorDrawable(0xffffffff)) : null);
+                v.setBackground(tap ? ripple(g, null) : g);
                 v.setTag(CARD_TAG, Boolean.TRUE);
             }
-            if (v.getMinimumHeight() < dp(cx, 56)) v.setMinimumHeight(dp(cx, 56));
-            v.setPadding(dp(cx, 16), v.getPaddingTop(), dp(cx, 16), v.getPaddingBottom());
-            lp.topMargin = 0;
+            if (v.getMinimumHeight() < dp(cx, 64)) v.setMinimumHeight(dp(cx, 64));
+            v.setPadding(dp(cx, 20), Math.max(v.getPaddingTop(), dp(cx, 10)), dp(cx, 16), Math.max(v.getPaddingBottom(), dp(cx, 10)));
+            lp.topMargin = first ? (pv == null ? dp(cx, 4) : dp(cx, 12)) : dp(cx, 2);
             lp.bottomMargin = 0;
             lp.leftMargin = 0;
             lp.rightMargin = 0;
             v.setLayoutParams(lp);
         }
+    }
+
+    // ---------------------------------------------------------------- indicators, icons, onboarding
+
+    /**
+     * Draws the Material pull-to-refresh indicator: a raised circle w/ a progress arc that follows the pull,
+     * then spins while busy.
+     */
+    static void pull(Canvas c, android.view.View v, boolean busy, float f, int scrollY) {
+        Context cx = v.getContext();
+        float r = dp(cx, 20), cy = scrollY + dp(cx, 16) + r * (busy ? 1 : Math.min(1, f * 1.2f)), x = v.getWidth() / 2f;
+        Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pt.setColor(SURF_HIGH);
+        pt.setShadowLayer(dp(cx, 3), 0, dp(cx, 1), 0x40000000);
+        c.drawCircle(x, cy, r, pt);
+        pt.clearShadowLayer();
+        pt.setStyle(Paint.Style.STROKE);
+        pt.setStrokeWidth(dp(cx, 3));
+        pt.setStrokeCap(Paint.Cap.ROUND);
+        pt.setColor(UiHelper.PRIMARY);
+        float ir = dp(cx, 9);
+        RectF o = new RectF(x - ir, cy - ir, x + ir, cy + ir);
+        if (busy) {
+            long t = android.os.SystemClock.uptimeMillis();
+            float ph = (t % 1333) / 1333f;
+            c.drawArc(o, ph * 360f - 90, 30 + 240 * (float) (0.5 - 0.5 * Math.cos(ph * 2 * Math.PI)), false, pt);
+        } else {
+            pt.setAlpha(Math.round(255 * Math.min(1, .3f + f)));
+            c.drawArc(o, -90, 300 * f, false, pt);
+        }
+    }
+
+    /** An indeterminate circular progress indicator view (48dp). */
+    static android.view.View spinner(Context cx) {
+        android.view.View v = new android.view.View(cx) {
+            private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(Canvas c) {
+                float s = Math.min(getWidth(), getHeight()) / 24f;
+                int sv = c.save();
+                c.translate((getWidth() - 24 * s) / 2f, (getHeight() - 24 * s) / 2f);
+                c.scale(s, s);
+                spin(c, pt, UiHelper.PRIMARY, 255);
+                c.restoreToCount(sv);
+                if (isShown()) postInvalidateOnAnimation();
+            }
+        };
+        v.setLayoutParams(new android.widget.LinearLayout.LayoutParams(dp(cx, 40), dp(cx, 40)));
+        return v;
+    }
+
+    /**
+     * A Material icon as a bitmap, e.g. for notification actions.
+     * @param glyph the UiHelper glyph name
+     * @param color the ink
+     */
+    static android.graphics.drawable.Icon icon(Context cx, String glyph, int color) {
+        int n = dp(cx, 24);
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+        Path p = Icons.get(glyph);
+        if (p != null) {
+            Canvas cv = new Canvas(bm);
+            cv.scale(n / 24f, n / 24f);
+            Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pt.setColor(color);
+            cv.drawPath(p, pt);
+        }
+        return android.graphics.drawable.Icon.createWithBitmap(bm);
+    }
+
+    /**
+     * A contact icon for conversation notifications and launcher shortcuts: an adaptive bitmap (full-bleed
+     * color, letter or person icon in the middle) so the system and launcher can mask it to their shape.
+     * @param photo the contact photo, or null for the colored fallback
+     */
+    static android.graphics.drawable.Icon contactIcon(Context cx, String name, String address, android.graphics.Bitmap photo) {
+        return contactIcon(cx, name, address, photo, false);
+    }
+
+    /**
+     * @param adaptive true for a launcher shortcut (full-bleed adaptive bitmap), false for a notification
+     *                 person (a circle w/ transparent corners, which notifications show as is)
+     */
+    static android.graphics.drawable.Icon contactIcon(Context cx, String name, String address, android.graphics.Bitmap photo,
+            boolean adaptive) {
+        android.graphics.drawable.Icon ad = contactAdaptive(cx, name, address, photo);
+        if (adaptive) return ad;
+        int n = dp(cx, 64);
+        android.graphics.Bitmap full = lastFull;
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bm);
+        Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        pt.setShader(new android.graphics.BitmapShader(full, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP));
+        float inset = photo != null ? 0 : full.getWidth() * (18f / 108f);
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        float sc = n / (full.getWidth() - 2 * inset);
+        m.setScale(sc, sc);
+        m.preTranslate(-inset, -inset);
+        pt.getShader().setLocalMatrix(m);
+        cv.drawCircle(n / 2f, n / 2f, n / 2f, pt);
+        return android.graphics.drawable.Icon.createWithBitmap(bm);
+    }
+
+    private static android.graphics.Bitmap lastFull;
+
+    private static android.graphics.drawable.Icon contactAdaptive(Context cx, String name, String address,
+            android.graphics.Bitmap photo) {
+        int n = dp(cx, 108);
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bm);
+        Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        if (photo != null) {
+            int sd = Math.min(photo.getWidth(), photo.getHeight());
+            Rect src = new Rect((photo.getWidth() - sd) / 2, (photo.getHeight() - sd) / 2,
+                    (photo.getWidth() + sd) / 2, (photo.getHeight() + sd) / 2);
+            cv.drawBitmap(photo, src, new Rect(0, 0, n, n), pt);
+            lastFull = bm;
+            return android.graphics.drawable.Icon.createWithAdaptiveBitmap(bm);
+        }
+        boolean was = dark;
+        dark = Theme.dark(cx);
+        int[] c = seedColors(address);
+        dark = was;
+        cv.drawColor(c[0]);
+        pt.setColor(c[1]);
+        String s = name == null ? "" : name.trim();
+        int q = 0;
+        while (q < s.length() && !Character.isLetter(s.codePointAt(q))) q += Character.charCount(s.codePointAt(q));
+        if (q < s.length()) {
+            String l = new String(Character.toChars(s.codePointAt(q))).toUpperCase(java.util.Locale.ROOT);
+            pt.setTextSize(n * .32f);
+            pt.setTextAlign(Paint.Align.CENTER);
+            pt.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 500, false));
+            Rect r = new Rect();
+            pt.getTextBounds(l, 0, l.length(), r);
+            cv.drawText(l, n / 2f, n / 2f + r.height() / 2f, pt);
+        } else {
+            Path p = Icons.get("person");
+            if (p != null) {
+                cv.translate(n * .33f, n * .33f);
+                cv.scale(n * .34f / 24f, n * .34f / 24f);
+                cv.drawPath(p, pt);
+            }
+        }
+        lastFull = bm;
+        return android.graphics.drawable.Icon.createWithAdaptiveBitmap(bm);
+    }
+
+    /**
+     * Puts a leading icon on a top-level settings row (Material 3 Expressive list item).
+     * @param row   the row
+     * @param glyph the icon
+     * @return the row
+     */
+    static android.view.View lead(android.view.View row, String glyph) {
+        if (!on || !(row instanceof android.widget.LinearLayout)) return row;
+        Context cx = row.getContext();
+        android.widget.LinearLayout rw = (android.widget.LinearLayout) row;
+        android.view.View ic = UiHelper.glyphView(cx, glyph, UiHelper.DIM, 1);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(dp(cx, 24), dp(cx, 24));
+        lp.setMarginEnd(dp(cx, 20));
+        rw.addView(ic, 0, lp);
+        return rw;
+    }
+
+    /** An empty spacer that ends one settings group and starts the next. */
+    static android.view.View gap(Context cx) {
+        android.view.View v = new android.view.View(cx);
+        v.setLayoutParams(new android.widget.LinearLayout.LayoutParams(1, 1));
+        android.widget.FrameLayout f = new android.widget.FrameLayout(cx);
+        f.addView(v);
+        f.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, dp(cx, 10)));
+        return f;
+    }
+
+    /** The app icon as a view, for the setup pages (instead of the old pixel logo). */
+    static android.view.View logo(Context cx, int sizeDp) {
+        android.widget.ImageView iv = new android.widget.ImageView(cx);
+        iv.setImageDrawable(cx.getDrawable(R.mipmap.ic_messages));
+        iv.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        iv.setLayoutParams(new android.widget.LinearLayout.LayoutParams(dp(cx, sizeDp), dp(cx, sizeDp)));
+        return iv;
     }
 
     // ---------------------------------------------------------------- chat list
@@ -1288,7 +1473,7 @@ final class You {
             android.view.ViewGroup g = (android.view.ViewGroup) fr;
             for (int k = 0; k < g.getChildCount(); k++) {
                 if (flat(g.getChildAt(k))) {
-                    fr.setBackgroundColor(SURF);
+                    fr.setBackgroundColor(PAGE);
                     return;
                 }
             }

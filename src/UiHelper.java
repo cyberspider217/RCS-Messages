@@ -706,6 +706,10 @@ final class UiHelper {
             put("pause", 0x0000, 0x0000, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c,
                     0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x0000, 0x0000);
             put("chat", 0x00, 0x7e, 0x42, 0x5a, 0x42, 0x7e, 0x20, 0x00);
+            for (String g : new String[]{"palette", "bell", "sim", "mood", "shield", "tune", "info", "group", "bug", "key",
+                    "block", "license", "sound"}) {
+                put(g, 0x00, 0x7e, 0x42, 0x42, 0x42, 0x42, 0x7e, 0x00);
+            }
             put("spin", 0x3c, 0x42, 0x81, 0x81, 0x81, 0x81, 0x42, 0x3c);
             put("add-circle", 0x3c, 0x42, 0x99, 0xbd, 0xbd, 0x99, 0x42, 0x3c);
             put("archive", 0x00, 0xff, 0xff, 0x81, 0x99, 0x81, 0xff, 0x00);
@@ -2031,6 +2035,7 @@ final class UiHelper {
      * @return the view, sized to the cells
      */
     static View loader(Context cx, int n, int lit, int rest) {
+        if (You.on) return You.spinner(cx);
         int u = unit(cx);
         View v = new View(cx) {
             private final Paint pt = new Paint();
@@ -2606,6 +2611,12 @@ final class UiHelper {
         @Override
         protected void dispatchDraw(Canvas c) {
             super.dispatchDraw(c);
+            if (You.on) {
+                if (!busy && pullPx <= 0) return;
+                You.pull(c, this, busy, Math.min(1f, pullPx / Math.max(1f, limit)), getScrollY());
+                if (busy && isAttachedToWindow() && isShown()) postInvalidateOnAnimation();
+                return;
+            }
             int u = unit(getContext());
             int cl = 4 * u, gap = 2 * u;
             int left = (getWidth() - (8 * cl + 7 * gap)) / 2;

@@ -1008,7 +1008,7 @@ public final class Main extends Activity implements Chat.Host {
     /** Shows the welcome page, which asks for the SMS role. */
     private void welcome() {
         LinearLayout cl = page();
-        cl.addView(logo(6));
+        cl.addView(You.on ? You.logo(this, 96) : logo(6));
         put(cl, UiHelper.title(this, "Messages"), 24, false);
         TextView tx = UiHelper.text(this, "Messages must be your default SMS app to work.", UiHelper.DIM, false);
         tx.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1022,7 +1022,7 @@ public final class Main extends Activity implements Chat.Host {
     /** Shows the RCS page, which pairs a companion device to unlock the SIM check. */
     private void rcsPage() {
         LinearLayout cl = page();
-        cl.addView(logo(4));
+        cl.addView(You.on ? You.logo(this, 72) : logo(4));
         put(cl, UiHelper.title(this, "Turn on RCS"), 24, false);
         for (String s : RT) put(cl, para(s), 16, true);
         TextView lm = para("Learn more");
@@ -1288,7 +1288,7 @@ public final class Main extends Activity implements Chat.Host {
 
     private void bubblePage() {
         LinearLayout cl = page();
-        cl.addView(logo(4));
+        cl.addView(You.on ? You.logo(this, 72) : logo(4));
         put(cl, UiHelper.title(this, "Chat bubbles"), 24, false);
         put(cl, para("A bubble keeps a chat on top of any app on screen. Tap the bubble to open the chat. "
                 + "Drag it to the bottom of the screen to close it."), 16, true);
@@ -2987,14 +2987,16 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.bar(this, this::back, "Back", null, "Settings"));
         LinearLayout bd = UiHelper.column(this);
-        bd.addView(srow("Appearance", You.on ? "Dark mode, bubbles, font" : "Theme, bubbles, font", () -> sopen("look")));
-        bd.addView(srow("Chats", "Receipts, typing, folders", () -> sopen("chat")));
-        bd.addView(srow("Notifications", "Chat bubbles", () -> sopen("note")));
-        bd.addView(srow("Messaging", "SIM cards, RCS, resend as text", () -> sopen("send")));
-        bd.addView(srow("Stickers and reactions", "Packs and quick reactions", () -> sopen("stik")));
-        bd.addView(srow("Privacy and safety", "Device identifiers", () -> sopen("priv")));
-        bd.addView(srow("Advanced", "Registration, keys, diagnostics", () -> advanced(sect)));
-        bd.addView(srow("About", "Version and bug report", () -> sopen("abot")));
+        bd.addView(You.lead(srow("Messaging", "SIM cards, RCS, resend as text", () -> sopen("send")), "sim"));
+        bd.addView(You.lead(srow("Chats", "Receipts, typing, folders", () -> sopen("chat")), "chat"));
+        bd.addView(You.lead(srow("Notifications", "Chat bubbles", () -> sopen("note")), "bell"));
+        if (You.on) bd.addView(You.gap(this));
+        bd.addView(You.lead(srow("Appearance", You.on ? "Dark mode, bubbles, font" : "Theme, bubbles, font", () -> sopen("look")), "palette"));
+        bd.addView(You.lead(srow("Stickers and reactions", "Packs and quick reactions", () -> sopen("stik")), "mood"));
+        if (You.on) bd.addView(You.gap(this));
+        bd.addView(You.lead(srow("Privacy and safety", "Device identifiers", () -> sopen("priv")), "shield"));
+        bd.addView(You.lead(srow("Advanced", "Registration, keys, diagnostics", () -> advanced(sect)), "tune"));
+        bd.addView(You.lead(srow("About", "Version and bug report", () -> sopen("abot")), "info"));
         if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
         cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(SETTINGS, cl);
