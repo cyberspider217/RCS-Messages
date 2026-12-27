@@ -706,7 +706,7 @@ final class UiHelper {
             put("pause", 0x0000, 0x0000, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c,
                     0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x3c3c, 0x0000, 0x0000);
             put("chat", 0x00, 0x7e, 0x42, 0x5a, 0x42, 0x7e, 0x20, 0x00);
-            for (String g : new String[]{"palette", "bell", "sim", "mood", "shield", "tune", "info", "group", "bug", "key",
+            for (String g : new String[]{"palette", "bell", "sim", "mood", "shield", "tune", "info", "warning", "group", "bug", "key",
                     "block", "license", "sound"}) {
                 put(g, 0x00, 0x7e, 0x42, 0x42, 0x42, 0x42, 0x7e, 0x00);
             }
@@ -1534,15 +1534,38 @@ final class UiHelper {
      * @param go    the tap action, or null
      * @return the row, at least 44 style pixels tall
      */
+    /** The id of the value text in a {@link #row} that has a value. */
+    static final int VAL = View.generateViewId();
+
+    /**
+     * Finds the value text of a row from {@link #row}.
+     * @param rw the row
+     * @return the value text
+     */
+    static TextView val(View rw) {
+        return rw.findViewById(VAL);
+    }
+
     static LinearLayout row(Context cx, String title, String value, View end, Runnable go) {
         int u = unit(cx);
         LinearLayout rw = across(cx);
         rw.setMinimumHeight((You.on ? 56 : 44) * u);
         rw.setPadding((You.on ? 20 : 16) * u, 0, (You.on ? 16 : 12) * u, 0);
         TextView t = text(cx, title, TEXT, !You.on);
-        rw.addView(t, value == null ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2, 0f));
-        if (value != null) {
+        if (You.on && value != null) {
+            // Messages (fork): title over value, like the system settings
+            LinearLayout cl = column(cx);
+            cl.setPadding(0, 12 * u, 0, 12 * u);
+            cl.addView(t);
+            TextView v = text(cx, value, DIM, false);
+            size(v, 14);
+            v.setId(VAL);
+            cl.addView(v);
+            rw.addView(cl, new LinearLayout.LayoutParams(0, -2, 1f));
+        } else rw.addView(t, value == null ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2, 0f));
+        if (value != null && !You.on) {
             TextView v = line(cx, value, DIM, false);
+            v.setId(VAL);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
             lp.setMarginStart(12 * u);
             rw.addView(v, lp);
@@ -1608,7 +1631,7 @@ final class UiHelper {
         rw[0] = row(cx, title, options[s[0]], glyphView(cx, "chevron", DIM, 1),
                 () -> choose(cx, title, options, s[0], k -> {
                     s[0] = k;
-                    ((TextView) rw[0].getChildAt(1)).setText(options[k]);
+                    val(rw[0]).setText(options[k]);
                     pick.accept(k);
                 }));
         return rw[0];

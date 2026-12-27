@@ -1794,11 +1794,23 @@ final class You {
      * @return the card
      */
     static android.view.View banner(Context cx, String s) {
+        return banner(cx, s, "info", UiHelper.DIM);
+    }
+
+    /**
+     * A Material 3 notice card w/ a chosen icon, such as a warning sign for an error.
+     * @param cx any context
+     * @param s  the text
+     * @param g  the glyph name
+     * @param c  the glyph color
+     * @return the card
+     */
+    static android.view.View banner(Context cx, String s, String g, int c) {
         android.widget.LinearLayout rw = UiHelper.across(cx);
         rw.setGravity(android.view.Gravity.CENTER_VERTICAL);
         rw.setBackground(round(cx, SURF_HIGH, 16));
         rw.setPadding(dp(cx, 16), dp(cx, 14), dp(cx, 16), dp(cx, 14));
-        android.view.View ic = UiHelper.glyphView(cx, "info", UiHelper.DIM, 1);
+        android.view.View ic = UiHelper.glyphView(cx, g, c, 1);
         android.widget.LinearLayout.LayoutParams ip = new android.widget.LinearLayout.LayoutParams(dp(cx, 24), dp(cx, 24));
         ip.setMarginEnd(dp(cx, 16));
         rw.addView(ic, ip);

@@ -61,6 +61,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -930,7 +931,7 @@ public final class Main extends Activity implements Chat.Host {
         asks();
         if (!off && RcsKeep.need(this)) rcsPage();
         else if (!off && Dcl.blocked(this)) dclPage();
-        else if (!sp.getBoolean("bubseen", false)
+        else if (!You.on && !sp.getBoolean("bubseen", false)
                 && bubp() == NotificationManager.BUBBLE_PREFERENCE_NONE) bubblePage();
         else inbox();
     }
@@ -2353,7 +2354,7 @@ public final class Main extends Activity implements Chat.Host {
      * @return the view
      */
     private View warn(String s) {
-        if (You.on) return You.banner(this, s);
+        if (You.on) return You.banner(this, s, "warning", UiHelper.ERROR);
         int u = UiHelper.unit(this);
         TextView tv = UiHelper.text(this, s, UiHelper.ERROR, false);
         tv.setTextIsSelectable(true);
@@ -2389,8 +2390,60 @@ public final class Main extends Activity implements Chat.Host {
      * @return true when the chat stays out of All
      */
     private boolean hidn(int kd, long t) {
-        for (Db.Fol f : fls) if (f.hides(kd, t)) return true;
+        for (Db.Fol f : fvis()) if (f.hides(kd, t)) return true;
         return false;
+    }
+
+    /**
+     * Messages (fork): styles the Hide folder button: tonal to hide, darker w/ Unhide once hidden.
+     * @param b the button
+     * @param h true when the folder is hidden
+     */
+    private void hstyle(UiHelper.Press b, boolean h) {
+        int bg = h ? You.mix(You.SEC_C, 0xff000000, .45f) : You.SEC_C;
+        b.setText(h ? "Unhide folder" : "Hide folder");
+        b.setTextColor(h ? 0xffffffff : You.ON_SEC_C);
+        android.graphics.drawable.GradientDrawable sh = You.round(this, bg, 100);
+        if (h) sh.setStroke(You.dp(this, 1), You.OUT_V);
+        b.setBackground(You.ripple(sh, null));
+    }
+
+    /** Messages (fork): the pref w/ the ids of the folders the user hid. */
+    private static final String FHIDE = "fhide";
+    /** Messages (fork): the pref that hides all folders. */
+    private static final String NOFOLD = "nofold";
+
+    /**
+     * Messages (fork): checks whether the user hid a folder.
+     * @param id the folder id
+     * @return true when the folder is hidden
+     */
+    private boolean fhid(long id) {
+        return prefs().getStringSet(FHIDE, Collections.emptySet()).contains(Long.toString(id));
+    }
+
+    /**
+     * Messages (fork): hides or shows a folder, saved at once.
+     * @param id the folder id
+     * @param h  true to hide
+     */
+    private void fhid(long id, boolean h) {
+        HashSet<String> s = new HashSet<>(prefs().getStringSet(FHIDE, Collections.emptySet()));
+        if (h) s.add(Long.toString(id));
+        else s.remove(Long.toString(id));
+        prefs().edit().putStringSet(FHIDE, s).apply();
+        tbr = null;
+    }
+
+    /**
+     * Messages (fork): the folders that show as tabs. A hidden folder has no tab and hides no chat from All.
+     * @return the shown folders, empty when all folders are hidden
+     */
+    private List<Db.Fol> fvis() {
+        if (prefs().getBoolean(NOFOLD, false)) return Collections.emptyList();
+        ArrayList<Db.Fol> r = new ArrayList<>();
+        for (Db.Fol f : fls) if (!fhid(f.id)) r.add(f);
+        return r;
     }
 
     /** Hides the rows outside the picked folder / the archived view / the search text, and shows the empty line that fits. */
@@ -2454,6 +2507,13 @@ public final class Main extends Activity implements Chat.Host {
     /** Draws the folder tabs w/ their unread counts. */
     private void tset() {
         if (ffind(tab) == null) tab = 0;
+        List<Db.Fol> fls = fvis();
+        if (fls.isEmpty()) {
+            tbx.removeAllViews();
+            tbr = null;
+            tids = null;
+            return;
+        }
         String[] ls = new String[fls.size() + 1];
         long[] ids = new long[ls.length];
         int sel = 0;
@@ -2486,7 +2546,7 @@ public final class Main extends Activity implements Chat.Host {
      * @return the folder, or null for All / a folder that's gone
      */
     private Db.Fol ffind(long id) {
-        for (Db.Fol f : fls) if (f.id == id) return f;
+        for (Db.Fol f : fvis()) if (f.id == id) return f;
         return null;
     }
 
@@ -3258,7 +3318,7 @@ public final class Main extends Activity implements Chat.Host {
      * @param s  the new value
      */
     private static void rv(LinearLayout rw, String s) {
-        ((TextView) rw.getChildAt(1)).setText(s);
+        UiHelper.val(rw).setText(s);
     }
 
     /** Shows the folder list w/ move controls and the add button. */
@@ -3267,12 +3327,20 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.bar(this, this::back, "Back", null, "Folders"));
         LinearLayout bd = UiHelper.column(this);
+        if (You.on) {
+            bd.addView(UiHelper.switchRow(this, "Hide folders", prefs().getBoolean(NOFOLD, false), v -> {
+                prefs().edit().putBoolean(NOFOLD, v).apply();
+                tbr = null;
+            }));
+            side(bd, UiHelper.text(this, "Hides the folder tabs above the chat list. All chats show in All.",
+                    UiHelper.DIM, false), 0);
+        }
         ArrayList<Db.Fol> ls = db.fols();
         int nu = (int) ls.stream().filter(x -> x.id != Db.FCODE).count();
         for (int k = 0; k < ls.size(); k++) {
             Db.Fol f = ls.get(k);
             if (f.id == Db.FCODE) {
-                bd.addView(UiHelper.row(this, f.nm, null, chev(), () -> fedit(Db.FCODE, FOLD)));
+                bd.addView(UiHelper.row(this, f.nm, You.on && fhid(f.id) ? "Hidden" : null, chev(), () -> fedit(Db.FCODE, FOLD)));
                 continue;
             }
             LinearLayout rw = UiHelper.across(this);
@@ -3280,7 +3348,14 @@ public final class Main extends Activity implements Chat.Host {
             rw.setPadding(16 * u, 0, 4 * u, 0);
             rw.setOnClickListener(v -> fedit(f.id, FOLD));
             rw.setContentDescription(f.nm + ", edit folder");
-            rw.addView(UiHelper.line(this, f.nm, UiHelper.TEXT, true), new LinearLayout.LayoutParams(0, -2, 1f));
+            if (You.on && fhid(f.id)) {
+                LinearLayout nc = UiHelper.column(this);
+                nc.addView(UiHelper.line(this, f.nm, UiHelper.TEXT, false));
+                TextView hv = UiHelper.line(this, "Hidden", UiHelper.DIM, false);
+                UiHelper.size(hv, 14);
+                nc.addView(hv);
+                rw.addView(nc, new LinearLayout.LayoutParams(0, -2, 1f));
+            } else rw.addView(UiHelper.line(this, f.nm, UiHelper.TEXT, true), new LinearLayout.LayoutParams(0, -2, 1f));
             UiHelper.Press up = UiHelper.iconButton(this, "up", "Move up", 0, UiHelper.TEXT, () -> fmove(f.id, -1));
             up.setEnabled(k > 0);
             UiHelper.Press dn = UiHelper.iconButton(this, "down", "Move down", 0, UiHelper.TEXT, () -> fmove(f.id, 1));
@@ -3379,6 +3454,17 @@ public final class Main extends Activity implements Chat.Host {
         ac.addView(UiHelper.button(this, "Save", null, UiHelper.PRIMARY, UiHelper.LINK, () -> {
             if (fsave()) fdone();
         }));
+        if (You.on && f.id != 0) {
+            UiHelper.Press[] hd = new UiHelper.Press[1];
+            hd[0] = You.button(this, "Hide folder", null, UiHelper.RAISED, () -> {
+                fhid(f.id, !fhid(f.id));
+                hstyle(hd[0], fhid(f.id));
+            });
+            hstyle(hd[0], fhid(f.id));
+            LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-2, -2);
+            hp.setMarginStart(12 * u);
+            ac.addView(hd[0], hp);
+        }
         if (!cd && f.id != 0) {
             UiHelper.Press dl = UiHelper.link(this, "Delete folder", this::fdelx);
             dl.setTextColor(new android.content.res.ColorStateList(new int[][]{
@@ -4433,7 +4519,7 @@ public final class Main extends Activity implements Chat.Host {
         }
         bd.addView(cr);
         LinearLayout rr = UiHelper.row(this, "RCS chats", "Checking", null, null);
-        TextView rv = (TextView) rr.getChildAt(1);
+        TextView rv = UiHelper.val(rr);
         bd.addView(rr);
         boolean ml = db.mlsw(e);
         bd.addView(UiHelper.row(this, "End-to-end encryption", ml ? "On" : "Off", null, null));
