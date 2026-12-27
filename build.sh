@@ -25,6 +25,9 @@ if [ -d "$DB/.git" ]; then
 else
     git clone -q "$DB_URL" "$DB"
 fi
+# Messages: pin droidbard so a build never pulls unreviewed code. Bump on purpose after reading the diff.
+DB_COMMIT="${DROIDBARD_COMMIT:-7ef3d0153e3d5fe7e48d12cef19e1172bedb3371}"
+git -C "$DB" reset -q --hard "$DB_COMMIT"
 echo "droidbard $(git -C "$DB" rev-parse --short HEAD)"
 "$DB/build.sh"
 
