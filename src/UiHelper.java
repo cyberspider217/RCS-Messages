@@ -1456,6 +1456,10 @@ final class UiHelper {
          */
         @Override
         protected void onMeasure(int ws, int hs) {
+            if (You.on) {
+                setMeasuredDimension(You.dp(getContext(), 52), You.dp(getContext(), 48));
+                return;
+            }
             setMeasuredDimension(44 * u, 44 * u);
         }
 
