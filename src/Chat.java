@@ -1449,11 +1449,15 @@ final class Chat {
         Map<String, View> kmap = new HashMap<>();
         if (wtop) want.add(rget(prev, Arrays.asList("t", rcs, ttl, hnt), this::topLine));
         LocalDate dy = null, tday = LocalDate.now();
+        int ptk = 0;
         for (int ix = 0; ix < msgs.size(); ix++) {
             Msg mg = msgs.get(ix);
             LocalDate dd = day(mg.ts);
             if (!dd.equals(dy)) want.add(rget(prev, Arrays.asList("d", dd, tday), () -> dayLine(dd)));
             dy = dd;
+            int tk = You.on && !group ? You.wire(mg.xp) : 0;
+            if (tk != 0 && ptk != 0 && tk != ptk) want.add(rget(prev, Arrays.asList("x", mg.key, tk), () -> You.wireLine(ac, tk)));
+            if (tk != 0) ptk = tk;
             if (!newKey.isEmpty() && newKey.equals(mg.key)) want.add(rget(prev, Arrays.asList("n", newKey), this::newLine));
             int cidx = ix;
             View vw = rget(prev, rsig(ix), () -> item(cidx));

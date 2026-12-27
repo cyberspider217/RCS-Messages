@@ -81,6 +81,8 @@ public final class Main extends Activity implements Chat.Host {
     static final int INBOX = 0, CHAT = 1, SETTINGS = 2, ADV = 3, FOLD = 4, NEW = 5, DETAILS = 6, STICKERS = 7, PERSON = 8, FEDIT = 9,
             REACTS = 10;
     static final int WELCOME = 11, RCS = 12, DCL = 13, BUBBLES = 14, INFO = 15;
+    /** Messages (fork): the launcher shortcut action that opens Start new conversation. */
+    static final String ACTION_NEW_CHAT = "app.kururin.messages.NEW_CHAT";
     private static final int ROLE = 30, PAIR = 31, PERMS = 32, STICK = 48, FONT = 50, DUMP = 51, LOGS = 52;
     private static final int RCS_FILL = 0xff6c3295, RCS_LIGHT = 0xff8a48b6;
     private static final String CODE =
@@ -284,6 +286,10 @@ public final class Main extends Activity implements Chat.Host {
             }
         }
         if (st != null || !take(getIntent())) restore();
+        if (You.on) {
+            Context ap = getApplicationContext();
+            new Thread(() -> Notify.refresh(ap), "shortcuts").start();
+        }
         if (fe != null) notice(fe);
     }
 
@@ -547,6 +553,11 @@ public final class Main extends Activity implements Chat.Host {
      */
     private boolean take(Intent it) {
         if (it == null || !smsOwned()) return false;
+        if (ACTION_NEW_CHAT.equals(it.getAction())) {
+            to.clear();
+            newChat();
+            return true;
+        }
         long th = it.getLongExtra(Notify.EXTRA_THREAD, 0);
         if (th != 0) {
             if (tsok(th, it.getStringExtra(EXTRA_SIG))) {
@@ -3060,10 +3071,8 @@ public final class Main extends Activity implements Chat.Host {
                 ttl = "Appearance";
                 if (You.on) {
                     int tm = You.mode(this);
-                    bd.addView(UiHelper.choiceRow(this, "Theme", tm < 0 ? new String[]{"Light", "Dark", "Pitch black",
-                            "Follows the system"} : new String[]{"Light", "Dark", "Pitch black"}, tm < 0 ? 3 : tm, k -> {
-                        if (k <= 2) You.mode(this, k);
-                    }));
+                    bd.addView(UiHelper.choiceRow(this, "Theme", new String[]{"Follow the system", "Light", "Dark",
+                            "Pitch black"}, tm + 1, k -> You.mode(this, k - 1)));
                     bd.addView(UiHelper.choiceRow(this, "Message text size",
                             new String[]{"Small", "Normal", "Large"}, sp.getInt("tsz", 1), k -> {
                                 sp.edit().putInt("tsz", k).apply();

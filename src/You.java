@@ -53,9 +53,7 @@ final class You {
         int pri = c[0], onPri = c[1], priC = c[2], onPriC = c[3], secC = c[4], onSecC = c[5], surf = c[6],
                 surfLow = c[7], surfC = c[8], surfHigh = c[9], surfTop = c[10], onSurf = c[11], onSurfV = c[12],
                 out = c[13], outV = c[14], err = c[15], sec = c[16];
-        black = dk && app != null && (app.getSharedPreferences(Cid.PRF, 0).getInt("thm", -1) == 2
-                || app.getSharedPreferences(Cid.PRF, 0).getInt("thm", -1) < 0
-                && app.getSharedPreferences(Cid.PRF, 0).getBoolean("black", false));
+        black = dk && app != null && app.getSharedPreferences(Cid.PRF, 0).getInt("thm", -1) == 2;
         if (black) {
             surf = 0xff000000;
             surfLow = 0xff000000;
@@ -194,7 +192,7 @@ final class You {
     }
 
     /**
-     * The app theme the user picked: 0 light, 1 dark, 2 pitch black, -1 none yet (follows the system).
+     * The app theme the user picked: -1 follow the system (the default), 0 light, 1 dark, 2 pitch black.
      * @param cx any context
      * @return the choice
      */
@@ -206,13 +204,15 @@ final class You {
      * Stores the app theme and switches the app's night mode (Android 12+ keeps it per app, so dialogs,
      * notifications and the splash follow too); the activity redraws in the new colors.
      * @param ac the activity
-     * @param k  0 light, 1 dark, 2 pitch black
+     * @param k  -1 follow the system, 0 light, 1 dark, 2 pitch black
      */
     static void mode(Activity ac, int k) {
+        if (k == mode(ac)) return;
         ac.getSharedPreferences(Cid.PRF, 0).edit().putInt("thm", k).putBoolean("black", k == 2).apply();
         if (Build.VERSION.SDK_INT >= 31) {
             ac.getSystemService(android.app.UiModeManager.class).setApplicationNightMode(
-                    k == 0 ? android.app.UiModeManager.MODE_NIGHT_NO : android.app.UiModeManager.MODE_NIGHT_YES);
+                    k < 0 ? android.app.UiModeManager.MODE_NIGHT_AUTO
+                            : k == 0 ? android.app.UiModeManager.MODE_NIGHT_NO : android.app.UiModeManager.MODE_NIGHT_YES);
         }
         ac.recreate();
     }
@@ -1508,7 +1508,13 @@ final class You {
      */
     static android.graphics.drawable.Icon contactIcon(Context cx, String name, String address, android.graphics.Bitmap photo,
             boolean adaptive) {
-        android.graphics.drawable.Icon ad = contactAdaptive(cx, name, address, photo);
+        forceLight = adaptive;
+        android.graphics.drawable.Icon ad;
+        try {
+            ad = contactAdaptive(cx, name, address, photo);
+        } finally {
+            forceLight = false;
+        }
         if (adaptive) return ad;
         int n = dp(cx, 64);
         android.graphics.Bitmap full = lastFull;
@@ -1527,6 +1533,7 @@ final class You {
     }
 
     private static android.graphics.Bitmap lastFull;
+    private static boolean forceLight;
 
     private static android.graphics.drawable.Icon contactAdaptive(Context cx, String name, String address,
             android.graphics.Bitmap photo) {
@@ -1540,10 +1547,10 @@ final class You {
                     (photo.getWidth() + sd) / 2, (photo.getHeight() + sd) / 2);
             cv.drawBitmap(photo, src, new Rect(0, 0, n, n), pt);
             lastFull = bm;
-            return android.graphics.drawable.Icon.createWithAdaptiveBitmap(bm);
+            return circular(bm);
         }
         boolean was = dark;
-        dark = dark(cx);
+        dark = forceLight ? false : dark(cx);
         int[] c = seedColors(address);
         dark = was;
         cv.drawColor(c[0]);
@@ -1568,7 +1575,20 @@ final class You {
             }
         }
         lastFull = bm;
-        return android.graphics.drawable.Icon.createWithAdaptiveBitmap(bm);
+        return circular(bm);
+    }
+
+    /**
+     * Turns a full-bleed 108dp icon into an adaptive bitmap that shows a circle in every launcher: only the
+     * visible 72dp middle is drawn, as a circle on a transparent background, so a square or squircle mask
+     * still leaves a round avatar.
+     * @param full the full-bleed bitmap
+     * @return the icon
+     */
+    private static android.graphics.drawable.Icon circular(android.graphics.Bitmap full) {
+        // An opaque, full-bleed adaptive bitmap: the launcher cuts it to its icon shape, which is a circle on
+        // Pixels. (Transparent corners get filled w/ black, and a plain bitmap gets a white legacy plate.)
+        return android.graphics.drawable.Icon.createWithAdaptiveBitmap(full);
     }
 
     /**
@@ -1598,6 +1618,27 @@ final class You {
         return f;
     }
 
+    /**
+     * An action shortcut icon for the launcher: the Material icon on the primary container color, as an
+     * adaptive bitmap.
+     * @param glyph the icon name
+     */
+    static android.graphics.drawable.Icon actionIcon(Context cx, String glyph) {
+        int n = dp(cx, 108);
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bm);
+        cv.drawColor(0xffdde3ff);
+        Path p = Icons.get(glyph);
+        if (p != null) {
+            Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pt.setColor(0xff3557b7);
+            cv.translate(n * .36f, n * .36f);
+            cv.scale(n * .28f / 24f, n * .28f / 24f);
+            cv.drawPath(p, pt);
+        }
+        return circular(bm);
+    }
+
     /** The app icon as a view, for the setup pages (instead of the old pixel logo). */
     static android.view.View logo(Context cx, int sizeDp) {
         android.widget.ImageView iv = new android.widget.ImageView(cx);
@@ -1605,6 +1646,52 @@ final class You {
         iv.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         iv.setLayoutParams(new android.widget.LinearLayout.LayoutParams(dp(cx, sizeDp), dp(cx, sizeDp)));
         return iv;
+    }
+
+    /**
+     * The transport class of a message for the chat's switch markers.
+     * @param xp the message's wire (Db.WSMS ... Db.WMLS)
+     * @return 1 SMS/MMS, 2 RCS, 3 encrypted RCS, 0 unknown
+     */
+    static int wire(int xp) {
+        return xp == Db.WSMS || xp == Db.WMMS ? 1 : xp == Db.WRCS ? 2 : xp == Db.WETF || xp == Db.WMLS ? 3 : 0;
+    }
+
+    /**
+     * The centered line where a 1:1 chat changes transport: "SMS/MMS", "RCS chat", or "RCS chat" w/ a lock
+     * when it's end-to-end encrypted.
+     * @param cx any context
+     * @param tk the class from {@link #wire}
+     * @return the line
+     */
+    static android.view.View wireLine(Context cx, int tk) {
+        android.widget.LinearLayout rw = UiHelper.across(cx);
+        rw.setGravity(android.view.Gravity.CENTER);
+        rw.setPadding(0, dp(cx, 12), 0, dp(cx, 4));
+        if (tk == 3) {
+            android.view.View lk = new android.view.View(cx) {
+                private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+                @Override
+                protected void onDraw(Canvas c) {
+                    Path p = Icons.get("lock");
+                    if (p == null) return;
+                    float s = getWidth() / 24f;
+                    c.scale(s, s);
+                    pt.setColor(UiHelper.DIM);
+                    c.drawPath(p, pt);
+                }
+            };
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(dp(cx, 14), dp(cx, 14));
+            lp.setMarginEnd(dp(cx, 4));
+            rw.addView(lk, lp);
+        }
+        android.widget.TextView tv = UiHelper.text(cx, tk == 1 ? "SMS/MMS" : "RCS chat", UiHelper.DIM, false);
+        label(tv);
+        rw.addView(tv);
+        rw.setContentDescription(tk == 1 ? "Text messages, SMS or MMS" : tk == 3 ? "End-to-end encrypted RCS chat" : "RCS chat");
+        rw.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, -2));
+        return rw;
     }
 
     // ---------------------------------------------------------------- chat list

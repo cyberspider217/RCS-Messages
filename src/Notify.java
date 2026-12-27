@@ -712,6 +712,61 @@ final class Notify {
     }
 
     /**
+     * Messages (fork): redraws the icons of the conversation shortcuts an older build published (they keep
+     * their old square pixel icons until the chat gets a new message) and adds the Start chat shortcut.
+     * Runs once per build; call it off the main thread.
+     * @param cx any context
+     */
+    static void refresh(Context cx) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        String ver = Info.ver(cx) + "|icons5";
+        if (ver.equals(sp.getString("scver", ""))) return;
+        ShortcutManager sm = cx.getSystemService(ShortcutManager.class);
+        if (sm == null) return;
+        Db db = Db.one(cx);
+        java.util.List<ShortcutInfo> up = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (ShortcutInfo si : sm.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC | ShortcutManager.FLAG_MATCH_PINNED
+                | ShortcutManager.FLAG_MATCH_CACHED)) {
+            if (!si.getId().startsWith("thread-") || !seen.add(si.getId()) || si.getIntent() == null) continue;
+            long th = si.getIntent().getLongExtra(EXTRA_THREAD, 0);
+            if (th == 0) continue;
+            try {
+                boolean gp = db.grp(th);
+                String[] rs = db.drec(th);
+                Icon ic;
+                if (!gp && rs.length == 1) {
+                    ic = adaptive(cx, person(cx, rs[0]));
+                } else {
+                    CharSequence lb = si.getShortLabel();
+                    ic = You.contactIcon(cx, lb == null ? null : lb.toString(), lb == null ? "" : "group:" + lb, null, true);
+                }
+                ShortcutInfo.Builder b = new ShortcutInfo.Builder(cx, si.getId()).setIcon(ic);
+                if (si.getShortLabel() != null) b.setShortLabel(si.getShortLabel());
+                b.setIntent(si.getIntent());
+                up.add(b.build());
+            } catch (RuntimeException ex) {
+                RcsClient.p("shortcut refresh of " + si.getId() + " failed: " + ex);
+            }
+        }
+        try {
+            if (!up.isEmpty()) sm.updateShortcuts(up);
+            sm.pushDynamicShortcut(new ShortcutInfo.Builder(cx, "new-chat")
+                    .setShortLabel("Start chat")
+                    .setLongLabel("Start a new conversation")
+                    .setIcon(You.actionIcon(cx, "chat"))
+                    .setIntent(new Intent(cx, Main.class).setAction(Main.ACTION_NEW_CHAT)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    .setRank(0)
+                    .build());
+            sp.edit().putString("scver", ver).apply();
+            RcsClient.p("shortcuts: redrew " + up.size() + " conversation icon(s), Start chat added");
+        } catch (RuntimeException ex) {
+            RcsClient.p("shortcut refresh failed: " + ex);
+        }
+    }
+
+    /**
      * Messages (fork): the launcher shortcut icon of a person, as an adaptive bitmap the launcher masks.
      * @param cx any context
      * @param pe the person (key = address)

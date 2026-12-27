@@ -1,6 +1,6 @@
 # JivingJibe
 
-[<img src="docs/badge_obtainium.png" alt="Get it on Obtainium" height="48">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.oddbyte.jivingjibe%22%2C%22url%22%3A%22https%3A%2F%2Foddbyte.dev%2Fobtainium%2Foddbyte%2Fjivingjibe%2F%22%2C%22author%22%3A%22oddbyte%22%2C%22name%22%3A%22jivingjibe%22%2C%22overrideSource%22%3A%22HTML%22%2C%22additionalSettings%22%3A%22%7B%5C%22intermediateLink%5C%22%3A%5B%7B%5C%22customLinkFilterRegex%5C%22%3A%5C%22%2Fa%2F%5B%5E%2F%5D%2B%2F%24%5C%22%2C%5C%22autoLinkFilterByArch%5C%22%3Atrue%2C%5C%22skipSort%5C%22%3Atrue%7D%5D%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22%2Freleases%2Fdownload%2F%28%5B%5E%2F%5D%2B%29%2F%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%221%5C%22%2C%5C%22releaseDateRegEx%5C%22%3A%5C%22released%20%28%5C%5C%5C%5Cd%7B4%7D-%5C%5C%5C%5Cd%5C%5C%5C%5Cd-%5C%5C%5C%5Cd%5C%5C%5C%5CdT%5C%5C%5C%5Cd%5C%5C%5C%5Cd%3A%5C%5C%5C%5Cd%5C%5C%5C%5Cd%3A%5C%5C%5C%5Cd%5C%5C%5C%5CdZ%29%5C%22%2C%5C%22releaseDateMatchGroup%5C%22%3A%5C%221%5C%22%2C%5C%22appAuthor%5C%22%3A%5C%22oddbyte%5C%22%7D%22%7D)
+[<img src="docs/badge_obtainium.png" alt="Get it on Obtainium" height="48">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kururin625/RCS-Messages)
 
 JivingJibe is an SMS, MMS, and RCS messaging app for Android. It can register with Google's Jibe RCS backend, so you get RCS (and e2ee MLS chats) with Google Messages / Crapple users, all w/o Google Messages or Play services on the phone.
 
