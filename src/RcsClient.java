@@ -651,6 +651,9 @@ public class RcsClient {
             throw new AcsFail("Register needs the acs rcs token for " + t4.msis
                     + ", autoconfiguration returned none" + (w4 == null ? "" : " (" + w4 + ")") + s6, null);
         }
+        // Messages (fork): run DroidGuard before the old registration is dropped, so a DroidGuard
+        // failure leaves the old registration in place instead of none
+        String dgt = DGON ? dgtr(cx, t4, t4.msis) : null;
         String ot = sq.getString(Tgm.ck("reg_tok"), "");
         if (!ot.isEmpty()) {
             try {
@@ -663,7 +666,7 @@ public class RcsClient {
         p(f26 ? "register: acs rcs token " + a6.length() + " chars for field 26" : "register: no field 26");
         g4.rtk(f26 ? a6 : "");
         if (DGON) {
-            g4.dg(dgtr(cx, t4, t4.msis));
+            g4.dg(dgt);
         }
         g4.inst(iidt(cx, t4, "register"));
         byte[] bd;

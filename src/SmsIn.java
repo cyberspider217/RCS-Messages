@@ -135,8 +135,10 @@ final class SmsIn {
                     RcsClient.p("sms raw: part that doesn't decode");
                     continue;
                 }
+                // Messages (fork): never log message text or its raw bytes, only their sizes
                 RcsClient.p("sms raw: from " + s4.getOriginatingAddress() + " at " + s4.getTimestampMillis()
-                        + " body " + s4.getMessageBody() + " data " + (s4.getUserData() == null ? "none" : Sip.hex(s4.getUserData())));
+                        + " body " + (s4.getMessageBody() == null ? "none" : s4.getMessageBody().length() + " chars")
+                        + " data " + (s4.getUserData() == null ? "none" : s4.getUserData().length + " bytes"));
                 if (rcv && s4.getMessageBody() != null) {
                     Cns.mtin(sn4, s4.getOriginatingAddress(), s4.getMessageBody());
                 }

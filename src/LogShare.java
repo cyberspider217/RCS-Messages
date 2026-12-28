@@ -138,7 +138,7 @@ final class LogShare {
      */
     static String redact(String s) {
         StringBuilder out = new StringBuilder(s.length());
-        boolean blk = false, body = false, quiet = false;
+        boolean blk = false, body = false, quiet = false, cont = false;
         int skipped = 0;
         for (String ln : s.split("\n", -1)) {
             String t = strip(ln);
@@ -180,7 +180,20 @@ final class LogShare {
                     continue;
                 }
             }
-            out.append(line(ln)).append('\n');
+            // Messages (fork): a multi-line message text runs on in lines w/o a time prefix; drop those too
+            boolean pre = !t.equals(ln);
+            if (cont && !pre) {
+                skipped++;
+                continue;
+            }
+            if (pre) {
+                if (skipped > 0 && !blk) out.append("  [").append(skipped).append(" body lines removed]\n");
+                if (!blk) skipped = 0;
+                cont = false;
+            }
+            String rl = line(ln);
+            if (!rl.equals(ln) && CONT.matcher(ln).find()) cont = true;
+            out.append(rl).append('\n');
         }
         if (skipped > 0) out.append("  [").append(skipped).append(" body lines removed]\n");
         return out.toString();
