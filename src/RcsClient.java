@@ -1552,11 +1552,81 @@ public class RcsClient {
                 throw new IOException("error looking up the keys for " + t4.msis + " and " + ad + ": grpc-status " + gs + Tgm.xtr(r4));
             }
             byte[] b4 = Tgm.dfr5(r4.body);
-            return Kv.code(kvk(b4, t4.msis), kvk(b4, ad));
+            java.util.List<Kv.Key> mk = kvk(b4, t4.msis), hk = kvk(b4, ad);
+            String code = Kv.code(mk, hk);
+            // Messages (fork): only stand behind the code when the keys the chat really uses are in Google's list
+            String note = sused(cx, db, th, t4, ad, mk, hk);
+            return note.isEmpty() ? code : code + "\n" + note;
         } finally {
             Tgm.RAP = oa;
             Tgm.RIP = oi;
         }
+    }
+
+    /**
+     * Messages (fork): checks the keys this chat really uses against the keys Google lists, for the safety code.
+     * An MLS chat compares the leaf keys of its group roster w/ the listed MLS keys; a legacy chat compares the
+     * identity key of its session w/ the listed instance keys.
+     * @return empty when the keys match, else a note to show under the code
+     * @throws IOException when a key the chat uses is missing from Google's list (no code is shown then)
+     */
+    static String sused(Context cx, Db db, long th, Tel t4, String ad, java.util.List<Kv.Key> mk, java.util.List<Kv.Key> hk)
+            throws IOException {
+        String gid = mgid(cx, db, th, t4, cx.getSharedPreferences(Cid.PRF, 0));
+        if (!gid.isEmpty()) {
+            java.util.List<MlsRoster.Member> ros;
+            byte[] self;
+            try {
+                ros = MlsRoster.read(MlsIn.roster(cx, t4.msis, gid));
+                self = MlsIn.leaf(cx, t4.msis);
+            } catch (IOException | java.security.GeneralSecurityException | IllegalStateException ex) {
+                p("safety: roster of " + gid + " didn't load: " + ex);
+                return "Messages couldn't read this chat's encryption keys, so it couldn't check this code against them.";
+            }
+            boolean mine = false;
+            for (MlsRoster.Member m : ros) if (java.util.Arrays.equals(m.leaf, self)) mine = kin(m.spki, mk, true);
+            if (!mine) {
+                p("safety: this line's roster key isn't in the listed MLS keys, the key formats don't line up");
+                return "Messages couldn't match Google's key list to this chat's keys, so this code is only based on the keys Google lists.";
+            }
+            for (MlsRoster.Member m : ros) {
+                if (java.util.Arrays.equals(m.leaf, self) || !m.tels.contains(ad)) continue;
+                if (!kin(m.spki, hk, true)) {
+                    p("safety: a roster key for " + ad + " isn't in the keys Google lists for it");
+                    throw new IOException("This chat uses an encryption key for " + ad + " that isn't in the keys Google lists "
+                            + "for that number, so there's no safety code to compare. Someone could be in the middle. "
+                            + "Don't send anything sensitive in this chat.");
+                }
+            }
+            return "";
+        }
+        byte[] ik = db.gb("etf." + ad + ".ik");
+        if (ik != null) {
+            if (kin(ik, hk, false)) return "";
+            throw new IOException("This chat's legacy encryption uses a key for " + ad + " that isn't in the keys Google "
+                    + "lists for that number, so there's no safety code to compare. Don't send anything sensitive in this chat.");
+        }
+        return "This chat isn't end-to-end encrypted yet, so this code only covers the keys Google lists for both numbers.";
+    }
+
+    /**
+     * Messages (fork): tells if a key the chat uses is among listed keys: the same bytes, or the raw key at the
+     * end of a DER SPKI.
+     * @param used the key the chat uses (an SPKI for MLS, a Signal key for legacy)
+     * @param ls   the listed keys
+     * @param mls  true to look at the MLS keys only, false for the instance keys only
+     * @return true when listed
+     */
+    static boolean kin(byte[] used, java.util.List<Kv.Key> ls, boolean mls) {
+        for (Kv.Key k : ls) {
+            if (mls != Kv.MDV.equals(k.dev) || k.val.length == 0) continue;
+            if (java.util.Arrays.equals(used, k.val)) return true;
+            if (used.length > k.val.length && java.util.Arrays.equals(java.util.Arrays.copyOfRange(used,
+                    used.length - k.val.length, used.length), k.val)) return true;
+            if (k.val.length > used.length && java.util.Arrays.equals(java.util.Arrays.copyOfRange(k.val,
+                    k.val.length - used.length, k.val.length), used)) return true;
+        }
+        return false;
     }
 
     /**

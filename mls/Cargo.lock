@@ -831,6 +831,7 @@ name = "mls-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "curve25519-dalek",
  "der 0.7.10",
  "jni",
  "mls-rs",
@@ -840,6 +841,7 @@ dependencies = [
  "mls-rs-identity-x509",
  "p256",
  "rcgen",
+ "sha2",
  "x509-cert",
  "zeroize",
 ]
