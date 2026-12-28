@@ -259,13 +259,7 @@ public final class RcsKeep {
             sp.edit().putLong("vc_used:" + cd, nw).commit();
         }
         RcsClient.p("keep: a verification code arrived from " + from);
-        EX.execute(() -> {
-            // Messages (fork): a code whose Verify failed (e.g. a network blip) may be used again
-            if (!vrf(ap, cd, sb)) {
-                sp.edit().remove("vc_used:" + cd).commit();
-                RcsClient.p("keep: verify didn't go through, the code may be tried again");
-            }
-        });
+        EX.execute(() -> vrf(ap, cd, sb));
         return true;
     }
 
@@ -316,8 +310,7 @@ public final class RcsKeep {
      * @param cd the six digit code
      * @param sb the subscription id the code came in on, -1 to try every line
      */
-    static boolean vrf(Context cx, String cd, int sb) {
-        boolean ok = false;
+    static void vrf(Context cx, String cd, int sb) {
         RcsClient.up(cx);
         SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
         for (Tel t4 : RcsClient.lns(cx)) {
@@ -330,11 +323,9 @@ public final class RcsKeep {
                     Mcfg m4 = Mcfg.get(cx, t4);
                     RcsClient.p("keep: FALLBACK, no Register waits on " + ms + " for this code, sending it to the ACS otp step (Bugle VerifyOtpState, owner choice)");
                     RcsClient.p("keep: " + ms + " " + new Acs(new Http(), t4, m4.aurl(t4), cx, null, m4).vot(cd));
-                    ok = true;
                     continue;
                 }
                 RcsClient.p("keep: " + ms + " " + r4);
-                ok = true;
                 sp.edit().remove(Tgm.ck(KCODE, ms, Tgm.BAP))
                         .remove(Tgm.ck(KERR, ms, Tgm.BAP))
                         .remove(Tgm.ck("mset", ms, Tgm.BAP)).commit();
@@ -346,7 +337,6 @@ public final class RcsKeep {
             }
         }
         wake(cx);
-        return ok;
     }
 
     /**

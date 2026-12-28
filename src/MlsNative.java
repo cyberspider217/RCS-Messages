@@ -113,16 +113,4 @@ final class MlsNative {
      * @throws UnsatisfiedLinkError when the native engine is unavailable
      */
     static native byte[][] call(int op, byte[][] fields);
-
-    /**
-     * Messages (fork): checks an XEdDSA signature (native op 18).
-     * @param pub the X25519 public key, 32 bytes or 33 w/ the 0x05 type byte
-     * @param msg the signed bytes
-     * @param sig the 64 byte signature
-     * @return true when the signature is valid
-     */
-    static boolean xver(byte[] pub, byte[] msg, byte[] sig) {
-        byte[][] r = exe(18, new byte[][]{pub, msg, sig});
-        return r.length == 1 && r[0].length == 1 && r[0][0] == 1;
-    }
 }

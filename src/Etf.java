@@ -399,22 +399,6 @@ final class Etf {
     }
 
     /**
-     * Messages (fork): reads the signature (field 3) of an Lgqvu prekey.
-     * @param p4 the prekey bytes
-     * @return the signature, or null when absent
-     * @throws IOException when the framing is invalid
-     */
-    static byte[] ksig(byte[] p4) throws IOException {
-        Pbr r4 = new Pbr(p4);
-        while (r4.more()) {
-            r4.next();
-            if (r4.fld == 3 && r4.wt == 2) return r4.blob();
-            r4.skip();
-        }
-        return null;
-    }
-
-    /**
      * Reads the key bytes from an Lgqvu prekey (id, key, signature).
      *
      * @param p4 the serialized prekey
@@ -444,7 +428,6 @@ final class Etf {
     byte[] x3dh(String ad, byte[] bd) throws IOException {
         byte[] ik = null;
         byte[] spp = null;
-        byte[] sps = null;
         byte[] opp = null;
         Pbr r4 = new Pbr(bd);
         while (r4.more()) {
@@ -454,19 +437,13 @@ final class Etf {
             } else if (r4.fld == 4 && r4.wt == 2) {
                 opp = kby(r4.blob());
             } else if (r4.fld == 5 && r4.wt == 2) {
-                byte[] sk = r4.blob();
-                spp = kby(sk);
-                sps = ksig(sk);
+                spp = kby(r4.blob());
             } else {
                 r4.skip();
             }
         }
         if (ik == null || spp == null) {
             throw new IOException("prekey bundle carries no identity key or no signed prekey");
-        }
-        // Messages (fork): the signed prekey must carry a valid XEdDSA signature from the identity key
-        if (sps == null || !MlsNative.xver(ik, spp, sps)) {
-            throw new IOException("the other phone's signed prekey isn't signed by its identity key, so no legacy session was set up");
         }
         String xp = this.cd.get("xprv");
         if (xp == null || xp.isEmpty()) {

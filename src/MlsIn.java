@@ -284,7 +284,7 @@ final class MlsIn {
         flush(lctx, sink);
         if (!sink.gv(kvid("mx:", lctx, rpid)).isEmpty()) return smsg.id;
         MlsChatStore.Snapshot snap = lctx.stor.load(lctx.line, CHAT);
-        byte[][] jn = srvm.welcome.length > 0 ? join(lctx, sink, snap.state(), smsg, srvm) : null;
+        byte[][] jn = srvm.welcome.length > 0 ? join(lctx, snap.state(), smsg, srvm) : null;
         byte[] next = jn == null ? cmit(lctx, snap.state(), smsg, srvm) : jn[0];
         if (srvm.privateMessage.length > 0)
             RcsClient.p("mls in: control " + smsg.id + " carries a " + srvm.privateMessage.length + " byte PrivateMessage, not read");
@@ -310,7 +310,7 @@ final class MlsIn {
      * @throws GeneralSecurityException when the KeyPackage store fails
      * @throws IllegalStateException when the native engine refuses an input
      */
-    private static byte[][] join(Lin lctx, Snk sink, byte[] stat, Smc smsg, MlsControl.Server srvm)
+    private static byte[][] join(Lin lctx, byte[] stat, Smc smsg, MlsControl.Server srvm)
             throws IOException, GeneralSecurityException {
         Mls.Kp kpkg = null;
         byte[] kref = null;
@@ -332,80 +332,7 @@ final class MlsIn {
         byte[][] jout = MlsNative.exe(MlsNative.TJN, comn(lctx, impt[0], srvm.welcome, srvm.tree));
         if (jout.length != 5) throw new IOException("MLS join output framing is invalid");
         epch(lctx, jout[0], jout[1], jout[3], smsg);
-        members(lctx, sink, smsg, new String(jout[1], StandardCharsets.UTF_8), jout[4]);
         return new byte[][]{jout[0], jout[1]};
-    }
-
-    /**
-     * Messages (fork): reads the current roster of a group this line holds (native op 8), w/o storing anything.
-     * @param cx  any context
-     * @param line the line in E.164
-     * @param gid the MLS group id as text
-     * @return the packed roster
-     * @throws IOException when the line has no state / the group is unknown
-     * @throws GeneralSecurityException when the store fails
-     */
-    static byte[] roster(Context cx, String line, String gid) throws IOException, GeneralSecurityException {
-        synchronized (lk(line)) {
-            Lin l4 = open(cx, line);
-            MlsChatStore.Snapshot snap = l4.stor.load(l4.line, CHAT);
-            byte[][] out = MlsNative.exe(MlsNative.STA, comn(l4, snap.state(), gid.getBytes(StandardCharsets.UTF_8)));
-            if (out.length != 5) throw new IOException("MLS status output framing is invalid");
-            return out[4];
-        }
-    }
-
-    /**
-     * Messages (fork): this line's own leaf certificate.
-     * @param cx any context
-     * @param line the line in E.164
-     * @return the DER leaf
-     * @throws IOException when the line has no MLS certificate
-     * @throws GeneralSecurityException when the store fails
-     */
-    static byte[] leaf(Context cx, String line) throws IOException, GeneralSecurityException {
-        return open(cx, line).chain[0];
-    }
-
-    /**
-     * Messages (fork): checks who is in a group this line was just added to, before the state is kept.
-     * A 1:1 chat may hold only this line and the sender (any of their devices). A group chat may hold
-     * only numbers in its stored member list; a new group w/o a stored list gets its members stored, so
-     * they show in the chat details. A failed check throws, so the join is never stored.
-     * @param lctx the line inputs
-     * @param sink the database sink
-     * @param smsg the control message, for the sender and group
-     * @param gtx  the MLS group id as text
-     * @param rost the packed roster from the join
-     * @throws IOException when a member isn't part of the chat
-     * @throws GeneralSecurityException when a certificate does not parse
-     */
-    private static void members(Lin lctx, Snk sink, Smc smsg, String gtx, byte[] rost) throws IOException, GeneralSecurityException {
-        boolean grp = !smsg.grp.isEmpty() || gtx.matches("[0-9a-f]{32}");
-        java.util.Set<String> ok = new java.util.HashSet<>();
-        if (smsg.from.startsWith("+")) ok.add(smsg.from);
-        String gi = gtx.matches("[0-9a-f]{32}") ? gtx : smsg.grp;
-        boolean known = false;
-        if (grp && !gi.isEmpty()) {
-            for (String n4 : sink.gv("gm:" + gi).split(",")) {
-                if (n4.startsWith("+")) {
-                    ok.add(n4);
-                    known = true;
-                }
-            }
-        }
-        if (grp && !known) {
-            // a new group: nothing to compare with yet, so every member gets stored and shown
-            java.util.List<String> all = new java.util.ArrayList<>();
-            for (MlsRoster.Member m : MlsRoster.read(rost)) for (String t : m.tels) if (!t.equals(lctx.line)) ok.add(t);
-            all.addAll(ok);
-            java.util.List<String> who = MlsRoster.check(rost, lctx.chain[0], lctx.line, smsg.from, ok, true);
-            if (!gi.isEmpty()) sink.sv("gm:" + gi, String.join(",", all));
-            RcsClient.p("mls in: joined new group " + gi + " w/ " + who.size() + " other members, stored as its member list");
-            return;
-        }
-        java.util.List<String> who = MlsRoster.check(rost, lctx.chain[0], lctx.line, smsg.from, ok, grp);
-        RcsClient.p("mls in: " + (grp ? "group" : "1:1") + " roster checked, " + who.size() + " other member devices");
     }
 
     /**

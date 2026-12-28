@@ -979,8 +979,7 @@ final class Chat {
                     cl.addView(UiHelper.text(ac, e4, UiHelper.ERROR, false), gap(-1, 10));
                     return;
                 }
-                String[] cn4 = c4.split("\n", 2);
-                String[] gp = cn4[0].split(" ");
+                String[] gp = c4.split(" ");
                 for (int rw = 0; rw < 3; rw++) {
                     StringBuilder sb = new StringBuilder();
                     for (int cn = 0; cn < 4; cn++) sb.append(cn == 0 ? "" : "  ").append(gp[rw * 4 + cn]);
@@ -988,7 +987,6 @@ final class Chat {
                     tv.setTypeface(UiHelper.mono());
                     cl.addView(tv, gap(-2, rw == 0 ? 10 : 4));
                 }
-                if (cn4.length > 1) cl.addView(UiHelper.text(ac, cn4[1], UiHelper.WARNING, false), gap(-1, 10));
                 cl.addView(UiHelper.text(ac, "Compare with Verify encryption in Google Messages on the other phone. "
                         + "Matching digits mean no one sits in the middle.", UiHelper.DIM, false), gap(-1, 10));
             });
