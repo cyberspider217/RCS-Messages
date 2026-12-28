@@ -45,6 +45,9 @@ final class LogShare {
     private static final Pattern IP6 = Pattern.compile("(?i)\\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}(?::[0-9a-f]{0,4})*\\b");
     private static final Pattern TEXT = Pattern.compile("(?i)^(\\s*(?:\\S+\\s+)?)(text|body|preview|draft|subject|caption)"
             + "(\\s*[:=]\\s*)(.+)$");
+    /** Messages (fork): any body / text style word anywhere in a line, w/ a value after it. */
+    private static final Pattern CONT = Pattern.compile("(?i)\\b(sms_deliver body|body|text|preview|draft|subject|caption"
+            + "|snippet|message text|msg text)\"?(\\s*[:=]\\s*\"?|\\s+)(\\S.*)$");
     private static final String[] SAFE_PARM = {"version", "validity", "enabled", "max", "timer", "interval", "type",
             "mode", "transport", "port", "capabilit", "policy", "size", "rcs_state", "provisioning", "auth_method"};
 
@@ -109,6 +112,23 @@ final class LogShare {
             sb.append("\n=== advanced info ===\n").append(redact(inf)).append("\n=== log ===\n").append(redact(log));
             o.write(sb.toString().getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /**
+     * Messages (fork): reads a ring log as text, w/o the zero fill, newest {@link #KEEP} bytes.
+     * @param lg the log
+     * @return the text
+     * @throws IOException when the log can't be read
+     */
+    static String text(Info.Ring lg) throws IOException {
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        lg.copy(raw);
+        byte[] b = raw.toByteArray();
+        int n = 0;
+        for (byte x : b) if (x != 0) b[n++] = x;
+        int from = Math.max(0, n - KEEP);
+        while (from > 0 && from < n && b[from - 1] != '\n') from++;
+        return new String(b, from, n - from, StandardCharsets.UTF_8);
     }
 
     /**
@@ -180,11 +200,15 @@ final class LogShare {
     /** Redacts one line. */
     private static String line(String ln) {
         Matcher pf = PREF.matcher(ln);
-        if (pf.matches()) return pf.group(1) + pf.group(2) + "[removed]";
+        if (pf.matches()) return tel(pf.group(1)) + pf.group(2) + "[removed]";
         Matcher h = HDR.matcher(strip(ln));
         if (h.matches()) {
             int c = ln.indexOf(':', ln.length() - strip(ln).length());
             return ln.substring(0, c + 1) + " [removed]";
+        }
+        Matcher ct = CONT.matcher(ln);
+        if (ct.find() && !ln.contains("grpc-status") && !ct.group(3).matches("\\d+ (chars|bytes)\\b.*")) {
+            return line(ln.substring(0, ct.start(3))) + "[" + ct.group(3).length() + " chars removed]";
         }
         Matcher tx = TEXT.matcher(strip(ln));
         if (tx.matches() && !strip(ln).contains("grpc-status") && tx.group(4).length() > 0) {
@@ -214,7 +238,12 @@ final class LogShare {
                     || a == 172 && Integer.parseInt(m.group(2)) >= 16 && Integer.parseInt(m.group(2)) < 32;
             return lan ? Matcher.quoteReplacement(m.group()) : m.group(1) + "." + m.group(2) + ".x.x";
         });
-        s = TEL.matcher(s).replaceAll(m -> {
+        return tel(s);
+    }
+
+    /** Masks phone numbers and long ids. */
+    private static String tel(String s) {
+        return TEL.matcher(s).replaceAll(m -> {
             String v = m.group();
             int dg = 0;
             for (int k = 0; k < v.length(); k++) if (Character.isDigit(v.charAt(k))) dg++;
@@ -223,7 +252,6 @@ final class LogShare {
             if (d.length() >= 14) return "[id removed]";
             return "[number .." + d.substring(d.length() - 2) + "]";
         });
-        return s;
     }
 
     /** Masks the values of carrier config parameters, except plainly technical ones. */

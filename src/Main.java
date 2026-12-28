@@ -3281,11 +3281,21 @@ public final class Main extends Activity implements Chat.Host {
                 bd.addView(UiHelper.row(this, "Share RCS log (private info removed)", null, null,
                         () -> startActivityForResult(LogShare.pick(), LOGS)));
                 bd.addView(UiHelper.row(this, "Save a bug report", null, null, () -> {
-                    Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("application/zip")
-                            .putExtra(Intent.EXTRA_TITLE,
-                                    "messages-dump-" + System.currentTimeMillis() / 1000L + ".zip");
-                    startActivityForResult(it, DUMP);
+                    // Messages (fork): say what's in it before saving
+                    TextView wt = UiHelper.text(this, "The bug report holds this app's logs, settings and carrier info. "
+                            + "Message text, phone numbers, tokens and keys are removed as well as the app can, and it holds "
+                            + "no messages or keys. Some private details can still slip through, so read it before you "
+                            + "share it, and only share it with someone you trust.", UiHelper.TEXT, false);
+                    UiHelper.panel(this, "Save a bug report?", wt, new String[]{"Save", "Cancel"}, k -> {
+                        if (k == 0) {
+                            Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType("application/zip")
+                                    .putExtra(Intent.EXTRA_TITLE,
+                                            "messages-bug-report-" + System.currentTimeMillis() / 1000L + ".zip");
+                            startActivityForResult(it, DUMP);
+                        }
+                        return true;
+                    });
                 }));
                 break;
         }

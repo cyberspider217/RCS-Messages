@@ -207,37 +207,29 @@ final class Info {
     static void dump(Context cx, OutputStream os, String inf) throws IOException {
         Context ap = cx.getApplicationContext();
         try (ZipOutputStream zo = new ZipOutputStream(os)) {
-            put(zo, "info.txt", inf);
+            // Messages (fork): everything goes through the log redaction; no databases, prefs files,
+            // DroidGuard files or dumps, since those hold messages, tokens and private keys
+            put(zo, "README.txt", "Messages bug report. Message text, phone numbers, tokens and keys are removed "
+                    + "as well as the app can. It holds no message database and no keys. Read it before you share it.\n");
+            put(zo, "info.txt", LogShare.redact(inf));
             put(zo, "perms.txt", perms(ap));
             StringBuilder pb = new StringBuilder();
             for (Map.Entry<String, ?> e4 : new TreeMap<>(ap.getSharedPreferences(Cid.PRF, 0).getAll()).entrySet()) {
-                pb.append(e4.getKey()).append(' ').append(e4.getValue()).append('\n');
+                Object v = e4.getValue();
+                boolean ok = v instanceof Boolean || (v instanceof Integer || v instanceof Long) && String.valueOf(v).length() < 6;
+                pb.append(e4.getKey()).append(' ').append(ok ? String.valueOf(v)
+                        : "[" + (v == null ? 0 : String.valueOf(v).length()) + " chars removed]").append('\n');
             }
-            put(zo, "prefs.txt", pb.toString());
+            put(zo, "prefs.txt", LogShare.redact(pb.toString()));
             Process pr = new ProcessBuilder("logcat", "-d", "-v", "threadtime").redirectErrorStream(true).start();
-            zo.putNextEntry(new ZipEntry("logcat.txt"));
+            java.io.ByteArrayOutputStream lc = new java.io.ByteArrayOutputStream();
             try (InputStream in = pr.getInputStream()) {
-                in.transferTo(zo);
+                in.transferTo(lc);
             }
-            zo.closeEntry();
-            zo.putNextEntry(new ZipEntry("app.log"));
-            LOG.copy(zo);
-            zo.closeEntry();
-            zo.putNextEntry(new ZipEntry("dg/dg.log"));
-            DG.copy(zo);
-            zo.closeEntry();
-            put(zo, "carrier.txt", carr(ap));
-            File dd = ap.getDataDir();
-            for (String nm : new String[]{"files/dumps", "files/dg", "shared_prefs", "databases"}) {
-                File[] fs = new File(dd, nm).listFiles();
-                if (fs == null) continue;
-                for (File f4 : fs) {
-                    if (!f4.isFile() || f4.getName().endsWith(".log")) continue;
-                    zo.putNextEntry(new ZipEntry(nm + "/" + f4.getName()));
-                    Files.copy(f4.toPath(), zo);
-                    zo.closeEntry();
-                }
-            }
+            put(zo, "logcat.txt", LogShare.redact(lc.toString("UTF-8")));
+            put(zo, "app.log", LogShare.redact(LogShare.text(LOG)));
+            put(zo, "dg/dg.log", LogShare.redact(LogShare.text(DG)));
+            put(zo, "carrier.txt", LogShare.redact(carr(ap)));
         }
     }
 

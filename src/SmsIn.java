@@ -54,7 +54,7 @@ final class SmsIn {
             }
         }
         String bd = sb.toString();
-        RcsClient.p("sms_deliver body " + bd);
+        RcsClient.p("sms_deliver body " + bd.length() + " chars"); // Messages (fork): never log message text
         long ts = System.currentTimeMillis();
         Db d4 = Db.one(cx);
         long th = d4.tid(ad, 0);
