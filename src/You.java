@@ -246,6 +246,16 @@ final class You {
      */
     static String phone(String n) {
         if (n == null) return null;
+        if (on) {
+            // national format, w/ the country code only for another country; the system formatter gives up on
+            // some North American numbers (e.g. 555 exchanges), so those get the (650) 555-0142 shape here
+            String f = Contacts.fmt(n);
+            String fd = f == null ? "" : f.replaceAll("[^0-9]", "");
+            if (f != null && f.startsWith("+1") && fd.length() == 11 && nanp()) {
+                return "(" + fd.substring(1, 4) + ") " + fd.substring(4, 7) + "-" + fd.substring(7);
+            }
+            return f;
+        }
         String d = n.replaceAll("[^0-9+]", "");
         String dg = d.replace("+", "");
         if (!d.matches("\\+?[0-9]{7,15}")) return n;
@@ -260,6 +270,13 @@ final class You {
             return f == null ? n : f;
         }
         return n;
+    }
+
+    /** True when the phone's country uses North American (+1) numbers. */
+    private static boolean nanp() {
+        String c = java.util.Locale.getDefault().getCountry();
+        return java.util.Arrays.asList("US", "CA", "PR", "VI", "GU", "AS", "MP", "DO", "JM", "TT", "BS", "BB", "BM", "KY",
+                "AG", "AI", "DM", "GD", "KN", "LC", "MS", "SX", "TC", "VC", "VG").contains(c);
     }
 
     /**
@@ -1394,6 +1411,7 @@ final class You {
     }
 
     private static final int FLAT_TAG = 0x7f0f0013;
+    private static final int NOTE_TAG = 0x7f0f0015;
 
     private static void restyle(android.widget.LinearLayout bd) {
         Context cx = bd.getContext();
@@ -1408,6 +1426,23 @@ final class You {
                 android.widget.TextView t = (android.widget.TextView) v;
                 t.setPadding(dp(cx, 20), dp(cx, 20), dp(cx, 20), dp(cx, 6));
                 t.setBackground(null);
+                continue;
+            }
+            if (v instanceof android.widget.TextView && !(v instanceof android.widget.EditText)
+                    && !(v instanceof UiHelper.Press) && v.getTag(NOTE_TAG) == null) {
+                android.widget.TextView t = (android.widget.TextView) v;
+                if (t.getCurrentTextColor() != UiHelper.ERROR) t.setTextColor(UiHelper.DIM);
+                size(t, 14);
+                CharSequence tx = t.getText();
+                if (tx != null && tx.toString().contains("SMS/MMS")) t.setText(tx.toString().replace("SMS/MMS", "SMS/\u2060MMS"));
+                t.setTag(NOTE_TAG, Boolean.TRUE);
+            }
+            if (v.getTag(NOTE_TAG) != null) {
+                lp.topMargin = dp(cx, 8);
+                lp.bottomMargin = dp(cx, 4);
+                lp.leftMargin = dp(cx, 20);
+                lp.rightMargin = dp(cx, 20);
+                v.setLayoutParams(lp);
                 continue;
             }
             if (v instanceof android.view.ViewGroup && ((android.view.ViewGroup) v).getChildCount() == 0) {
@@ -1832,19 +1867,31 @@ final class You {
      * @return the card, centered in its frame, hidden at first
      */
     static android.view.View empty(Context cx, Runnable go) {
+        return empty(cx, "Once you start a new conversation, you'll see it listed here", go);
+    }
+
+    /**
+     * An empty list card w/ a line of text, and a Start chat button when {@code go} is set.
+     * @param cx any context
+     * @param s  the text
+     * @param go the Start chat action, or null for no button
+     * @return the card, centered in its frame, hidden at first
+     */
+    static android.view.View empty(Context cx, String s, Runnable go) {
         android.widget.LinearLayout cd = UiHelper.column(cx);
         cd.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         cd.setBackground(round(cx, SURF_HIGH, 28));
-        cd.setPadding(dp(cx, 24), dp(cx, 28), dp(cx, 24), dp(cx, 24));
-        android.widget.TextView tx = UiHelper.text(cx, "Once you start a new conversation, you'll see it listed here",
-                UiHelper.DIM, false);
+        cd.setPadding(dp(cx, 24), dp(cx, 28), dp(cx, 24), dp(cx, go == null ? 28 : 24));
+        android.widget.TextView tx = UiHelper.text(cx, s, UiHelper.DIM, false);
         size(tx, 16);
         tx.setGravity(android.view.Gravity.CENTER);
         cd.addView(tx, new android.widget.LinearLayout.LayoutParams(-1, -2));
-        UiHelper.Press b = efab(cx, "Start chat", "chat", go);
-        android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams(-2, -2);
-        bp.topMargin = dp(cx, 20);
-        cd.addView(b, bp);
+        if (go != null) {
+            UiHelper.Press b = efab(cx, "Start chat", "chat", go);
+            android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+            bp.topMargin = dp(cx, 20);
+            cd.addView(b, bp);
+        }
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(-1, -2,
                 android.view.Gravity.CENTER);
         lp.setMargins(dp(cx, 36), 0, dp(cx, 36), dp(cx, 24));

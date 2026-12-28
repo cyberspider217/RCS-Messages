@@ -1643,6 +1643,10 @@ public final class Main extends Activity implements Chat.Host {
         if (fab != null) fr.addView(fab, ap);
         ycard = You.on && fab != null ? You.empty(this, nc) : null;
         if (ycard != null) fr.addView(ycard);
+        acard = You.on && (arcv || trcv) ? You.empty(this, arcv
+                ? "Chats you archive show here. To archive a chat, long press it in the inbox."
+                : "Chats you delete wait here for 30 days, then they go for good.", null) : null;
+        if (acard != null) fr.addView(acard);
         cl.addView(fr, new LinearLayout.LayoutParams(-1, 0, 1f));
         show(INBOX, cl);
         if (lst != null) fill(box, lst, lerr, lfs);
@@ -2480,6 +2484,11 @@ public final class Main extends Activity implements Chat.Host {
                 : f == null && tot == 0 && lok ? "Texts and RCS chats on this phone show here."
                 : srch && all > 0 && n == 0 && !q.isEmpty() ? "No chat matches \"" + ft.trim() + "\"." : "");
         none.setVisibility(none.length() > 0 ? View.VISIBLE : View.GONE);
+        if (acard != null) {
+            boolean ae = (arcv || trcv) && all == 0;
+            acard.setVisibility(ae ? View.VISIBLE : View.GONE);
+            if (ae) none.setVisibility(View.GONE);
+        }
         if (ycard != null) {
             boolean em = !arcv && !trcv && !srch && f == null && tot == 0 && lok && pks.isEmpty();
             ycard.setVisibility(em ? View.VISIBLE : View.GONE);
@@ -2505,6 +2514,8 @@ public final class Main extends Activity implements Chat.Host {
 
     /** Messages (fork): the Material 3 empty chat list card, or null. */
     private View ycard;
+    /** Messages (fork): the empty Archived / Trash card, or null. */
+    private View acard;
 
     /** Draws the folder tabs w/ their unread counts. */
     private void tset() {
@@ -2646,7 +2657,7 @@ public final class Main extends Activity implements Chat.Host {
         int u = UiHelper.unit(this);
         LinearLayout cl = UiHelper.column(this);
         cl.addView(UiHelper.bar(this, this::back, "Back", null, fwdText != null || fwdUri != null ? "Send to"
-                : You.on ? "Start new conversation" : "New chat"));
+                : You.on ? "New conversation" : "New chat"));
         LinearLayout bd = UiHelper.column(this);
         bd.setPadding(0, 0, 0, 16 * u);
         EditText f = UiHelper.field(this, "Name or number");
@@ -2680,14 +2691,14 @@ public final class Main extends Activity implements Chat.Host {
             go.setMinHeight(You.dp(this, 44));
             go.setPadding(0, 0, 0, 0);
         }
-        bd.addView(go, gp);
         if (You.on) {
-            TextView hl = UiHelper.text(this, "Enter a contact name or phone number to start a new message", UiHelper.DIM, false);
-            UiHelper.size(hl, 14);
-            hl.setGravity(Gravity.CENTER);
-            hl.setPadding(32 * u, 24 * u, 32 * u, 8 * u);
-            bd.addView(hl, new LinearLayout.LayoutParams(-1, -2));
+            gp.width = -2;
+            gp.gravity = Gravity.END;
+            go.setPadding(You.dp(this, 24), 0, You.dp(this, 24), 0);
+            goBtn = go;
         }
+        bd.addView(go, gp);
+        gshow();
         bd.addView(UiHelper.header(this, "Suggestions"));
         LinearLayout sg = UiHelper.column(this);
         side(bd, sg, 0);
@@ -2727,6 +2738,7 @@ public final class Main extends Activity implements Chat.Host {
             public void afterTextChanged(Editable s) {
                 if (toErr.getVisibility() == View.VISIBLE) terr("");
                 sugq(sg, pk, s.toString().trim());
+                gshow();
             }
         });
         cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -2741,6 +2753,16 @@ public final class Main extends Activity implements Chat.Host {
      * Shows or hides the recipient error under the To field.
      * @param s the error, or empty to hide it
      */
+    /** Messages (fork): the New conversation Start chat button, or null. */
+    private UiHelper.Press goBtn;
+
+    /** Messages (fork): shows Start chat only once a recipient is typed or picked. */
+    private void gshow() {
+        if (goBtn == null || toField == null) return;
+        boolean any = !to.isEmpty() || toField.getText().toString().trim().length() > 0 || fwdText != null || fwdUri != null;
+        goBtn.setVisibility(any ? View.VISIBLE : View.GONE);
+    }
+
     private void terr(String s) {
         toErr.setText(s);
         toErr.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
@@ -2768,6 +2790,7 @@ public final class Main extends Activity implements Chat.Host {
             }));
             put(pk, rw, 4, true);
         }
+        gshow();
     }
 
     /**
@@ -3081,7 +3104,7 @@ public final class Main extends Activity implements Chat.Host {
             return UiHelper.row(this, title, "Phone access required: " + ex.getMessage(), null, null);
         }
         if (ls == null || ls.isEmpty()) return UiHelper.row(this, title, "No active SIM", null, null);
-        if (You.on && kind == NEW && ls.size() == 1) {
+        if (You.on && ls.size() == 1) {
             View no = new View(this);
             no.setVisibility(View.GONE);
             return no;
@@ -3130,7 +3153,10 @@ public final class Main extends Activity implements Chat.Host {
         bd.addView(You.lead(srow("Stickers and reactions", "Packs and quick reactions", () -> sopen("stik")), "mood"));
         if (You.on) bd.addView(You.gap(this));
         bd.addView(You.lead(srow("Privacy and safety", "Device identifiers", () -> sopen("priv")), "shield"));
-        bd.addView(You.lead(srow("Advanced", "Registration, keys, diagnostics", () -> advanced(sect)), "tune"));
+        if (!You.on || prefs().getBoolean("adv", false)) {
+            bd.addView(You.lead(srow("Advanced", You.on ? "Registration and keys" : "Registration, keys, diagnostics",
+                    () -> advanced(sect)), "tune"));
+        }
         bd.addView(You.lead(srow("About", You.on ? "Version, credits, bug reports" : "Version and bug report", () -> sopen("abot")), "info"));
         if (Info.ERR != null) side(bd, UiHelper.text(this, Info.ERR, UiHelper.ERROR, false), 0);
         cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -3223,6 +3249,11 @@ public final class Main extends Activity implements Chat.Host {
                         bp == NotificationManager.BUBBLE_PREFERENCE_ALL ? "All chats"
                                 : bp == NotificationManager.BUBBLE_PREFERENCE_SELECTED ? "Selected chats" : "Off",
                         chev(), () -> startActivity(bubbles())));
+                if (You.on) {
+                    bd.addView(UiHelper.row(this, "App notifications", "Sounds, pop-ups and lock screen", chev(),
+                            () -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()))));
+                }
                 break;
             case "send":
                 ttl = "Messaging";
@@ -3248,7 +3279,7 @@ public final class Main extends Activity implements Chat.Host {
                             + "retry, Messages tries again on its own, waiting longer after each failed try. Turn RCS chats "
                             + "on to try right now.", UiHelper.DIM, false), 0);
                 }
-                bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/MMS)",
+                bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/\u2060MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {
                             sp.edit().putBoolean(RcsAuto.AFB, v).apply();
                             RcsAuto.plan(getApplicationContext(), db);
@@ -3265,6 +3296,9 @@ public final class Main extends Activity implements Chat.Host {
                 ttl = "Privacy and safety";
                 bd.addView(UiHelper.switchRow(this, "Spoof device identifiers", Tel.spoofOn(this),
                         v -> Tel.setSpoof(this, v)));
+                if (You.on) side(bd, UiHelper.text(this, "Sends a made-up serial number and IMEI to Google when you set "
+                        + "up RCS. Your phone model and Android version are still sent as they are. Best changed before "
+                        + "you register, not on a number that's already registered.", UiHelper.DIM, false), 0);
                 break;
             default:
                 ttl = "About";
@@ -3455,6 +3489,8 @@ public final class Main extends Activity implements Chat.Host {
         nr[1] = UiHelper.row(this, "Quiet hours", qtx(f), chev(), () -> qpick(nr[1]));
         nr[2] = UiHelper.row(this, "Always alert for words", wtx(f), chev(), () -> wpick(nr[2]));
         bd.addView(nr[0]);
+        if (You.on && cd) side(bd, UiHelper.text(this, "RCS verification codes are only for setting up RCS, so they don't "
+                + "notify you unless you change Alert.", UiHelper.DIM, false), 0);
         bd.addView(UiHelper.row(this, "Sound and vibration", "Phone settings", chev(), this::fsnd));
         bd.addView(nr[1]);
         bd.addView(nr[2]);
@@ -3485,7 +3521,12 @@ public final class Main extends Activity implements Chat.Host {
             lp.setMarginStart(16 * u);
             ac.addView(dl, lp);
         }
-        bd.addView(ac);
+        if (You.on) {
+            ac.setPadding(0, You.dp(this, 20), 0, 0);
+            FrameLayout af = new FrameLayout(this);
+            af.addView(ac);
+            bd.addView(af);
+        } else bd.addView(ac);
         cl.addView(UiHelper.scroll(this, You.cards(bd)), new LinearLayout.LayoutParams(-1, 0, 1f));
         show(FEDIT, cl);
     }
@@ -3832,7 +3873,8 @@ public final class Main extends Activity implements Chat.Host {
                     boolean reg = st.startsWith("Registered") || st.startsWith("Registering")
                             || st.equals(RcsKeep.NONUM) || off;
                     int sb = Integer.parseInt(r[2]);
-                    View end = reg ? null : UiHelper.chip(this, "Register", RCS_FILL, RCS_LIGHT, () -> {
+                    View end = reg ? null : UiHelper.chip(this, You.on && st.startsWith(RcsKeep.FAIL) ? "Try again" : "Register",
+                            RCS_FILL, RCS_LIGHT, () -> {
                         if (RcsKeep.blk(this, RcsClient.tsb(this, sb).msis)) {
                             rcsPage();
                             return;
@@ -3899,13 +3941,14 @@ public final class Main extends Activity implements Chat.Host {
                 v -> sp.edit().putBoolean(Tgm.RCPC, v).apply()));
         bd.addView(UiHelper.divider(this));
         side(bd, res, 8);
-        side(bd, UiHelper.text(this, "Register sends an SMS code. Number check sends one SMS to a short "
+        side(bd, UiHelper.text(this, (You.on ? "" : "Register sends an SMS code. ") + "Number check sends one SMS to a short "
                 + "code and refuses a third run in a short window.", UiHelper.WARNING, false), 8);
         EditText cd = UiHelper.field(this, "Six digit code");
         cd.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         EditText pn = UiHelper.field(this, "Phone number");
         pn.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
-        grp(bd, "Registration", chip("Register", "reg", null), chip("Renew", "refresh", null));
+        if (You.on) grp(bd, "Registration", chip("Renew", "refresh", null));
+        else grp(bd, "Registration", chip("Register", "reg", null), chip("Renew", "refresh", null));
         bd.addView(UiHelper.switchRow(this, "Skip the Google instance ID", sp.getBoolean("noiid", false),
                 v -> sp.edit().putBoolean("noiid", v).apply()));
         bd.addView(UiHelper.switchRow(this, "Send the RCS feature tags", sp.getBoolean("ftags", true),
@@ -4142,7 +4185,8 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout who = UiHelper.column(this);
         who.setGravity(Gravity.CENTER_HORIZONTAL);
         who.setPadding(16 * u, 8 * u, 16 * u, 16 * u);
-        View av = dv.ph != null ? UiHelper.photo(this, dv.ph, 64) : UiHelper.avatar(this, nm, dv.fc, 64);
+        View av = dv.ph != null ? UiHelper.photo(this, dv.ph, 64)
+                : yav(!gp && pe.length == 1 ? pe[0] : null, () -> UiHelper.avatar(this, nm, dv.fc, 64));
         who.addView(av);
         TextView tn = UiHelper.text(this, nm, UiHelper.TEXT, true);
         UiHelper.size(tn, 24);
@@ -4174,7 +4218,7 @@ public final class Main extends Activity implements Chat.Host {
                 foot(sec, t);
             }));
         } else {
-            bd.addView(UiHelper.switchRow(this, "Texts only (SMS and MMS)", dv.md == Db.SMSMMS, v -> {
+            bd.addView(UiHelper.switchRow(this, "Texts only (SMS/MMS)", dv.md == Db.SMSMMS, v -> {
                 db.smod(t, v ? Db.SMSMMS : Db.AUTO);
                 foot(sec, t);
             }));
@@ -4189,7 +4233,8 @@ public final class Main extends Activity implements Chat.Host {
             rw.setPadding(16 * u, 0, 16 * u, 0);
             rw.setOnClickListener(x -> person(p));
             rw.setContentDescription(pn + ", open profile");
-            rw.addView(UiHelper.avatar(this, pn, dv.pcs[k], 40));
+            int pc = dv.pcs[k];
+            rw.addView(yav(p, () -> UiHelper.avatar(this, pn, pc, 40)));
             LinearLayout tx = UiHelper.column(this, UiHelper.line(this, pn, UiHelper.TEXT, false));
             String pf = Contacts.fmt(p);
             if (!pn.equals(pf)) tx.addView(UiHelper.line(this, pf, UiHelper.DIM, false));
