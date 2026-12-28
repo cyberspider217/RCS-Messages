@@ -629,7 +629,9 @@ final class Notify {
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .setBubbleMetadata(new Notification.BubbleMetadata.Builder(sid)
                         .setDesiredHeight(600).build());
-        if (cd != null) {
+        // Messages (fork): Android puts its own copy chip for a code right under the message, so the app's
+        // Copy action only doubled it
+        if (cd != null && !You.on) {
             b4.addAction(new Notification.Action.Builder(
                     You.icon(cx, "copy", WHITE), "Copy " + cd,
                     receiver(cx, thread, NotifyActions.COPY, cd, false)).build());

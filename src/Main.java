@@ -2596,6 +2596,18 @@ public final class Main extends Activity implements Chat.Host {
     /** Checks each line for new RCS messages on a worker, then reads the list again. */
     private void pull() {
         if (pulling) return;
+        // Messages (fork): w/ RCS chats off (or showing off after a failed registration) there's no RCS inbox to
+        // check; texts arrive on their own, so a refresh just redraws the list, w/o an RCS warning
+        if (You.on && (prefs().getBoolean("norcs", false) || !rcsUp())) {
+            perr = "";
+            pl.state(true);
+            hd.postDelayed(() -> {
+                if (vw != INBOX || isDestroyed()) return;
+                pl.state(false);
+                lrows();
+            }, 400);
+            return;
+        }
         pulling = true;
         pl.state(true);
         work.execute(() -> {
