@@ -2394,6 +2394,13 @@ final class Db extends SQLiteOpenHelper {
         cv.put("seen", Integer.valueOf(1));
         int n4 = this.cx.getContentResolver().update(Telephony.Sms.CONTENT_URI, cv, "read=0 OR seen=0", null);
         n4 += this.cx.getContentResolver().update(MM, cv, "read=0 OR seen=0", null);
+        java.util.ArrayList<Long> st = new java.util.ArrayList<>();
+        try (Cursor t = this.cx.getContentResolver().query(CV, new String[]{"_id"}, "read=0", null, null)) {
+            while (t != null && t.moveToNext()) st.add(t.getLong(0));
+        } catch (RuntimeException ex) {
+            st.clear();
+        }
+        for (long px : st) if (rethread(px)) n4++;
         ContentValues lv = new ContentValues();
         lv.put("rd", Integer.valueOf(1));
         n4 += getWritableDatabase().update("local_msg", lv, "rd=0", null);
@@ -2413,6 +2420,7 @@ final class Db extends SQLiteOpenHelper {
                     "thread_id=? AND (read=0 OR seen=0)", a4);
             n4 += this.cx.getContentResolver().update(MM, cv,
                     "thread_id=? AND (read=0 OR seen=0)", a4);
+            if (rethread(px)) n4++;
         }
         ContentValues lv = new ContentValues();
         lv.put("rd", Integer.valueOf(1));
@@ -2421,6 +2429,34 @@ final class Db extends SQLiteOpenHelper {
         boolean fu = getWritableDatabase().delete("kv", "k=?", new String[]{"ur:" + tid}) > 0;
         if (n4 > 0 || fu) fire();
         return n4;
+    }
+
+    /**
+     * Messages (fork): fixes a provider thread whose own read flag still says unread after all its
+     * messages are read. The provider recounts that flag only when a message's read column is
+     * written, so this writes read=1 again on the newest SMS (or MMS) row of the thread.
+     * @param px the provider thread id
+     * @return true when the flag was stale and a row was rewritten
+     */
+    private boolean rethread(long px) {
+        android.content.ContentResolver cr = this.cx.getContentResolver();
+        try (Cursor t = cr.query(CV, new String[]{"_id", "read"}, "_id=?", new String[]{Long.toString(px)}, null)) {
+            if (t == null || !t.moveToFirst() || t.isNull(1) || t.getInt(1) != 0) return false;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        ContentValues cv = new ContentValues();
+        cv.put("read", Integer.valueOf(1));
+        String[] a4 = new String[]{Long.toString(px)};
+        for (Uri u : new Uri[]{Telephony.Sms.CONTENT_URI, MM}) {
+            long id = -1;
+            try (Cursor c = cr.query(u, new String[]{"_id"}, "thread_id=?", a4, "_id DESC")) {
+                if (c != null && c.moveToFirst()) id = c.getLong(0);
+            }
+            if (id < 0) continue;
+            if (cr.update(android.content.ContentUris.withAppendedId(u, id), cv, null, null) > 0) return true;
+        }
+        return false;
     }
 
     /**
