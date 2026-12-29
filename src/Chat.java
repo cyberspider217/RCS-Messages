@@ -1158,9 +1158,14 @@ final class Chat {
         String[] it = {"Choose media", "Take a photo", "Record audio", "Choose a contact", "Choose a file", "Stickers",
                 "Send later"};
         int[] ix = {0, 1, -1, 4, 3, 2, 5};
+        if (noVoice()) {
+            it = new String[]{"Choose media", "Take a photo", "Choose a contact", "Choose a file", "Stickers", "Send later"};
+            ix = new int[]{0, 1, 4, 3, 2, 5};
+        }
+        int[] fx = ix;
         You.popup(plus, it, k -> {
-            if (ix[k] < 0) record();
-            else tileTap(ix[k]);
+            if (fx[k] < 0) record();
+            else tileTap(fx[k]);
         });
     }
 
@@ -3767,10 +3772,18 @@ final class Chat {
     /** Sets the send glyph: send with content or a recording, clock while a send runs, else mic. */
     private void sendState() {
         boolean ct = attach != null || field.getText().toString().trim().length() > 0;
+        boolean nv = noVoice();
+        sendButton.setAlpha(nv && !ct && rec == null && sending == 0 ? .38f : 1f);
         if (rec != null) mark(sendButton, "send", "Send voice message");
         else if (ct) mark(sendButton, "send", "Send");
         else if (sending > 0) mark(sendButton, You.on ? "spin" : "clock", "Sending");
+        else if (nv) mark(sendButton, "send", "Send");
         else mark(sendButton, "mic", "Record voice message");
+    }
+
+    /** Messages (fork): true when Settings > Messaging > Voice messages is off. */
+    private boolean noVoice() {
+        return ac.getSharedPreferences(Cid.PRF, 0).getBoolean("novoice", false);
     }
 
     /** Runs the send button: it sends a recording, the field and attachment, or starts a recording. */
@@ -3781,6 +3794,7 @@ final class Chat {
         }
         String tx = field.getText().toString().trim();
         if (tx.isEmpty() && attach == null) {
+            if (noVoice()) return;
             if (ac.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record();
             else ac.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 44);
             return;

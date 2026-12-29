@@ -3310,6 +3310,10 @@ public final class Main extends Activity implements Chat.Host {
                             : "RCS isn't registered right now, so chats go as SMS/MMS. With Automatic retry, Messages "
                             + "tries again on its own, waiting longer after each failed try.", UiHelper.DIM, false), 0);
                 }
+                bd.addView(UiHelper.switchRow(this, "Voice messages", !sp.getBoolean("novoice", false),
+                        v -> sp.edit().putBoolean("novoice", !v).apply()));
+                side(bd, UiHelper.text(this, "When off, the mic button and Record audio are hidden, so a voice "
+                        + "message can't be sent by accident.", UiHelper.DIM, false), 0);
                 bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/\u2060MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {
                             sp.edit().putBoolean(RcsAuto.AFB, v).apply();
