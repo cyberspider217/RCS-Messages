@@ -2048,6 +2048,20 @@ public class RcsClient {
     }
 
     /**
+     * Messages (fork): tells if the last RCS lookup found the person of a 1:1 chat on RCS.
+     * @param db the app database
+     * @param th the thread id
+     * @return true when the cached caps (any age) have the RCS bit
+     */
+    static boolean peerRcs(Db db, long th) {
+        if (db.grp(th)) return false;
+        String[] rc = db.rec(th);
+        if (rc.length != 1) return false;
+        int cp = db.cpb(rc, Long.MAX_VALUE, Long.MAX_VALUE);
+        return cp >= 0 && (cp & 1) != 0;
+    }
+
+    /**
      * Messages (fork): logs why a send waits and gives the user the reason and the setting to change,
      * instead of a bare "Waiting for encryption".
      * @return the result text, ending in "Nothing sent."

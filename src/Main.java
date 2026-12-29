@@ -2661,6 +2661,7 @@ public final class Main extends Activity implements Chat.Host {
         work.execute(() -> {
             try {
                 db.sunr(t, false);
+                db.unstick(t);
                 Notify.clear(getApplicationContext(), t);
                 RcsClient.gfill(getApplicationContext(), db, t);
             } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
@@ -2672,6 +2673,8 @@ public final class Main extends Activity implements Chat.Host {
                 if (You.on ? RcsClient.recapOpen(getApplicationContext(), db, t) : RcsClient.recap(getApplicationContext(), db, t)) hd.post(() -> {
                     if (vw == CHAT && chat != null && tid == t) chat.retx();
                 });
+                if (You.on) RcsClient.p("open: thread " + t + " looks like " + (texting(t) ? "text (SMS/MMS)" : "RCS")
+                        + ", person on RCS " + RcsClient.peerRcs(db, t) + ", route: " + RcsClient.hint(this, db, t));
             } catch (IOException | SecurityException ex) {
                 hd.post(() -> notice("error checking RCS: " + ex.getMessage()));
             }
@@ -3269,6 +3272,10 @@ public final class Main extends Activity implements Chat.Host {
                         v -> Tgm.typingSet(this, true, v)));
                 bd.addView(UiHelper.switchRow(this, "Receive typing indicators", Tgm.typingGlobal(this, false),
                         v -> Tgm.typingSet(this, false, v)));
+                bd.addView(UiHelper.switchRow(this, "Voice messages", !sp.getBoolean("novoice", false),
+                        v -> sp.edit().putBoolean("novoice", !v).apply()));
+                side(bd, UiHelper.text(this, "When off, the mic button and Record audio are hidden, so a voice "
+                        + "message can't be sent by accident.", UiHelper.DIM, false), 0);
                 bd.addView(UiHelper.row(this, "Folders", null, chev(), this::flist));
                 break;
             case "note":
@@ -3310,10 +3317,6 @@ public final class Main extends Activity implements Chat.Host {
                             : "RCS isn't registered right now, so chats go as SMS/MMS. With Automatic retry, Messages "
                             + "tries again on its own, waiting longer after each failed try.", UiHelper.DIM, false), 0);
                 }
-                bd.addView(UiHelper.switchRow(this, "Voice messages", !sp.getBoolean("novoice", false),
-                        v -> sp.edit().putBoolean("novoice", !v).apply()));
-                side(bd, UiHelper.text(this, "When off, the mic button and Record audio are hidden, so a voice "
-                        + "message can't be sent by accident.", UiHelper.DIM, false), 0);
                 bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/\u2060MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {
                             sp.edit().putBoolean(RcsAuto.AFB, v).apply();
@@ -4476,6 +4479,10 @@ public final class Main extends Activity implements Chat.Host {
             // group); unknown caps and "waiting" states count as texting
             boolean ok = h.startsWith("MLS encrypted RCS") || h.startsWith("Waiting for encrypted file")
                     || h.startsWith("Legacy encryption") || h.startsWith("RCS without MLS") && !h.contains("no RCS");
+            // a 1:1 chat whose person the RCS lookup found counts as RCS too, unless the route is plain text
+            // or this phone has no RCS registration (an encrypted chat that waits for its setup never goes as SMS)
+            if (!ok && RcsClient.peerRcs(db, t) && !h.startsWith("SMS") && !h.startsWith("MMS")
+                    && !h.startsWith("Waiting for RCS registration") && !h.startsWith("Check the sending line")) ok = true;
             return db.mode(t) == Db.SMSMMS || !ok;
         }
         return db.mode(t) == Db.SMSMMS || h.startsWith("SMS") || h.startsWith("MMS");
