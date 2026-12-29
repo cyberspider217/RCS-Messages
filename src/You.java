@@ -629,6 +629,30 @@ final class You {
         return b;
     }
 
+    /**
+     * Restyles the chat's go to bottom button: inverse colors (never a bubble color) and a shadow,
+     * a 40dp circle w/ the arrow alone, a pill when it carries a new row count.
+     * @param b  the button
+     * @param g  its arrow
+     * @param lb true when it shows a label
+     */
+    static void jump(UiHelper.Press b, UiHelper.Glyph g, boolean lb) {
+        Context cx = b.getContext();
+        int bg = UiHelper.TEXT, fg = SURF;
+        b.setBackground(ripple(round(cx, bg, 100), null));
+        b.setElevation(dp(cx, 6));
+        b.setTextColor(fg);
+        UiHelper.size(b, 14);
+        b.setTypeface(medium());
+        b.setPadding(lb ? dp(cx, 12) : 0, 0, lb ? dp(cx, 16) : 0, 0);
+        b.setMinWidth(dp(cx, 40));
+        b.setMinimumWidth(dp(cx, 40));
+        b.setMinHeight(dp(cx, 40));
+        b.setMinimumHeight(dp(cx, 40));
+        b.setCompoundDrawablePadding(dp(cx, 6));
+        b.glyph(g, fg, fg);
+    }
+
     /** Material 3 floating action button with an icon. */
     static void fab(UiHelper.Press b, Context cx, String glyph) {
         b.setBackground(ripple(round(cx, PRI_C, 16), null));

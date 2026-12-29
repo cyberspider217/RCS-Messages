@@ -623,6 +623,7 @@ final class Chat {
         jmp.setContentDescription("Go to bottom");
         jmp.setVisibility(View.GONE);
         jlab();
+        if (You.on) You.jump(jmp, jgl, false);
         FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         jp.rightMargin = 12 * unit;
         jp.bottomMargin = 8 * unit;
@@ -1541,6 +1542,7 @@ final class Chat {
         jmp.setPadding(s.isEmpty() ? 0 : 12 * unit, 8 * unit, (s.isEmpty() ? 0 : 12 * unit) + 2 * unit, 8 * unit + 2 * unit);
         jmp.setCompoundDrawablesRelative(null, null, null, null);
         jmp.glyph(jgl, UiHelper.TEXT, UiHelper.TEXT);
+        if (You.on) You.jump(jmp, jgl, !s.isEmpty());
     }
 
     /**
