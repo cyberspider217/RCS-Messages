@@ -1,24 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Kururin -->
-<!-- Messages app icon (option B2): two overlapping chat bubbles. -->
+<!-- Messages app icon: two chat bubbles of the same size w/ mirrored tails. The back one shows as an even
+     L shape (12 units wide on both arms) w/ a 4 unit gap around the front one; the pair is centered. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:pivotX="54"
-        android:pivotY="54"
-        android:scaleX="0.91"
-        android:scaleY="0.84"
-        android:translateX="-0.455"
-        android:translateY="-4.62">
-        <path
-            android:fillColor="#3557B7"
-            android:pathData="M38,34h22a7,7 0,0 1,7 7v12a7,7 0,0 1,-7 7H47l-9,7v-7a7,7 0,0 1,-7 -7V41a7,7 0,0 1,7 -7z" />
-        <path
-            android:fillColor="#7C95E6"
-            android:pathData="M71,49a7,7 0,0 1,7 7v15a7,7 0,0 1,-7 7v7l-9,-7H45a7,7 0,0 1,-7 -7A4,4 0,0 0,40.46 70.16L48.38,64H60A11,11 0,0 0,71 53z" />
-    </group>
+    <path
+        android:fillColor="#3557B7"
+        android:pathData="M36,29.5H56A8,8 0 0 1 64,37.5V47.5A8,8 0 0 1 56,55.5H44L36,62.5V55.5A8,8 0 0 1 28,47.5V37.5A8,8 0 0 1 36,29.5Z" />
+    <path
+        android:fillColor="#7C95E6"
+        android:pathData="M68,45.5H72A8,8 0 0 1 80,53.5V63.5A8,8 0 0 1 72,71.5V78.5L64,71.5H52A8,8 0 0 1 44,63.5V59.5H56A12,12 0 0 0 68,47.5Z" />
 </vector>
