@@ -630,8 +630,8 @@ final class You {
     }
 
     /**
-     * Restyles the chat's go to bottom button: theme colors w/ a strong drop shadow (so it stands out
-     * from bubbles of the same color) and a shadow, a 40dp circle w/ the arrow alone, a pill when it
+     * Restyles the chat's go to bottom button: theme colors w/ a subtle outline (so it stands out
+     * from bubbles of the same color), a 40dp circle w/ the arrow alone, a pill when it
      * carries a new row count.
      * @param b  the button
      * @param g  its arrow
@@ -641,12 +641,9 @@ final class You {
         Context cx = b.getContext();
         int bg = PRI_C, fg = ON_PRI_C;
         android.graphics.drawable.GradientDrawable face = round(cx, bg, 100);
+        face.setStroke(dp(cx, 1), mix(bg, UiHelper.PRIMARY, .3f));
         b.setBackground(ripple(face, null));
-        b.setElevation(dp(cx, 10));
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
-            b.setOutlineSpotShadowColor(android.graphics.Color.BLACK);
-            b.setOutlineAmbientShadowColor(android.graphics.Color.BLACK);
-        }
+        b.setElevation(0);
         b.setTextColor(fg);
         UiHelper.size(b, 14);
         b.setTypeface(medium());
