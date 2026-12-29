@@ -2413,22 +2413,76 @@ final class Db extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put("read", Integer.valueOf(1));
         cv.put("seen", Integer.valueOf(1));
-        int n4 = 0;
-        for (long px : mapped(tid)) {
+        int n4 = 0, pv = 0, st = 0;
+        java.util.ArrayList<Long> mp = mapped(tid);
+        for (long px : mp) {
             String[] a4 = new String[]{Long.toString(px)};
-            n4 += this.cx.getContentResolver().update(Telephony.Sms.CONTENT_URI, cv,
+            pv += this.cx.getContentResolver().update(Telephony.Sms.CONTENT_URI, cv,
                     "thread_id=? AND (read=0 OR seen=0)", a4);
-            n4 += this.cx.getContentResolver().update(MM, cv,
+            pv += this.cx.getContentResolver().update(MM, cv,
                     "thread_id=? AND (read=0 OR seen=0)", a4);
-            if (rethread(px)) n4++;
+            if (rethread(px)) st++;
         }
+        n4 = pv + st;
         ContentValues lv = new ContentValues();
         lv.put("rd", Integer.valueOf(1));
-        n4 += getWritableDatabase().update("local_msg", lv, "tid=? AND rd=0",
+        int lc = getWritableDatabase().update("local_msg", lv, "tid=? AND rd=0",
                 new String[]{Long.toString(tid)});
+        n4 += lc;
         boolean fu = getWritableDatabase().delete("kv", "k=?", new String[]{"ur:" + tid}) > 0;
+        RcsClient.p("read: thread " + tid + " (" + (loc(tid) ? "local, " : "") + mp.size() + " system threads), "
+                + pv + " sms/mms rows, " + st + " stale thread flags, " + lc + " local rows, forced unread "
+                + (fu ? "cleared" : "none") + ", still unread: " + leftUnread(tid, mp));
         if (n4 > 0 || fu) fire();
         return n4;
+    }
+
+    /**
+     * Messages (fork): counts what still makes a chat look unread, for the log.
+     * @param tid the thread id
+     * @param mp  its system thread ids
+     * @return e.g. "sms 0, mms 0, thread flags 0, local 0"
+     */
+    private String leftUnread(long tid, java.util.ArrayList<Long> mp) {
+        int sm = 0, mm = 0, tf = 0, lc = 0;
+        android.content.ContentResolver cr = this.cx.getContentResolver();
+        try {
+            for (long px : mp) {
+                String[] a4 = new String[]{Long.toString(px)};
+                try (Cursor c = cr.query(Telephony.Sms.CONTENT_URI, new String[]{"_id"}, "thread_id=? AND read=0", a4, null)) {
+                    if (c != null) sm += c.getCount();
+                }
+                try (Cursor c = cr.query(MM, new String[]{"_id"}, "thread_id=? AND read=0", a4, null)) {
+                    if (c != null) mm += c.getCount();
+                }
+                try (Cursor c = cr.query(CV, new String[]{"_id"}, "_id=? AND read=0", a4, null)) {
+                    if (c != null) tf += c.getCount();
+                }
+            }
+            try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM local_msg WHERE tid=? AND rd=0 AND outgoing=0",
+                    new String[]{Long.toString(tid)})) {
+                if (c.moveToFirst()) lc = c.getInt(0);
+            }
+        } catch (RuntimeException ex) {
+            return "count failed: " + ex.getClass().getSimpleName();
+        }
+        return "sms " + sm + ", mms " + mm + ", thread flags " + tf + ", local " + lc;
+    }
+
+    /**
+     * Messages (fork): clears a stale unread flag on the system threads of a chat (all its messages
+     * already read) when the chat opens, so the chat list stops showing it as unread.
+     * @param tid the thread id
+     * @return true when a flag was fixed
+     */
+    boolean unstick(long tid) {
+        int st = 0;
+        for (long px : mapped(tid)) if (rethread(px)) st++;
+        if (st > 0) {
+            RcsClient.p("read: thread " + tid + " opened, " + st + " stale thread flags cleared");
+            fire();
+        }
+        return st > 0;
     }
 
     /**
@@ -2448,6 +2502,11 @@ final class Db extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put("read", Integer.valueOf(1));
         String[] a4 = new String[]{Long.toString(px)};
+        for (Uri u : new Uri[]{Telephony.Sms.CONTENT_URI, MM}) {
+            try (Cursor c = cr.query(u, new String[]{"_id"}, "thread_id=? AND read=0", a4, null)) {
+                if (c != null && c.getCount() > 0) return false;
+            }
+        }
         for (Uri u : new Uri[]{Telephony.Sms.CONTENT_URI, MM}) {
             long id = -1;
             try (Cursor c = cr.query(u, new String[]{"_id"}, "thread_id=?", a4, "_id DESC")) {
