@@ -1869,6 +1869,27 @@ public class RcsClient {
                     p("send: thread " + th + " goes w/o MLS until " + java.time.Instant.ofEpochMilli(un) + " after an MLS setup error: " + ex);
                 }
             }
+            // Messages (fork): an encrypted 1:1 chat can't carry files yet (the MLS code only sends text), so
+            // a picture/file asks first and, only after "Send unencrypted" for this one message, goes as
+            // plain RCS. Texts in the chat stay encrypted; nothing is downgraded w/o the user's tap.
+            boolean enc = !mg.isEmpty() || live && (md == Db.AUTO || md == Db.E2EE) && fp != Db.PETF;
+            if (ur != null && enc) {
+                boolean one = !many && pe.length == 1 && tk != null && !sj;
+                boolean ask = one && offer(cx,db,th,md,fp,tk);
+                if (ask && fplOk(db,th)) {
+                    p("send: thread " + th + " is encrypted, this file goes as plain RCS (user tapped Send unencrypted)");
+                    String to = RcsAuto.nums(cx,ln,pe)[0];
+                    long row = db.loc(th) ? db.proxy(th,pe[0]) : th;
+                    db.ssb(row,ln.sid);
+                    if (!rq.isEmpty()) p("send: thread " + th + ", rcs reply to " + rq);
+                    return RcsAuto.send(cx,db,th,row,ln,to,false,tx,ur,tk,rq,wi);
+                }
+                p("send: thread " + th + " is encrypted and can't send files encrypted, "
+                        + (ask ? "asking to send this one as plain RCS" : many ? "group chat, nothing sent" : "encrypted only, nothing sent"));
+                if (ask) return FWRN;
+                return many ? "Pictures and files can't be sent in an encrypted group chat yet. Nothing sent."
+                        : "This chat only sends encrypted, and pictures and files can't be sent encrypted yet. Nothing sent.";
+            }
             if (!mg.isEmpty()) {
                 if (ur != null) return "No encrypted file-transfer channel. Nothing sent.";
                 String gi = gidt(db,th);
@@ -1974,6 +1995,33 @@ public class RcsClient {
     /** Messages (fork): the reason shown with the "Send without encryption" button. */
     static final String NOTREADY = "encryption isn't ready for this chat yet. You can send it as plain RCS, "
             + "which isn't end-to-end encrypted.";
+
+    /** Messages (fork): the answer when an encrypted chat gets a picture/file (Chat shows Send unencrypted). */
+    static final String FWRN = "Not sent: pictures and files can't be sent end-to-end encrypted yet. You can send "
+            + "this one as plain RCS, which isn't end-to-end encrypted. Your texts stay encrypted.";
+
+    /**
+     * Messages (fork): lets the next file send of a chat go as plain RCS (one tap of Send unencrypted).
+     * @param db the app database
+     * @param th the thread id
+     */
+    static void fpl(Db db, long th) {
+        db.sv("fpl:" + th, Long.toString(System.currentTimeMillis() + 120000L));
+        p("send: thread " + th + " may send its next file as plain RCS");
+    }
+
+    /**
+     * Messages (fork): takes the one-shot permission of {@link #fpl} (it's used up even when the send fails).
+     * @param db the app database
+     * @param th the thread id
+     * @return true when the user allowed it in the last 2 minutes
+     */
+    static boolean fplOk(Db db, long th) {
+        long un = pl(db.gv("fpl:" + th), 0L);
+        if (un == 0L) return false;
+        db.del("fpl:" + th);
+        return un > System.currentTimeMillis();
+    }
 
     /**
      * Messages (fork): tells if the user allowed this chat to go w/o MLS (Send without encryption, which

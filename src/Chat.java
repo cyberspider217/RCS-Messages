@@ -431,6 +431,12 @@ final class Chat {
          * @param tid the thread id
          */
         void mpln(long tid);
+
+        /**
+         * Messages (fork): lets the next picture/file of an encrypted thread go as plain RCS.
+         * @param tid the thread id
+         */
+        void fplain(long tid);
     }
 
     static final ExecutorService WORK = Executors.newFixedThreadPool(8);
@@ -3891,10 +3897,14 @@ final class Chat {
             else fire(it);
             return;
         }
-        if (field.getText().toString().trim().equals(tx)) {
-            field.setText("");
-            save();
-        }
+        boolean ft = field.getText().toString().trim().equals(tx);
+        // Messages (fork): the refused send put its picture/file back in the draft; take it out again so
+        // it doesn't stay there after it goes (and gets sent twice)
+        boolean fa = ur != null && ur.equals(attach);
+        if (ft) field.setText("");
+        if (fa) attach = null;
+        if (fa) strips();
+        if (ft || fa) save();
         send(tx, ur);
     }
 
@@ -3928,6 +3938,14 @@ final class Chat {
      * @return true when {@code res} is the warning
      */
     private boolean mwrn(String res, Runnable go) {
+        if (res != null && res.equals(RcsClient.FWRN)) {
+            // Messages (fork): one picture/file of an encrypted chat may go as plain RCS, after this tap only
+            UiHelper.notice(notes, res, "Send unencrypted", () -> {
+                host.fplain(tid);
+                go.run();
+            }, "Close");
+            return true;
+        }
         if (res == null || !res.startsWith(RcsClient.MWRN)) return false;
         UiHelper.notice(notes, res, "Send without encryption", () -> {
             host.mpln(tid);

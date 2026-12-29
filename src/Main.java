@@ -1504,6 +1504,15 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
+     * Messages (fork): lets the next picture/file of an encrypted thread go as plain RCS.
+     * @param t the thread id
+     */
+    @Override
+    public void fplain(long t) {
+        RcsClient.fpl(db, t);
+    }
+
+    /**
      * Lets a thread send w/o MLS for a day after an MLS setup error.
      * @param t the thread id
      */

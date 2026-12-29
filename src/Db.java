@@ -2674,7 +2674,7 @@ final class Db extends SQLiteOpenHelper {
         if (l4) n4 += d4.delete("local_msg", "tid=?", new String[]{Long.toString(t4)});
         for (long x : ts) {
             for (String pf : new String[]{"lc:", "ad:", "pr:", "md:", "fp:", "nm:", "se:", "sb:", "rq:", "dr:", "du:",
-                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "tr:", "mp:", "rdf:"}) ks.add(pf + x);
+                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "tr:", "mp:", "rdf:", "fpl:"}) ks.add(pf + x);
         }
         d4.beginTransaction();
         try {
