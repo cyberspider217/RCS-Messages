@@ -630,16 +630,19 @@ final class You {
     }
 
     /**
-     * Restyles the chat's go to bottom button: inverse colors (never a bubble color) and a shadow,
-     * a 40dp circle w/ the arrow alone, a pill when it carries a new row count.
+     * Restyles the chat's go to bottom button: theme colors w/ a primary outline (so it stands out
+     * from bubbles of the same color) and a shadow, a 40dp circle w/ the arrow alone, a pill when it
+     * carries a new row count.
      * @param b  the button
      * @param g  its arrow
      * @param lb true when it shows a label
      */
     static void jump(UiHelper.Press b, UiHelper.Glyph g, boolean lb) {
         Context cx = b.getContext();
-        int bg = UiHelper.TEXT, fg = SURF;
-        b.setBackground(ripple(round(cx, bg, 100), null));
+        int bg = PRI_C, fg = ON_PRI_C;
+        android.graphics.drawable.GradientDrawable face = round(cx, bg, 100);
+        face.setStroke(Math.max(2, Math.round(1.5f * cx.getResources().getDisplayMetrics().density)), UiHelper.PRIMARY);
+        b.setBackground(ripple(face, null));
         b.setElevation(dp(cx, 6));
         b.setTextColor(fg);
         UiHelper.size(b, 14);
