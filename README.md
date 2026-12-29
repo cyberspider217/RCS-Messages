@@ -35,11 +35,11 @@
 ## 🐱 About
 
 
-Messages is a texting app for Android that gives you RCS without Google Messages or Google Play services. It signs in to RCS directly, so phones running GrapheneOS or other degoogled systems can finally have chats with typing indicators, read receipts, reactions, high-quality photos and end-to-end encryption with Google Messages users. When RCS isn't available, you have the option to fall back to regular SMS and MMS.
+RCS Messages is a texting app for Android that gives you RCS without Google Messages or Google Play services. It signs in to RCS directly, so phones running GrapheneOS or other degoogled systems can finally have chats with typing indicators, read receipts, reactions, high-quality photos and end-to-end encryption with Google Messages users. When RCS isn't available, you have the option to fall back to regular SMS and MMS.
 
 It's built on a clean Material You design that follows your wallpaper colors, with light, dark and pitch black themes. Folders, stickers, scheduled messages and birthday reminders are included too.
 
-Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) by oddbyte, who did the hard work of making RCS possible outside Google's apps. This project wouldn't exist without them.
+RCS Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) by oddbyte, who did the hard work of making RCS possible outside Google's apps. This project wouldn't exist without them.
 
 <a name="installation"></a>
 
@@ -133,14 +133,9 @@ License: GPL-3.0-or-later (see [`COPYING.GPL-3.0`](COPYING.GPL-3.0) and [`NOTICE
 
 ## 💛 Support
 
-Before you support Messages, you should be aware **this app is vibecoded**. JivingJibe (what this app is based on) is not a vibe-coded project and deserves the support instead.
+Before you support RCS Messages, you should be aware **this app is vibecoded**. JivingJibe (what this app is based on) is not a vibe-coded project and deserves the support instead.
 
-If you do want to support this app, please consider donating to my Monero crypto wallet and/or using my Cape referral code if you decide to switch to Cape as a carrier. This app works best with Cape!
-
-Monero (XMR):
-```
-8BeLSvuyjbDF4jJxu1zNj62JBW1RBjk3f5QzvkbQyjrafqepdXiN4qxXbUtnZKnK93EdTqYefKwd6JwRV9nMyKi2CAWbJuE
-```
+If you do want to support this app, please consider using my Cape referral code if you decide to switch to Cape Cellular. This app works best with GrapheneOS on Cape!
 
 Cape Referral:
 ```
