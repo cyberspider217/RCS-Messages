@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Kururin -->
-<!-- Messages app icon: own design (two chat bubbles), w/ a monochrome layer for themed icons. -->
+<!-- Messages app icon: the Material "chat" symbol, black on white (see the drawables for its
+     Apache-2.0 notice), w/ a monochrome layer for themed icons. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_msg_bg" />
     <foreground android:drawable="@drawable/ic_msg_fg" />
