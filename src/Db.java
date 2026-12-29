@@ -875,7 +875,7 @@ final class Db extends SQLiteOpenHelper {
         java.util.HashMap<Long, Object[]> pm = new java.util.HashMap<>();
         java.util.HashMap<Long, Object[]> tm = new java.util.HashMap<>();
         java.util.HashMap<String, String> kv = new java.util.HashMap<>();
-        for (String pf : new String[]{"nm:", "md:", "gp:", "rg:", "dr:", "du:", "pxr:", "pr:"}) kv.putAll(kvm(pf));
+        for (String pf : new String[]{"nm:", "md:", "gp:", "rg:", "dr:", "du:", "pxr:", "pr:", "rdf:"}) kv.putAll(kvm(pf));
         java.util.Map<String, String> lc = kvm("lc:");
         kv.putAll(lc);
         for (String k4 : lc.keySet()) {
@@ -965,7 +965,8 @@ final class Db extends SQLiteOpenHelper {
                         if (ts > ((Long) row[11]).longValue()) row[11] = Long.valueOf(ts);
                         row[5] = null;
                         row[4] = c4.isNull(3) ? null
-                                : Integer.valueOf(c4.getInt(3) == 0 ? 1 : 0);
+                                : Integer.valueOf(c4.getInt(3) == 0
+                                        && RcsClient.pl(Cid.nz(kv.get("rdf:" + t4)), 0L) < ts ? 1 : 0);
                         if (!((Boolean) row[10]).booleanValue()) {
                             row[8] = Cid.nz(c4.getString(4));
                             if (row[8].toString().isEmpty() && !c4.isNull(5)
@@ -2400,7 +2401,7 @@ final class Db extends SQLiteOpenHelper {
         } catch (RuntimeException ex) {
             st.clear();
         }
-        for (long px : st) if (rethread(px)) n4++;
+        for (long px : st) if (rethread(px) || keepRead(px)) n4++;
         ContentValues lv = new ContentValues();
         lv.put("rd", Integer.valueOf(1));
         n4 += getWritableDatabase().update("local_msg", lv, "rd=0", null);
@@ -2413,7 +2414,7 @@ final class Db extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put("read", Integer.valueOf(1));
         cv.put("seen", Integer.valueOf(1));
-        int n4 = 0, pv = 0, st = 0;
+        int n4 = 0, pv = 0, st = 0, kp = 0;
         java.util.ArrayList<Long> mp = mapped(tid);
         for (long px : mp) {
             String[] a4 = new String[]{Long.toString(px)};
@@ -2422,8 +2423,9 @@ final class Db extends SQLiteOpenHelper {
             pv += this.cx.getContentResolver().update(MM, cv,
                     "thread_id=? AND (read=0 OR seen=0)", a4);
             if (rethread(px)) st++;
+            else if (keepRead(px)) kp++;
         }
-        n4 = pv + st;
+        n4 = pv + st + kp;
         ContentValues lv = new ContentValues();
         lv.put("rd", Integer.valueOf(1));
         int lc = getWritableDatabase().update("local_msg", lv, "tid=? AND rd=0",
@@ -2431,7 +2433,8 @@ final class Db extends SQLiteOpenHelper {
         n4 += lc;
         boolean fu = getWritableDatabase().delete("kv", "k=?", new String[]{"ur:" + tid}) > 0;
         RcsClient.p("read: thread " + tid + " (" + (loc(tid) ? "local, " : "") + mp.size() + " system threads), "
-                + pv + " sms/mms rows, " + st + " stale thread flags, " + lc + " local rows, forced unread "
+                + pv + " sms/mms rows, " + st + " stale thread flags, " + kp + " flags ignored from now, " + lc
+                + " local rows, forced unread "
                 + (fu ? "cleared" : "none") + ", still unread: " + leftUnread(tid, mp));
         if (n4 > 0 || fu) fire();
         return n4;
@@ -2476,13 +2479,39 @@ final class Db extends SQLiteOpenHelper {
      * @return true when a flag was fixed
      */
     boolean unstick(long tid) {
-        int st = 0;
-        for (long px : mapped(tid)) if (rethread(px)) st++;
-        if (st > 0) {
-            RcsClient.p("read: thread " + tid + " opened, " + st + " stale thread flags cleared");
+        int st = 0, kp = 0;
+        for (long px : mapped(tid)) {
+            if (rethread(px)) st++;
+            else if (keepRead(px)) kp++;
+        }
+        if (st > 0 || kp > 0) {
+            RcsClient.p("read: thread " + tid + " opened, " + st + " stale thread flags cleared, " + kp + " ignored");
             fire();
         }
-        return st > 0;
+        return st > 0 || kp > 0;
+    }
+
+    /**
+     * Messages (fork): for a system thread whose unread flag can't be reset (no message left to rewrite),
+     * remembers when it was read, so the chat list ignores that flag until a newer message arrives.
+     * @param px the system thread id
+     * @return true when the flag is still set and the read time was stored
+     */
+    private boolean keepRead(long px) {
+        android.content.ContentResolver cr = this.cx.getContentResolver();
+        String[] a4 = new String[]{Long.toString(px)};
+        try (Cursor t = cr.query(CV, new String[]{"_id"}, "_id=? AND read=0", a4, null)) {
+            if (t == null || t.getCount() == 0) return false;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        for (Uri u : new Uri[]{Telephony.Sms.CONTENT_URI, MM}) {
+            try (Cursor c = cr.query(u, new String[]{"_id"}, "thread_id=? AND read=0", a4, null)) {
+                if (c != null && c.getCount() > 0) return false;
+            }
+        }
+        sv("rdf:" + px, Long.toString(System.currentTimeMillis()));
+        return true;
     }
 
     /**
@@ -2645,7 +2674,7 @@ final class Db extends SQLiteOpenHelper {
         if (l4) n4 += d4.delete("local_msg", "tid=?", new String[]{Long.toString(t4)});
         for (long x : ts) {
             for (String pf : new String[]{"lc:", "ad:", "pr:", "md:", "fp:", "nm:", "se:", "sb:", "rq:", "dr:", "du:",
-                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "tr:", "mp:"}) ks.add(pf + x);
+                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "tr:", "mp:", "rdf:"}) ks.add(pf + x);
         }
         d4.beginTransaction();
         try {
