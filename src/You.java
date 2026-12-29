@@ -641,7 +641,7 @@ final class You {
         Context cx = b.getContext();
         int bg = PRI_C, fg = ON_PRI_C;
         android.graphics.drawable.GradientDrawable face = round(cx, bg, 100);
-        face.setStroke(dp(cx, 1), mix(bg, UiHelper.PRIMARY, .55f));
+        face.setStroke(dp(cx, 1), mix(bg, UiHelper.PRIMARY, .3f));
         b.setBackground(ripple(face, null));
         b.setElevation(dp(cx, 6));
         b.setTextColor(fg);
