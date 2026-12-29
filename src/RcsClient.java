@@ -1447,7 +1447,8 @@ public class RcsClient {
         Tel ln = asub(cx,db,t4);
         byte[] tk = areg(sp,ln.msis);
         int cp = !db.rgid(t4).isEmpty() || !db.loc(t4) && db.addr(t4).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(t4),Long.MAX_VALUE,Long.MAX_VALUE);
-        RcsAuto.Way w4 = RcsAuto.pick(md,fp,seen,alive(db,t4,ln.msis,tk,sp),tk != null,db.grp(t4) || db.rec(t4).length > 1,false,cp);
+        boolean ne = noE2ee(cx) && md == Db.AUTO;
+        RcsAuto.Way w4 = RcsAuto.pick(md,ne ? Db.PNONE : fp,!ne && seen,!ne && alive(db,t4,ln.msis,tk,sp),tk != null,db.grp(t4) || db.rec(t4).length > 1,false,cp);
         return w4 == RcsAuto.Way.SMS || w4 == RcsAuto.Way.MMS;
     }
 
@@ -1703,13 +1704,14 @@ public class RcsClient {
         try {
             Tel line = asub(cx,db,th);
             byte[] tk = areg(sp,line.msis);
-            String mg = mgok(md,fp,tk) ? mgid(cx,db,th,line,sp) : "";
+            boolean ne = noE2ee(cx) && md == Db.AUTO;
+            String mg = !ne && mgok(md,fp,tk) ? mgid(cx,db,th,line,sp) : "";
             if (!mg.isEmpty() && !ended(cx,line,mg))
                 return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
             int cp = !db.rgid(th).isEmpty() || !db.loc(th) && db.addr(th).matches("[0-9a-f]{32}") ? 1 : db.cpb(db.rec(th),Long.MAX_VALUE,Long.MAX_VALUE);
-            boolean pr = tk == null && md == Db.AUTO && !pinned(cx,db,th) && !seen
+            boolean pr = tk == null && md == Db.AUTO && !pinned(cx,db,th) && (!seen || ne)
                     || !many && rc.length == 1 && offer(cx,db,th,md,fp,tk) && nomls(cp);
-            switch (RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,seen,pr),alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
+            switch (RcsAuto.pick(md,ne ? Db.PNONE : fpq(cx,db,th,md,fp,pr),!ne && useq(db,th,md,seen,pr),!ne && alive(db,th,line.msis,tk,sp),tk != null,many,db.draft(th)[1] != null,cp)) {
                 case MLS: return db.draft(th)[1] == null ? "MLS encrypted RCS" : "Waiting for encrypted file transfer";
                 case ETF: return "Legacy encryption selected";
                 case RCS: return md == Db.RCS && cp >= 0 && (cp & 1) == 0 ? (many ? "RCS without MLS, a member has no RCS" : "RCS without MLS, peer has no RCS") : "RCS without MLS";
@@ -1813,6 +1815,10 @@ public class RcsClient {
             Tel ln = asub(cx,db,th);
             byte[] tk = areg(sp,ln.msis);
             boolean live = alive(db,th,ln.msis,tk,sp);
+            // Messages (fork): Settings > Messaging > End-to-end encryption off: an Automatic chat skips MLS and
+            // legacy encryption and goes plain RCS (or SMS/MMS w/o RCS). A chat set to Encrypted keeps its setting.
+            boolean ne = noE2ee(cx) && md == Db.AUTO;
+            if (ne) live = false;
             if (db.sbi(th) < 0) db.ssb(th,ln.sid);
             String[] pe = db.rec(th);
             boolean many = pe.length > 1 || db.grp(th);
@@ -1826,16 +1832,17 @@ public class RcsClient {
                 p("send: thread " + th + " holds an address that no RCS registration covers, going over " + (many || ur != null || eml ? "MMS" : "SMS"));
                 return xms(cx,db,th,ln,pe,tx,ur,many || ur != null || eml);
             }
-            String mg = mgok(md,fp,tk) ? mgid(cx,db,th,ln,sp) : "";
+            String mg = !ne && mgok(md,fp,tk) ? mgid(cx,db,th,ln,sp) : "";
             boolean end = ended(cx,ln,mg);
             if (end) {
                 p("mls group " + mg + " carries end_mls, sending without MLS");
                 mg = "";
             }
+            if (ne) p("send: thread " + th + ", end-to-end encryption is off in settings, no MLS");
             int cp = -1;
             String gt = null;
             String[] gm = null;
-            if (!end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && !sj && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+            if (!ne && !end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && !sj && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
                 cp = RcsAuto.capc(db,ln.msis,new String[]{to},tk);
                 p("send: thread " + th + " peer caps " + cp + " (1 RCS, 4 MLS launch " + Tgm.MTAG[1][1] + ", 8 MLS groups), MLS start needs 1+4");
@@ -1844,7 +1851,7 @@ public class RcsClient {
                     gm = new String[]{to};
                 }
             }
-            if (!end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sj && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+            if (!ne && !end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sj && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String gi = gidt(db,th);
                 String[] gp = gi.isEmpty() || pe.length > 1 ? RcsAuto.nums(cx,ln,pe) : RcsAuto.ros(gi,ln.msis,tk);
                 gp = java.util.Arrays.stream(gp).filter(n -> !n.equals(ln.msis)).toArray(String[]::new);
@@ -1900,9 +1907,9 @@ public class RcsClient {
             // Automagic chat sends plain RCS right away instead of waiting for encryption that never comes.
             // Messages (fork): w/o an RCS registration an Automagic chat acts like RCS is off and texts
             // ...but never a chat w/ encrypted history: that one holds the message (no silent downgrade)
-            boolean pr = tk == null && md == Db.AUTO && !pinned(cx,db,th) && !seen;
+            boolean pr = tk == null && md == Db.AUTO && !pinned(cx,db,th) && (!seen || ne);
             if (pr) p("send: thread " + th + " has no RCS registration, sending as text");
-            if (tk == null && md == Db.AUTO && seen) {
+            if (tk == null && md == Db.AUTO && seen && !ne) {
                 p("send: thread " + th + " has encrypted history and no RCS registration, held");
                 return "RCS isn't connected right now. This chat has been encrypted, so Messages won't switch it to "
                         + "an unencrypted text on its own. Nothing sent. To text anyway, set Transport to SMS/MMS in "
@@ -1913,7 +1920,7 @@ public class RcsClient {
                 pr = nomls(cp);
                 if (pr) p("send: thread " + th + " peer caps " + cp + ", RCS w/o MLS, sending plain RCS");
             }
-            RcsAuto.Way way = RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,seen,pr),live,tk!=null,many,ur!=null||sj,pr ? cp : -1);
+            RcsAuto.Way way = RcsAuto.pick(md,ne ? Db.PNONE : fpq(cx,db,th,md,fp,pr),!ne && useq(db,th,md,seen,pr),live,tk!=null,many,ur!=null||sj,pr ? cp : -1);
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT && offer(cx,db,th,md,fp,tk)) return MWRN + NOTREADY;
             if (way == RcsAuto.Way.WAIT) return why(cx,db,th,md,fp,tk,seen,live,pr,cp);
@@ -1928,7 +1935,7 @@ public class RcsClient {
                 np = RcsAuto.nums(cx,ln,pe);
                 if (cp < 0) cp = RcsAuto.capc(db,ln.msis,np,tk);
                 if (many && !db.rgid(th).isEmpty()) cp |= 1;
-                way = RcsAuto.pick(md,fpq(cx,db,th,md,fp,pr),useq(db,th,md,db.seen(th),pr),alive(db,th,ln.msis,tk,sp),true,many,ur!=null||sj,cp);
+                way = RcsAuto.pick(md,ne ? Db.PNONE : fpq(cx,db,th,md,fp,pr),!ne && useq(db,th,md,db.seen(th),pr),!ne && alive(db,th,ln.msis,tk,sp),true,many,ur!=null||sj,cp);
             }
             if (way == RcsAuto.Way.MLS) return msend(cx,db,th,tx,ur);
             if (way == RcsAuto.Way.WAIT && offer(cx,db,th,md,fp,tk)) return MWRN + NOTREADY;
@@ -1995,6 +2002,15 @@ public class RcsClient {
     /** Messages (fork): the reason shown with the "Send without encryption" button. */
     static final String NOTREADY = "encryption isn't ready for this chat yet. You can send it as plain RCS, "
             + "which isn't end-to-end encrypted.";
+
+    /**
+     * Messages (fork): tells if Settings > Chats > End-to-end encryption is off.
+     * @param cx any context
+     * @return true when Automatic chats send w/o MLS / legacy encryption
+     */
+    static boolean noE2ee(Context cx) {
+        return cx.getSharedPreferences(Cid.PRF,0).getBoolean("noe2ee", false);
+    }
 
     /** Messages (fork): the answer when an encrypted chat gets a picture/file (Chat shows Send unencrypted). */
     static final String FWRN = "Not sent: pictures and files can't be sent end-to-end encrypted yet. You can send "
@@ -3127,17 +3143,48 @@ public class RcsClient {
                 }
             }
         }
-        if (tx.isEmpty()) p("pull: " + id + " type " + ity + " from " + ad + " has no text, part type " + pct(pb));
+        // Messages (fork): an RCS file transfer (picture, video, voice message, file) carries only a link to the
+        // file; download it and store the row with the file. A failed download leaves the message on the server
+        // (no ack) for 2 more deliveries, then stores a note instead of an empty "Can't show this message" row.
+        String fu = null, fm = null;
+        if (tx.isEmpty() && wt == Db.WRCS) {
+            String fd = RcsFt.doc(pb);
+            if (!fd.isEmpty()) {
+                RcsFt.Info fi = RcsFt.parse(fd);
+                if (fi == null) {
+                    p("ft: " + id + " from " + ad + " names no file link");
+                    tx = "A file was sent, but the message had no download link.";
+                } else {
+                    try {
+                        RcsFt.Got gf = RcsFt.fetch(cx, fi, tk);
+                        fu = gf.uri;
+                        fm = gf.type;
+                        db.del("ftn:" + id);
+                        p("ft: " + id + " from " + ad + ", " + fm + " received");
+                    } catch (IOException | RuntimeException e4) {
+                        int n = (int) pl(db.gv("ftn:" + id), 0L) + 1;
+                        err("ft: download " + n + " of 3 failed for " + id + " from " + ad, e4);
+                        if (n < 3) {
+                            db.sv("ftn:" + id, Integer.toString(n));
+                            return null;
+                        }
+                        db.del("ftn:" + id);
+                        tx = RcsFt.label(fi.type) + " couldn't be downloaded. Ask them to send it again.";
+                    }
+                }
+            }
+        }
+        if (tx.isEmpty() && fu == null) p("pull: " + id + " type " + ity + " from " + ad + " has no text, part type " + pct(pb));
         p("pull: " + id + " from " + ad + ", " + tx.length() + " chars"
-                + (wt == Db.WETF ? ", etouffee" : ""));
+                + (wt == Db.WETF ? ", etouffee" : "") + (fu != null ? ", with a file" : ""));
         long th = gi.isEmpty() ? db.tid(ad, 0) : db.tid(gi, 1);
         if (sb >= 0) {
             db.ssb(th, sb);
         }
         long ts = System.currentTimeMillis();
-        String key = db.add(th, 0, tx, ts, wt, 0, null, null, ad);
+        String key = db.add(th, 0, tx, ts, wt, 0, fu, fm, ad);
         db.lnk(id, key);
-        Notify.message(cx, th, ad, tx.isEmpty() ? Chat.NOSHOW : tx, ts, id);
+        Notify.message(cx, th, ad, !tx.isEmpty() ? tx : fu != null ? RcsFt.label(fm) : Chat.NOSHOW, ts, id);
         db.lnk(ci, key);
         String rp = Tgm.replyId(hs);
         if (!rp.isEmpty()) db.setReplyWire(key, rp);

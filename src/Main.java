@@ -3275,6 +3275,13 @@ public final class Main extends Activity implements Chat.Host {
                 break;
             case "chat":
                 ttl = "Chats";
+                bd.addView(UiHelper.switchRow(this, "End-to-end encryption", !sp.getBoolean("noe2ee", false), v -> {
+                    sp.edit().putBoolean("noe2ee", !v).apply();
+                    RcsClient.p("settings: end-to-end encryption " + (v ? "on" : "off"));
+                }));
+                side(bd, UiHelper.text(this, "When off, your RCS messages and files are sent without end-to-end "
+                        + "encryption, even to people whose app supports it. Chats whose Transport you set to Encrypted "
+                        + "RCS in their details stay encrypted. Encrypted messages you receive still open.", UiHelper.DIM, false), 0);
                 bd.addView(UiHelper.switchRow(this, "Send read receipts", Tgm.rcon(this, 2, ""),
                         v -> Tgm.rcst(this, 2, "", v)));
                 bd.addView(UiHelper.switchRow(this, "Send typing indicators", Tgm.typingGlobal(this, true),
