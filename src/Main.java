@@ -1956,6 +1956,23 @@ public final class Main extends Activity implements Chat.Host {
         return false;
     }
 
+    /**
+     * Messages (fork): tells if a registration is running or waits for its SMS code on any active line.
+     * @return true when a line reads Registering
+     */
+    private boolean rcsBusy() {
+        try {
+            List<SubscriptionInfo> ls = getSystemService(SubscriptionManager.class).getActiveSubscriptionInfoList();
+            if (ls == null) return false;
+            for (SubscriptionInfo in : ls) {
+                if ("Registering".equals(RcsKeep.status(this, in.getSubscriptionId()))) return true;
+            }
+        } catch (SecurityException | IllegalStateException ex) {
+            return false;
+        }
+        return false;
+    }
+
     /** Messages (fork): registers RCS now (like Advanced > Register) and redraws Settings w/ the result. */
     private void rcsTry() {
         notice("Registering RCS");
@@ -3276,7 +3293,7 @@ public final class Main extends Activity implements Chat.Host {
                 sco = sims;
                 bd.addView(sims(SETTINGS, 0, "New chats use", this::settings));
                 boolean up = !You.on || rcsUp();
-                bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false) && up, v -> {
+                bd.addView(UiHelper.switchRow(this, "RCS chats", !sp.getBoolean("norcs", false), v -> {
                     sp.edit().putBoolean("norcs", !v).apply();
                     RcsKeep.start(getApplicationContext());
                     if (!v) RcsKeep.disr(getApplicationContext());
@@ -3285,11 +3302,13 @@ public final class Main extends Activity implements Chat.Host {
                     else settings();
                 }));
                 if (You.on && !up && !sp.getBoolean("norcs", false)) {
+                    boolean busy = rcsBusy();
                     bd.addView(UiHelper.switchRow(this, "Automatic retry", sp.getBoolean("rcsauto", true),
                             v -> sp.edit().putBoolean("rcsauto", v).apply()));
-                    side(bd, UiHelper.text(this, "RCS isn't registered right now, so chats go as SMS/MMS. With Automatic "
-                            + "retry, Messages tries again on its own, waiting longer after each failed try. Turn RCS chats "
-                            + "on to try right now.", UiHelper.DIM, false), 0);
+                    side(bd, UiHelper.text(this, busy
+                            ? "Setting up RCS. Until it's done, chats go as SMS/MMS."
+                            : "RCS isn't registered right now, so chats go as SMS/MMS. With Automatic retry, Messages "
+                            + "tries again on its own, waiting longer after each failed try.", UiHelper.DIM, false), 0);
                 }
                 bd.addView(UiHelper.switchRow(this, "Automatically resend as text (SMS/\u2060MMS)",
                         sp.getBoolean(RcsAuto.AFB, false), v -> {
