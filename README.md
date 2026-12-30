@@ -16,6 +16,17 @@
   <a href="#credits"><b>Credits</b></a>
 </p>
 
+<a name="about"></a>
+
+## 🐱 About
+
+
+RCS Messages is a texting app for Android that gives you RCS without Google Messages or Google Play services. It signs in to RCS directly, so phones running GrapheneOS or other degoogled systems can finally have chats with typing indicators, read receipts, reactions, high-quality photos and end-to-end encryption with Google Messages users. When RCS isn't available, you have the option to fall back to regular SMS and MMS.
+
+It's built on a clean Material You design that follows your wallpaper colors, with light, dark and pitch black themes. Folders, stickers, scheduled messages and birthday reminders are included too.
+
+RCS Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) by oddbyte, who did the hard work of making RCS possible outside Google's apps. This project wouldn't exist without them.
+
 ## 🖼️ Screenshots
 
 <p align="center">
@@ -28,18 +39,6 @@
   <img src="docs/screenshots/5-theme.png" width="30%" alt="Theme picker">
   <img src="docs/screenshots/6-new-conversation.png" width="30%" alt="Start a new conversation">
 </p>
-
-
-<a name="about"></a>
-
-## 🐱 About
-
-
-RCS Messages is a texting app for Android that gives you RCS without Google Messages or Google Play services. It signs in to RCS directly, so phones running GrapheneOS or other degoogled systems can finally have chats with typing indicators, read receipts, reactions, high-quality photos and end-to-end encryption with Google Messages users. When RCS isn't available, you have the option to fall back to regular SMS and MMS.
-
-It's built on a clean Material You design that follows your wallpaper colors, with light, dark and pitch black themes. Folders, stickers, scheduled messages and birthday reminders are included too.
-
-RCS Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) by oddbyte, who did the hard work of making RCS possible outside Google's apps. This project wouldn't exist without them.
 
 <a name="installation"></a>
 
