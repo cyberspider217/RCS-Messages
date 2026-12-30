@@ -21,7 +21,7 @@
 ## 🐱 About
 
 
-RCS Messages is a texting app for Android that gives you RCS without Google Messages or Google Play services. It signs in to RCS directly, so phones running GrapheneOS or other degoogled systems can finally have chats with typing indicators, read receipts, reactions, high-quality photos and end-to-end encryption with Google Messages users. When RCS isn't available, you have the option to fall back to regular SMS and MMS.
+RCS Messages is a texting app for Android that gives you RCS without Google Messages or Google Play services. It signs in to RCS directly, so phones running GrapheneOS or other degoogled systems can finally have chats with typing indicators, read receipts, reactions, high-quality photos and end-to-end encryption with Google Messages and iOS users. When RCS isn't available, you have the option to fall back to regular SMS and MMS.
 
 It's built on a clean Material You design that follows your wallpaper colors, with light, dark and pitch black themes. Folders, stickers, scheduled messages and birthday reminders are included too.
 
@@ -47,8 +47,6 @@ RCS Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjib
 <a href="https://github.com/kururin625/RCS-Messages/releases"><img src="https://raw.githubusercontent.com/machiav3lli/oandbackupx/034b226cea5c1b30eb4f6a6f313e4dadcbb0ece4/badge_github.png" alt="Get it on GitHub" height="80"></a> <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kururin625/RCS-Messages"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="80"></a><br>
 <details>
   <summary>For Obtainium users</summary>
-  
-> When adding it to Obtainium, **turn on "Include prereleases"**. Messages is still in pre-release, and Obtainium will skip it otherwise. You can turn it off once stable releases are available.
   
 </details>
 <details>
