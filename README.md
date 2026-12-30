@@ -26,6 +26,10 @@ It's built on a clean Material You design that follows your wallpaper colors, wi
 
 RCS Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjibe) by oddbyte, who did the hard work of making RCS possible outside Google's apps. This project wouldn't exist without them.
 
+## 🧩 Compatibility
+
+This app works best on Cape Cellular running on official GrapheneOS devices. There are known quirks with other carriers not working, such as Tracfone.
+
 ## 🖼️ Screenshots
 
 <p align="center">
