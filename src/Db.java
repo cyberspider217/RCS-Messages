@@ -2894,7 +2894,10 @@ final class Db extends SQLiteOpenHelper {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
         try {
             while (c4.moveToNext()) {
-                if (RcsKeep.otp(sp, Cid.nz(c4.getString(1))) != null) sv("vc:" + c4.getLong(0), "1");
+                // Messages (fork): only short codes / named senders (how sign-in codes arrive), never a phone number
+                long t4 = c4.getLong(0);
+                boolean person = addr(t4).replaceAll("[^0-9]", "").length() >= 9;
+                if (!person && RcsKeep.otp(sp, Cid.nz(c4.getString(1))) != null) sv("vc:" + t4, "1");
             }
         } finally {
             c4.close();

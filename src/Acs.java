@@ -662,7 +662,8 @@ final class Acs {
         Tgm.dmp("acs-" + this.rung + ".txt", (str3 + "\n" + rs4.head() + "\n" + rs4.text()).getBytes(StandardCharsets.UTF_8));
         this.otw = rs4.hd("set-cookie") != null;
         if (this.otw) {
-            this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_ck"), this.h.ckh()).commit();
+            this.ctx.getSharedPreferences("rcsc", 0).edit().putString(pky("acs_ck"), this.h.ckh())
+                    .putLong(pky("acs_otpw"), System.currentTimeMillis()).commit(); // Messages (fork): when a code was asked for
             RcsClient.p("rcc.14: stored the ACS cookie for the otp step");
         }
         ans(rs4);

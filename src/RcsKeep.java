@@ -250,6 +250,12 @@ public final class RcsKeep {
         if (cd == null) {
             return false;
         }
+        // Messages (fork): anyone can send a text that looks like a code, so it only counts as one while this
+        // phone is actually waiting for an RCS sign-in code; otherwise it's an ordinary text
+        if (!waitingForCode(sp)) {
+            RcsClient.p("keep: a text from " + from + " looks like a sign-in code, but no sign-in waits for one");
+            return false;
+        }
         long nw = System.currentTimeMillis() / 1000L;
         synchronized (RUN) {
             if (nw - sp.getLong("vc_used:" + cd, 0L) < WAIT) {
@@ -261,6 +267,23 @@ public final class RcsKeep {
         RcsClient.p("keep: a verification code arrived from " + from);
         EX.execute(() -> vrf(ap, cd, sb));
         return true;
+    }
+
+    /**
+     * Messages (fork): tells if an RCS sign-in is waiting for a texted code: a Register that wasn't verified yet
+     * (a pending registration token), or a carrier autoconfiguration that asked for a code in the last 15 minutes.
+     * @param sp the app prefs
+     * @return true while a code is expected
+     */
+    static boolean waitingForCode(SharedPreferences sp) {
+        long now = System.currentTimeMillis();
+        for (java.util.Map.Entry<String, ?> e4 : sp.getAll().entrySet()) {
+            String k = e4.getKey();
+            Object v = e4.getValue();
+            if (k.startsWith("reg_pend") && v instanceof String && !((String) v).isEmpty()) return true;
+            if (k.startsWith("acs_otpw_") && v instanceof Long && now - (Long) v < 15 * 60 * 1000L) return true;
+        }
+        return false;
     }
 
     /**
