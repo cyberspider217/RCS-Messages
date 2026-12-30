@@ -149,11 +149,15 @@ final class Dg {
             if (str4 == null || str4.isEmpty()) {
                 throw new IOException("response carried neither a host apk nor a url for one");
             }
+            // Messages (fork): a separately downloaded VM must come over https and match the checksum in Google's
+            // signed answer (a VM inside the signed answer is already covered by its signature)
+            if (!str4.regionMatches(true, 0, "https://", 0, 8)) throw new IOException("the VM link isn't https");
             Http.Rsp rsp = http.get(str4, null);
             if (rsp.code != 200) {
                 throw new IOException("vm download answered " + rsp.code + " " + rsp.why);
             }
             bArrBlob3 = rsp.body;
+            if (!sumMatches(bArrBlob4, bArrBlob3)) throw new IOException("the downloaded VM doesn't match its checksum");
             Info.dg("droidguard: fetched " + bArrBlob3.length + " byte host apk from vmUrl");
         }
         File file = new File(this.ctx.getDir("dg", 0), bArrBlob4 == null ? "nosum" : Sip.hex(bArrBlob4));
@@ -442,6 +446,24 @@ final class Dg {
      * @return the dg library, or null when the apk has none
      * @throws IOException when the apk can't be read / a library can't be written
      */
+    /**
+     * Messages (fork): checks a downloaded VM against the checksum in Google's signed answer (SHA-256 or SHA-1).
+     * @param sum  the checksum, or null
+     * @param data the downloaded bytes
+     * @return true when it matches
+     */
+    static boolean sumMatches(byte[] sum, byte[] data) {
+        if (sum == null || sum.length == 0) return false;
+        try {
+            for (String alg : new String[]{"SHA-256", "SHA-1"}) {
+                if (java.util.Arrays.equals(MessageDigest.getInstance(alg).digest(data), sum)) return true;
+            }
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            return false;
+        }
+        return false;
+    }
+
     static File libs(File file, File file2) throws IOException {
         File primary = null;
         File first = null;
@@ -453,6 +475,11 @@ final class Dg {
                 InputStream inputStream = zipFile.getInputStream(ltx);
                 try {
                     want = "lib" + new String(Http.rest(inputStream), StandardCharsets.UTF_8).trim() + SFX;
+                    // Messages (fork): the name from the package becomes a file name, so it may not climb out of
+                    // the folder or name a sub folder
+                    if (!want.matches("[A-Za-z0-9_.-]+") || want.contains("..")) {
+                        throw new IOException("the VM names an invalid library: " + want);
+                    }
                 } finally {
                     inputStream.close();
                 }

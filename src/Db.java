@@ -2755,6 +2755,27 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Messages (fork): finds the thread a row belongs to.
+     * @param key the row key: m: and the SMS id, n: and the MMS id, or l: and the local rowid
+     * @return the thread id, or 0 when the row is gone
+     */
+    long rowThread(String key) {
+        if (key == null || !key.matches("[mnl]:[0-9]+")) return 0;
+        String id = key.substring(2);
+        if (key.startsWith("l:")) {
+            try (Cursor c4 = getReadableDatabase().rawQuery("SELECT tid FROM local_msg WHERE rowid=?", new String[]{id})) {
+                return c4.moveToFirst() ? c4.getLong(0) : 0;
+            }
+        }
+        Uri u = key.startsWith("m:") ? Telephony.Sms.CONTENT_URI : MM;
+        try (Cursor c4 = cx.getContentResolver().query(Uri.withAppendedPath(u, id), new String[]{"thread_id"}, null, null, null)) {
+            return c4 != null && c4.moveToFirst() ? c4.getLong(0) : 0;
+        } catch (RuntimeException ex) {
+            return 0;
+        }
+    }
+
+    /**
      * Messages (fork): deletes the app's own copy of a message's file (kept under files/shared), if it has one.
      * @param key the row key
      */

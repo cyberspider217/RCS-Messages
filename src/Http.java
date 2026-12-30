@@ -30,11 +30,15 @@ import javax.net.ssl.SSLSocketFactory;
  */
 final class Http {
     final Map<String, String> jar = Collections.synchronizedMap(new LinkedHashMap<>());
+    /** Messages (fork): the host each cookie came from; a cookie only goes back to that host. */
+    private final Map<String, String> cookieHost = Collections.synchronizedMap(new LinkedHashMap<>());
     int tmo = 120000;
     /** Messages (fork): the largest response body this client reads, or 0 for no limit. */
-    long maxBody;
+    long maxBody = 32L * 1024 * 1024; // Messages (fork): no answer is read past 32 MB unless a caller asks for more
     /** Messages (fork): how long one whole response may take to arrive, in ms, or 0 for no limit. */
     long maxTime;
+    /** Messages (fork): true to refuse hosts on this phone or the local network (for links other people send). */
+    boolean publicOnly;
     android.net.Network net;
 
     /**
@@ -270,6 +274,23 @@ final class Http {
     }
 
     /**
+     * Messages (fork): refuses an address on this phone or a private network (loopback, link-local, private
+     * ranges, carrier-grade NAT, IPv6 unique-local, multicast, unspecified). Checked on the address actually
+     * connected to, so a host name can't switch to a local address after a check.
+     * @param host the host name, for the error
+     * @param ia   the address it resolved to
+     * @throws IOException when the address isn't public
+     */
+    static void pub(String host, InetAddress ia) throws IOException {
+        byte[] a = ia.getAddress();
+        boolean local = ia.isLoopbackAddress() || ia.isLinkLocalAddress() || ia.isSiteLocalAddress()
+                || ia.isAnyLocalAddress() || ia.isMulticastAddress();
+        if (a.length == 4) local |= (a[0] & 0xff) == 100 && (a[1] & 0xc0) == 64 || (a[0] & 0xff) == 0;
+        if (a.length == 16) local |= (a[0] & 0xfe) == 0xfc;
+        if (local) throw new IOException(host + " is on this phone or a local network, not fetched");
+    }
+
+    /**
      * Sends a request and reads the response, storing any cookies it sets.
      * @param str           the method
      * @param str2          the url
@@ -281,6 +302,13 @@ final class Http {
      */
     Rsp go(String str, String str2, LinkedHashMap<String, String> linkedHashMap, byte[] bArr, String str3) throws IOException {
         Url url = url(str2);
+        // Messages (fork): the path goes into the request line as is, so it may not carry line breaks, spaces or
+        // other control characters that could add lines to the request
+        for (int k = 0; k < url.path.length(); k++) {
+            char ch = url.path.charAt(k);
+            if (ch <= ' ' || ch == 0x7f) throw new IOException("the url has a character that can't go in a request: " + str2);
+        }
+        if (!url.host.matches("[A-Za-z0-9.:\\[\\]-]+")) throw new IOException("the url has an invalid host: " + str2);
         Socket socket = null;
         try {
             if (this.net != null) {
@@ -289,6 +317,7 @@ final class Http {
                 InetAddress ia = this.net.getByName(url.host);
                 RcsClient.p("http: " + url.host + " over " + this.net + " at " + ia.getHostAddress());
                 lbk(url.host, ia);
+                if (this.publicOnly) pub(url.host, ia);
                 raw.connect(new InetSocketAddress(ia, url.port), this.tmo);
                 raw.setSoTimeout(this.tmo);
                 socket = raw;
@@ -305,6 +334,7 @@ final class Http {
                 SSLSocket sSLSocket = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
                 InetAddress ia = addr(url.host);
                 lbk(url.host, ia);
+                if (this.publicOnly) pub(url.host, ia);
                 sSLSocket.connect(new InetSocketAddress(ia, url.port), this.tmo);
                 sSLSocket.setSoTimeout(this.tmo);
                 SSLParameters sp = sSLSocket.getSSLParameters();
@@ -317,6 +347,7 @@ final class Http {
                 socket = new Socket();
                 InetAddress ia = addr(url.host);
                 lbk(url.host, ia);
+                if (this.publicOnly) pub(url.host, ia);
                 socket.connect(new InetSocketAddress(ia, url.port), this.tmo);
                 socket.setSoTimeout(this.tmo);
             }
@@ -330,7 +361,8 @@ final class Http {
                 }
             }
             if (!this.jar.isEmpty() && (linkedHashMap == null || !linkedHashMap.containsKey("Cookie"))) {
-                sb.append("Cookie: ").append(ckh()).append("\r\n");
+                String cookies = ckh(url.host);
+                if (!cookies.isEmpty()) sb.append("Cookie: ").append(cookies).append("\r\n");
             }
             if (bArr != null) {
                 if (str3 != null) {
@@ -356,6 +388,7 @@ final class Http {
                 int iEq = strCookie.indexOf(61);
                 if (iEq > 0) {
                     this.jar.put(strCookie.substring(0, iEq).trim(), strCookie.substring(iEq + 1).trim());
+                    this.cookieHost.put(strCookie.substring(0, iEq).trim(), url.host);
                 }
             }
             return rsp;
@@ -395,6 +428,25 @@ final class Http {
                 return super.read(b, off, len);
             }
         };
+    }
+
+    /**
+     * Messages (fork): builds the {@code Cookie} header for one host: the cookies that host set, plus cookies put
+     * in the jar by the app itself (no host).
+     * @param host the request host
+     * @return the cookies joined with {@code ; }, or empty
+     */
+    String ckh(String host) {
+        StringBuilder sb = new StringBuilder();
+        synchronized (this.jar) {
+            for (Map.Entry<String, String> entry : this.jar.entrySet()) {
+                String from = this.cookieHost.get(entry.getKey());
+                if (from != null && !from.equalsIgnoreCase(host)) continue;
+                if (sb.length() > 0) sb.append("; ");
+                sb.append(entry.getKey()).append('=').append(entry.getValue());
+            }
+        }
+        return sb.toString();
     }
 
     /**

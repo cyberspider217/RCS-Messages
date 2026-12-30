@@ -399,6 +399,22 @@ final class Etf {
     }
 
     /**
+     * Messages (fork): reads the signature (field 3) of an Lgqvu prekey.
+     * @param p4 the prekey bytes
+     * @return the signature, or null when absent
+     * @throws IOException when the framing is invalid
+     */
+    static byte[] ksig(byte[] p4) throws IOException {
+        Pbr r4 = new Pbr(p4);
+        while (r4.more()) {
+            r4.next();
+            if (r4.fld == 3 && r4.wt == 2) return r4.blob();
+            r4.skip();
+        }
+        return null;
+    }
+
+    /**
      * Reads the key bytes from an Lgqvu prekey (id, key, signature).
      *
      * @param p4 the serialized prekey
@@ -428,6 +444,7 @@ final class Etf {
     byte[] x3dh(String ad, byte[] bd) throws IOException {
         byte[] ik = null;
         byte[] spp = null;
+        byte[] sps = null;
         byte[] opp = null;
         Pbr r4 = new Pbr(bd);
         while (r4.more()) {
@@ -437,7 +454,9 @@ final class Etf {
             } else if (r4.fld == 4 && r4.wt == 2) {
                 opp = kby(r4.blob());
             } else if (r4.fld == 5 && r4.wt == 2) {
-                spp = kby(r4.blob());
+                byte[] sk = r4.blob();
+                spp = kby(sk);
+                sps = ksig(sk);
             } else {
                 r4.skip();
             }
@@ -445,7 +464,11 @@ final class Etf {
         if (ik == null || spp == null) {
             throw new IOException("prekey bundle carries no identity key or no signed prekey");
         }
-        String xp = this.cd.get("xprv");
+        // Messages (fork): the signed prekey must carry a valid XEdDSA signature from the identity key
+        if (sps == null || !MlsNative.xver(ik, spp, sps)) {
+            throw new IOException("the other phone's signed prekey isn't signed by its identity key, so no legacy session was set up");
+        }
+        String xp = this.cd.secret("xprv"); // Messages (fork): stored encrypted
         if (xp == null || xp.isEmpty()) {
             throw new IOException("no stored x25519 private key");
         }
@@ -526,6 +549,10 @@ final class Etf {
         byte[] rp = Arrays.copyOfRange(hd, 0, 32);
         byte[] cr = this.db.gb("etf." + ad + ".ckr");
         byte[] dr = this.db.gb("etf." + ad + ".dhr");
+        // Messages (fork): work out the new ratchet state first and save it only after the message's tag checks
+        // out, so a forged or broken message can't knock the session out of step
+        byte[] newRoot = null;
+        boolean stepped = false;
         if (dr == null || !Arrays.equals(dr, rp)) {
             byte[] rk = this.db.gb("etf." + ad + ".rk");
             byte[] ds = this.db.gb("etf." + ad + ".dhs");
@@ -534,19 +561,24 @@ final class Etf {
             }
             byte[] kk = hkdf(rk, dh(prv(ds), pub(rp)),
                     "EtouffeeRatchet".getBytes(StandardCharsets.UTF_8), 64);
-            this.db.sb("etf." + ad + ".rk", Arrays.copyOfRange(kk, 0, 32));
+            newRoot = Arrays.copyOfRange(kk, 0, 32);
             cr = Arrays.copyOfRange(kk, 32, 64);
-            this.db.sb("etf." + ad + ".dhr", rp);
-            this.db.sv("etf." + ad + ".nr", "0");
-            RcsClient.p("etouffee: dh ratchet stepped for " + ad);
+            stepped = true;
         }
         if (cr == null) {
             throw new IOException("no receiving chain for " + ad);
         }
         byte[] mk = hm(cr, new byte[]{1});
-        this.db.sb("etf." + ad + ".ckr", hm(cr, new byte[]{2}));
         byte[] ki = hkdf(null, mk, "EtouffeeMsg".getBytes(StandardCharsets.UTF_8), 44);
-        return open(Arrays.copyOfRange(ki, 0, 32), Arrays.copyOfRange(ki, 32, 44), ct, hd);
+        byte[] plain = open(Arrays.copyOfRange(ki, 0, 32), Arrays.copyOfRange(ki, 32, 44), ct, hd);
+        if (stepped) {
+            this.db.sb("etf." + ad + ".rk", newRoot);
+            this.db.sb("etf." + ad + ".dhr", rp);
+            this.db.sv("etf." + ad + ".nr", "0");
+            RcsClient.p("etouffee: dh ratchet stepped for " + ad);
+        }
+        this.db.sb("etf." + ad + ".ckr", hm(cr, new byte[]{2}));
+        return plain;
     }
 
     /**

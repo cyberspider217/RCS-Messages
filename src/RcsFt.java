@@ -112,8 +112,9 @@ final class RcsFt {
         // Messages (fork): never read more than the file limit into memory (a hostile server could otherwise
         // run the app out of memory, and the redelivered message would crash it again)
         h.maxBody = MAX;
-        h.maxTime = 5L * 60 * 1000; // one response may take at most 5 minutes
-        h.tmo = 30000; // and may go quiet for at most 30 s
+        h.tmo = 30000; // a response may go quiet for at most 30 s
+        h.publicOnly = true; // a sender's link may not point at this phone or the local network
+        long end = System.currentTimeMillis() + 3L * 60 * 1000; // the whole download, redirects included, gets 3 minutes
         String url = f.url;
         Http.Rsp r = null;
         // Messages (fork): the link comes from the sender, so only https is fetched, and the RCS token only goes to
@@ -122,6 +123,8 @@ final class RcsFt {
         if (tk != null && !auth) RcsClient.p("ft: link isn't on the RCS file server, downloading without the token");
         for (int hop = 0; hop < 6; hop++) {
             if (!url.regionMatches(true, 0, "https://", 0, 8)) throw new IOException("the download link isn't https");
+            h.maxTime = end - System.currentTimeMillis();
+            if (h.maxTime <= 0) throw new IOException("the download took too long");
             LinkedHashMap<String, String> hd = new LinkedHashMap<>();
             hd.put("user-agent", Tgm.UAG);
             if (auth) hd.put("authorization", "Bearer " + Base64.encodeToString(tk, 2));

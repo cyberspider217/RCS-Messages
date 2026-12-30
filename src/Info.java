@@ -48,6 +48,13 @@ final class Info {
      */
     static void open(Context cx) {
         File fd = cx.getApplicationContext().getFilesDir();
+        // Messages (fork): older versions wrote whole request and answer bodies (codes, tokens, carrier settings)
+        // into the log; the main process clears that old log once
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        if (!sp.getBoolean("logwipe1", false) && cx.getPackageName().equals(android.app.Application.getProcessName())) {
+            if (new File(fd, "app.log").delete()) android.util.Log.i("Messages", "old app log cleared");
+            sp.edit().putBoolean("logwipe1", true).apply();
+        }
         LOG.open(new File(fd, "app.log"));
         DG.open(new File(new File(fd, "dg"), "dg.log"));
     }

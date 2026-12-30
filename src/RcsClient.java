@@ -125,9 +125,20 @@ public class RcsClient {
         if (str2 == null || str2.isEmpty()) {
             return;
         }
+        // Messages (fork): request and answer bodies can hold sign-in codes, tokens and carrier settings, and the
+        // log stays on the phone, so only the status and a few harmless headers are kept; the rest is counted
+        int dropped = 0;
         for (String str3 : str2.split("\n", -1)) {
-            p("  " + str3);
+            String line = str3.trim();
+            String name = line.indexOf(':') > 0 ? line.substring(0, line.indexOf(':', line.startsWith(":") ? 1 : 0)).toLowerCase(java.util.Locale.ROOT) : "";
+            boolean keep = line.startsWith("HTTP/") || line.matches("[1-5][0-9][0-9]( .*)?")
+                    || name.equals(":status") || name.equals("grpc-status") || name.equals("grpc-message")
+                    || name.equals("content-type") || name.equals("content-length") || name.equals("date")
+                    || name.equals("retry-after");
+            if (keep) p("  " + str3);
+            else if (!line.isEmpty()) dropped++;
         }
+        if (dropped > 0) p("  (" + dropped + " more lines not logged)");
     }
 
     /**
@@ -651,6 +662,9 @@ public class RcsClient {
             throw new AcsFail("Register needs the acs rcs token for " + t4.msis
                     + ", autoconfiguration returned none" + (w4 == null ? "" : " (" + w4 + ")") + s6, null);
         }
+        // Messages (fork): run DroidGuard before the old registration is dropped, so a DroidGuard
+        // failure leaves the old registration in place instead of none
+        String dgt = DGON ? dgtr(cx, t4, t4.msis) : null;
         String ot = sq.getString(Tgm.ck("reg_tok"), "");
         if (!ot.isEmpty()) {
             try {
@@ -663,7 +677,7 @@ public class RcsClient {
         p(f26 ? "register: acs rcs token " + a6.length() + " chars for field 26" : "register: no field 26");
         g4.rtk(f26 ? a6 : "");
         if (DGON) {
-            g4.dg(dgtr(cx, t4, t4.msis));
+            g4.dg(dgt);
         }
         g4.inst(iidt(cx, t4, "register"));
         byte[] bd;
@@ -1554,11 +1568,81 @@ public class RcsClient {
                 throw new IOException("error looking up the keys for " + t4.msis + " and " + ad + ": grpc-status " + gs + Tgm.xtr(r4));
             }
             byte[] b4 = Tgm.dfr5(r4.body);
-            return Kv.code(kvk(b4, t4.msis), kvk(b4, ad));
+            java.util.List<Kv.Key> mk = kvk(b4, t4.msis), hk = kvk(b4, ad);
+            String code = Kv.code(mk, hk);
+            // Messages (fork): only stand behind the code when the keys the chat really uses are in Google's list
+            String note = sused(cx, db, th, t4, ad, mk, hk);
+            return note.isEmpty() ? code : code + "\n" + note;
         } finally {
             Tgm.RAP = oa;
             Tgm.RIP = oi;
         }
+    }
+
+    /**
+     * Messages (fork): checks the keys this chat really uses against the keys Google lists, for the safety code.
+     * An MLS chat compares the leaf keys of its group roster w/ the listed MLS keys; a legacy chat compares the
+     * identity key of its session w/ the listed instance keys.
+     * @return empty when the keys match, else a note to show under the code
+     * @throws IOException when a key the chat uses is missing from Google's list (no code is shown then)
+     */
+    static String sused(Context cx, Db db, long th, Tel t4, String ad, java.util.List<Kv.Key> mk, java.util.List<Kv.Key> hk)
+            throws IOException {
+        String gid = mgid(cx, db, th, t4, cx.getSharedPreferences(Cid.PRF, 0));
+        if (!gid.isEmpty()) {
+            java.util.List<MlsRoster.Member> ros;
+            byte[] self;
+            try {
+                ros = MlsRoster.read(MlsIn.roster(cx, t4.msis, gid));
+                self = MlsIn.leaf(cx, t4.msis);
+            } catch (IOException | java.security.GeneralSecurityException | IllegalStateException ex) {
+                p("safety: roster of " + gid + " didn't load: " + ex);
+                return "Messages couldn't read this chat's encryption keys, so it couldn't check this code against them.";
+            }
+            boolean mine = false;
+            for (MlsRoster.Member m : ros) if (java.util.Arrays.equals(m.leaf, self)) mine = kin(m.spki, mk, true);
+            if (!mine) {
+                p("safety: this line's roster key isn't in the listed MLS keys, the key formats don't line up");
+                return "Messages couldn't match Google's key list to this chat's keys, so this code is only based on the keys Google lists.";
+            }
+            for (MlsRoster.Member m : ros) {
+                if (java.util.Arrays.equals(m.leaf, self) || !m.tels.contains(ad)) continue;
+                if (!kin(m.spki, hk, true)) {
+                    p("safety: a roster key for " + ad + " isn't in the keys Google lists for it");
+                    throw new IOException("This chat uses an encryption key for " + ad + " that isn't in the keys Google lists "
+                            + "for that number, so there's no safety code to compare. Someone could be in the middle. "
+                            + "Don't send anything sensitive in this chat.");
+                }
+            }
+            return "";
+        }
+        byte[] ik = db.gb("etf." + ad + ".ik");
+        if (ik != null) {
+            if (kin(ik, hk, false)) return "";
+            throw new IOException("This chat's legacy encryption uses a key for " + ad + " that isn't in the keys Google "
+                    + "lists for that number, so there's no safety code to compare. Don't send anything sensitive in this chat.");
+        }
+        return "This chat isn't end-to-end encrypted yet, so this code only covers the keys Google lists for both numbers.";
+    }
+
+    /**
+     * Messages (fork): tells if a key the chat uses is among listed keys: the same bytes, or the raw key at the
+     * end of a DER SPKI.
+     * @param used the key the chat uses (an SPKI for MLS, a Signal key for legacy)
+     * @param ls   the listed keys
+     * @param mls  true to look at the MLS keys only, false for the instance keys only
+     * @return true when listed
+     */
+    static boolean kin(byte[] used, java.util.List<Kv.Key> ls, boolean mls) {
+        for (Kv.Key k : ls) {
+            if (mls != Kv.MDV.equals(k.dev) || k.val.length == 0) continue;
+            if (java.util.Arrays.equals(used, k.val)) return true;
+            if (used.length > k.val.length && java.util.Arrays.equals(java.util.Arrays.copyOfRange(used,
+                    used.length - k.val.length, used.length), k.val)) return true;
+            if (k.val.length > used.length && java.util.Arrays.equals(java.util.Arrays.copyOfRange(k.val,
+                    k.val.length - used.length, k.val.length), used)) return true;
+        }
+        return false;
     }
 
     /**
@@ -1962,6 +2046,12 @@ public class RcsClient {
             if (!pr && !many && pe.length == 1 && offer(cx,db,th,md,fp,tk)) {
                 if (cp < 0) cp = RcsAuto.capc(db,ln.msis,RcsAuto.nums(cx,ln,pe),tk);
                 pr = nomls(cp);
+                // Messages (fork): a chat that was encrypted before never drops to plain RCS on its own; it asks
+                // (Send unencrypted), and after that tap it may go plain for a day like after a setup error
+                if (pr && seen && !ne && pl(db.gv("mp:" + th), 0L) <= System.currentTimeMillis()) {
+                    p("send: thread " + th + " was encrypted before and the peer shows no encryption support now (caps " + cp + "), asking first");
+                    return MWRN + "this chat was end-to-end encrypted before, and the other phone doesn't show encryption support now.";
+                }
                 if (pr) p("send: thread " + th + " peer caps " + cp + ", RCS w/o MLS, sending plain RCS");
             }
             RcsAuto.Way way = RcsAuto.pick(md,ne ? Db.PNONE : fpq(cx,db,th,md,fp,pr),!ne && useq(db,th,md,seen,pr),live,tk!=null,many,ur!=null||sj,pr ? cp : -1);
@@ -2945,6 +3035,34 @@ public class RcsClient {
     }
 
     /**
+     * Messages (fork): tells if a failure report about a sent message comes from the chat that message went to:
+     * the same RCS group, or (1:1) the person the chat is with.
+     * @param db  the app database
+     * @param key the sent message's row key
+     * @param ad  who sent the report, in E.164
+     * @param gi  the RCS group the report names, or empty
+     * @return true when the report may act on the message
+     */
+    static boolean fromItsChat(Db db, String key, String ad, String gi) {
+        long thread = db.rowThread(key);
+        if (thread == 0) return false;
+        long local = pl(db.gv("pxr:" + thread), 0L);
+        long[] chats = local != 0 ? new long[]{thread, local} : new long[]{thread};
+        String sender = ad == null ? "" : ad.replaceAll("[^0-9]", "");
+        for (long t : chats) {
+            if (!gi.isEmpty()) {
+                if (gi.equals(gidt(db, t))) return true;
+                continue;
+            }
+            String[] people = db.rec(t);
+            if (people.length != 1 || db.grp(t)) continue;
+            String person = people[0].replaceAll("[^0-9]", "");
+            if (!sender.isEmpty() && (person.endsWith(sender) || sender.endsWith(person)) && Math.min(person.length(), sender.length()) >= 7) return true;
+        }
+        return false;
+    }
+
+    /**
      * Handles a failed delivery report for a message this line sent, like Bugle (bs2/ddkl.smali L6427). An MLS message the peer failed to decrypt gets resent once in the current epoch, like Bugle (bs10/ddpq.smali L575, L767, bs6/ddpx.smali L836).
      * @param cx any context
      * @param db the local store
@@ -2965,6 +3083,12 @@ public class RcsClient {
         String[] mv = key.isEmpty() ? new String[0] : db.gv(key).split(",", 4);
         if (mv.length < 2 || !rm.equals(db.gv("w:" + key)) || Integer.toString(Db.SNONE).equals(mv[1])) {
             p("mls: negative delivery receipt for " + rm + " names no current outgoing row, skipped");
+            return id;
+        }
+        // Messages (fork): only someone in the chat the message went to may ask for it again; a report from
+        // anyone else is ignored (the message stays as it was)
+        if (!fromItsChat(db, key, ad, gi)) {
+            p("mls: negative delivery receipt " + id + " for " + rm + " comes from outside that chat, ignored");
             return id;
         }
         db.sxs(key, 0, Db.SFAIL);
@@ -3126,8 +3250,10 @@ public class RcsClient {
         try {
             sm = Smc.rd(b4);
         } catch (IOException ex) {
-            p("pull: invalid inbox framing: " + ex.getMessage());
-            return null;
+            // Messages (fork): a message that can't ever be read is acknowledged and dropped, so it can't keep
+            // coming back and block the queue
+            p("pull: " + id + " has invalid inbox framing, dropped: " + ex.getMessage());
+            return id;
         }
         if (sm != null) return MlsIn.ctl(cx, db, g4, sm, sb);
         if (ity == GRPN) {
@@ -3139,10 +3265,14 @@ public class RcsClient {
         try {
             mw = MlsWire.read(pb);
         } catch (IOException ex) {
-            p("pull: invalid message framing: " + ex.getMessage());
-            return null;
+            p("pull: " + id + " has invalid message framing, dropped: " + ex.getMessage());
+            return id; // Messages (fork): acknowledged, see above
         }
-        if (mw != null) return MlsWire.MT.equals(mw.mime) ? MlsIn.app(cx, db, g4, tk, id, ad, gi, mw, sb) : null;
+        if (mw != null && !MlsWire.MT.equals(mw.mime)) {
+            p("pull: " + id + " is an MLS message of an unknown kind (" + mw.mime + "), dropped");
+            return id; // Messages (fork): acknowledged, see above
+        }
+        if (mw != null) return MlsIn.app(cx, db, g4, tk, id, ad, gi, mw, sb);
         if (!gi.isEmpty() && own(cx, ad)) {
             p("pull: " + id + " type " + ity + " in group " + gi + " from own line " + ad + ", not stored");
             return id;
@@ -3221,7 +3351,8 @@ public class RcsClient {
                     tx = edc(cx, db, ad, eb);
                 } catch (IOException e4) {
                     err("etouffee: decrypt failed for " + id + " from " + ad, e4);
-                    return id;
+                    // Messages (fork): say so in the chat instead of dropping the message without a trace
+                    tx = "An encrypted message couldn't be decrypted. Ask them to send it again.";
                 }
             }
         }

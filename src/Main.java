@@ -642,7 +642,7 @@ public final class Main extends Activity implements Chat.Host {
             return true;
         }
         if (Intent.ACTION_SEND_MULTIPLE.equals(it.getAction())) {
-            ArrayList<Uri> us = it.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+            ArrayList<Uri> us = streams(it); // Messages (fork): works on Android 11 and 12 too
             if (us == null || us.isEmpty()) {
                 RcsClient.p("share of many files without a stream list: " + it);
                 return false;
@@ -653,7 +653,7 @@ public final class Main extends Activity implements Chat.Host {
         }
         if (Intent.ACTION_SEND.equals(it.getAction())) {
             String mt = it.getType();
-            Uri u = it.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+            Uri u = stream(it); // Messages (fork): works on Android 11 and 12 too
             String tx = it.getStringExtra(Intent.EXTRA_TEXT);
             if (u != null && mt != null && Stickers.accepts(mt)) {
                 inbox();
@@ -684,6 +684,10 @@ public final class Main extends Activity implements Chat.Host {
             }
             work.execute(() -> {
                 try {
+                    // Messages (fork): same rule as attaching: only content shared from other apps
+                    if (!"content".equals(u.getScheme()) || Shared.authority(this).equals(u.getAuthority())) {
+                        throw new IOException("only files shared from other apps can be added");
+                    }
                     Stickers.add(this, u, mt);
                     hd.post(this::stickers);
                 } catch (IOException | RuntimeException ex) {
@@ -726,6 +730,11 @@ public final class Main extends Activity implements Chat.Host {
      * @throws SecurityException        when the grant doesn't cover the uri
      */
     private static String cpsh(Context ap, Uri u) throws IOException {
+        // Messages (fork): another app could hand over a file:// path (or this app's own file provider) that points
+        // into this app's private data; only content from other apps is taken
+        if (u == null || !"content".equals(u.getScheme()) || Shared.authority(ap).equals(u.getAuthority())) {
+            throw new IOException("only files shared from other apps can be attached");
+        }
         java.io.File f = null;
         try {
             String dn = Shared.displayName(ap, u);
@@ -774,6 +783,9 @@ public final class Main extends Activity implements Chat.Host {
                 RcsClient.p("share of " + out.size() + " files, the first one opens the picker and " + (out.size() - 1) + " wait for the send");
                 forward(tx, out.get(0));
                 fwdq.addAll(out.subList(1, out.size()));
+                // Messages (fork): say plainly that the other files go too, so nothing is sent unseen
+                if (out.size() > 1) notice("Sharing " + out.size() + " files. The first one shows here; the other "
+                        + (out.size() - 1) + " are sent right after it.");
             });
         });
     }
@@ -1121,13 +1133,49 @@ public final class Main extends Activity implements Chat.Host {
         return nm.areBubblesAllowed() ? NotificationManager.BUBBLE_PREFERENCE_ALL : NotificationManager.BUBBLE_PREFERENCE_NONE;
     }
 
+    /**
+     * Messages (fork): reads the one shared file of a share, on any Android version (the typed call is Android 13+).
+     * @param it the share intent
+     * @return the uri, or null
+     */
+    @SuppressWarnings("deprecation")
+    private static Uri stream(Intent it) {
+        if (Build.VERSION.SDK_INT >= 33) return it.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        android.os.Parcelable p = it.getParcelableExtra(Intent.EXTRA_STREAM);
+        return p instanceof Uri ? (Uri) p : null;
+    }
+
+    /**
+     * Messages (fork): reads the shared files of a multi-file share, on any Android version.
+     * @param it the share intent
+     * @return the uris, or null
+     */
+    @SuppressWarnings("deprecation")
+    private static ArrayList<Uri> streams(Intent it) {
+        if (Build.VERSION.SDK_INT >= 33) return it.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+        ArrayList<android.os.Parcelable> ps = it.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+        if (ps == null) return null;
+        ArrayList<Uri> out = new ArrayList<>();
+        for (android.os.Parcelable p : ps) if (p instanceof Uri) out.add((Uri) p);
+        return out;
+    }
+
     /** Opens the system companion device picker with the watch profile. */
+    @SuppressWarnings("deprecation")
     private void pair() {
         AssociationRequest.Builder ab = new AssociationRequest.Builder();
         if (Build.VERSION.SDK_INT >= 31) ab.setDeviceProfile(AssociationRequest.DEVICE_PROFILE_WATCH);
         AssociationRequest rq = ab.build();
-        getSystemService(CompanionDeviceManager.class).associate(rq, getMainExecutor(),
-                new CompanionDeviceManager.Callback() {
+        CompanionDeviceManager.Callback cb = new CompanionDeviceManager.Callback() {
+                    /**
+                     * Messages (fork): Android 11 and 12 hand over the picker here instead of onAssociationPending.
+                     * @param is the intent sender of the picker
+                     */
+                    @Override
+                    public void onDeviceFound(IntentSender is) {
+                        onAssociationPending(is);
+                    }
+
                     /**
                      * Starts the pairing picker when the system asks for it.
                      * @param is the intent sender of the picker
@@ -1158,7 +1206,10 @@ public final class Main extends Activity implements Chat.Host {
                     public void onFailure(CharSequence er) {
                         notice("Pairing failed: " + er);
                     }
-                });
+                };
+        // Messages (fork): the executor form is Android 13+; older versions take a handler
+        if (Build.VERSION.SDK_INT >= 33) getSystemService(CompanionDeviceManager.class).associate(rq, getMainExecutor(), cb);
+        else getSystemService(CompanionDeviceManager.class).associate(rq, cb, hd);
     }
 
     /** Marks the RCS page done, starts registration and moves on. Runs once per pairing. */

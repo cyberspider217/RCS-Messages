@@ -85,8 +85,11 @@ final class SmsIn {
          */
         @Override
         public void onReceive(Context cx, Intent it) {
-            RcsClient.p("provider change: " + it.getAction() + " uri " + it.getDataString()
-                    + " deleted " + it.getStringExtra(Telephony.Mms.Intents.DELETED_CONTENTS));
+            // Messages (fork): any app can send this broadcast, so it only ever triggers a redraw (which reads
+            // the real provider) and nothing from the intent goes into the log
+            String action = it.getAction();
+            if (!Telephony.Sms.Intents.ACTION_EXTERNAL_PROVIDER_CHANGE.equals(action)
+                    && !"android.intent.action.CONTENT_CHANGED".equals(action)) return;
             Db.fire();
         }
     }

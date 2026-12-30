@@ -95,6 +95,16 @@ final class MlsIn {
          * @throws IllegalStateException when the id names a stored row with other content
          */
         void mrow(long thid, String line, String msid, String from, String text);
+
+        /**
+         * Messages (fork): tells which chat an MLS group already belongs to on a line.
+         * @param line the line in E.164
+         * @param gid  the MLS group id text
+         * @return the chat it belongs to (a number or an RCS group id), or null when no chat has it
+         */
+        default String gidOwner(String line, String gid) {
+            return null;
+        }
     }
 
     /** Sends the sink calls to the app database. */
@@ -123,6 +133,16 @@ final class MlsIn {
         @Override
         public String gv(String kvid) {
             return dbh.gv(kvid);
+        }
+
+        /** Messages (fork): finds the chat whose stored MLS group (kv mg:line:chat) is this group. */
+        @Override
+        public String gidOwner(String line, String gid) {
+            String prefix = "mg:" + line + ":";
+            for (java.util.Map.Entry<String, String> en : dbh.kvm(prefix).entrySet()) {
+                if (gid.equals(en.getValue())) return en.getKey().substring(prefix.length());
+            }
+            return null;
         }
 
         /**
@@ -285,6 +305,16 @@ final class MlsIn {
         if (!sink.gv(kvid("mx:", lctx, rpid)).isEmpty()) return smsg.id;
         MlsChatStore.Snapshot snap = lctx.stor.load(lctx.line, CHAT);
         byte[][] jn = srvm.welcome.length > 0 ? join(lctx, sink, snap.state(), smsg, srvm) : null;
+        if (jn != null) {
+            // Messages (fork): an invite may not take over a group that already belongs to another chat (its state
+            // would replace that chat's encryption); nothing is saved, so the old group stays as it was
+            String joined = new String(jn[1], StandardCharsets.UTF_8);
+            String owner = joined.matches("[0-9a-f]{32}") ? joined : smsg.grp.isEmpty() && smsg.from.startsWith("+") ? smsg.from : "";
+            String other = sink.gidOwner(lctx.line, joined);
+            if (other != null && !other.equals(owner)) {
+                throw new IOException("encrypted chat invite " + smsg.id + " reuses the group of another chat, refused");
+            }
+        }
         byte[] next = jn == null ? cmit(lctx, snap.state(), smsg, srvm) : jn[0];
         if (srvm.privateMessage.length > 0)
             RcsClient.p("mls in: control " + smsg.id + " carries a " + srvm.privateMessage.length + " byte PrivateMessage, not read");
@@ -333,52 +363,80 @@ final class MlsIn {
         byte[][] jout = MlsNative.exe(MlsNative.TJN, comn(lctx, impt[0], srvm.welcome, srvm.tree));
         if (jout.length != 5) throw new IOException("MLS join output framing is invalid");
         epch(lctx, jout[0], jout[1], jout[3], smsg);
-        checkJoinedMembers(lctx, sink, jout[4], new String(jout[1], StandardCharsets.UTF_8), smsg);
+        members(lctx, sink, smsg, new String(jout[1], StandardCharsets.UTF_8), jout[4]);
         return new byte[][]{jout[0], jout[1]};
     }
 
     /**
-     * Messages (fork): before an encrypted chat is joined, checks who is in it. In a 1:1 chat every other member's
-     * certificate must name the person who sent the invite. In a group, every other member must name a number the
-     * group is known to have (when the member list is known yet). The certificates' chains to the trust roots are
-     * already checked by the native engine.
-     * @param lctx the line inputs
-     * @param sink the store, for the group's member list
-     * @param roster the packed roster after the join: rows of {4 byte index, certificate chain, key}
-     * @param groupId the MLS group id (an RCS group id for groups)
-     * @param smsg the control message, for the sender and the RCS group id
-     * @throws IOException when a member doesn't belong to the chat, so nothing is joined
-     * @throws GeneralSecurityException when a certificate doesn't parse
+     * Messages (fork): reads the current roster of a group this line holds (native op 8), w/o storing anything.
+     * @param cx  any context
+     * @param line the line in E.164
+     * @param gid the MLS group id as text
+     * @return the packed roster
+     * @throws IOException when the line has no state / the group is unknown
+     * @throws GeneralSecurityException when the store fails
      */
-    private static void checkJoinedMembers(Lin lctx, Snk sink, byte[] roster, String groupId, Smc smsg)
-            throws IOException, GeneralSecurityException {
-        String rcsGroup = groupId.matches("[0-9a-f]{32}") ? groupId : smsg.grp;
-        java.util.List<String> allowed = new java.util.ArrayList<>();
-        if (rcsGroup.isEmpty()) {
-            if (!smsg.from.startsWith("+")) throw new IOException("encrypted chat invite " + smsg.id + " names no sender");
-            allowed.add(smsg.from);
-        } else {
-            String known = sink.gv("gm:" + rcsGroup);
-            if (known.isEmpty()) {
-                RcsClient.p("mls in: members of group " + rcsGroup + " aren't known yet, joining w/o the member check");
-                return;
+    static byte[] roster(Context cx, String line, String gid) throws IOException, GeneralSecurityException {
+        synchronized (lk(line)) {
+            Lin l4 = open(cx, line);
+            MlsChatStore.Snapshot snap = l4.stor.load(l4.line, CHAT);
+            byte[][] out = MlsNative.exe(MlsNative.STA, comn(l4, snap.state(), gid.getBytes(StandardCharsets.UTF_8)));
+            if (out.length != 5) throw new IOException("MLS status output framing is invalid");
+            return out[4];
+        }
+    }
+
+    /**
+     * Messages (fork): this line's own leaf certificate.
+     * @param cx any context
+     * @param line the line in E.164
+     * @return the DER leaf
+     * @throws IOException when the line has no MLS certificate
+     * @throws GeneralSecurityException when the store fails
+     */
+    static byte[] leaf(Context cx, String line) throws IOException, GeneralSecurityException {
+        return open(cx, line).chain[0];
+    }
+
+    /**
+     * Messages (fork): checks who is in a group this line was just added to, before the state is kept.
+     * A 1:1 chat may hold only this line and the sender (any of their devices). A group chat may hold
+     * only numbers in its stored member list; a new group w/o a stored list gets its members stored, so
+     * they show in the chat details. A failed check throws, so the join is never stored.
+     * @param lctx the line inputs
+     * @param sink the database sink
+     * @param smsg the control message, for the sender and group
+     * @param gtx  the MLS group id as text
+     * @param rost the packed roster from the join
+     * @throws IOException when a member isn't part of the chat
+     * @throws GeneralSecurityException when a certificate does not parse
+     */
+    private static void members(Lin lctx, Snk sink, Smc smsg, String gtx, byte[] rost) throws IOException, GeneralSecurityException {
+        boolean grp = !smsg.grp.isEmpty() || gtx.matches("[0-9a-f]{32}");
+        java.util.Set<String> ok = new java.util.HashSet<>();
+        if (smsg.from.startsWith("+")) ok.add(smsg.from);
+        String gi = gtx.matches("[0-9a-f]{32}") ? gtx : smsg.grp;
+        boolean known = false;
+        if (grp && !gi.isEmpty()) {
+            for (String n4 : sink.gv("gm:" + gi).split(",")) {
+                if (n4.startsWith("+")) {
+                    ok.add(n4);
+                    known = true;
+                }
             }
-            allowed.addAll(Arrays.asList(known.split(",")));
-            if (smsg.from.startsWith("+")) allowed.add(smsg.from);
         }
-        for (byte[] row : MlsNative.unpack(roster)) {
-            byte[][] fields = MlsNative.unpack(row);
-            if (fields.length != 3) throw new IOException("MLS roster member framing is invalid");
-            byte[][] chain = MlsNative.unpack(fields[1]);
-            if (chain.length == 0) throw new IOException("MLS roster member has no certificate chain");
-            if (Arrays.equals(chain[0], lctx.chain[0])) continue;
-            X509Certificate leaf = (X509Certificate) java.security.cert.CertificateFactory.getInstance("X.509")
-                    .generateCertificate(new java.io.ByteArrayInputStream(chain[0]));
-            if (!Arrays.equals(leaf.getPublicKey().getEncoded(), fields[2])) throw new IOException("MLS roster key differs from its certificate");
-            boolean ok = false;
-            for (String number : allowed) if (tels(leaf, number)) ok = true;
-            if (!ok) throw new IOException("encrypted chat invite " + smsg.id + " has a member who isn't in this chat");
+        if (grp && !known) {
+            // a new group: nothing to compare with yet, so every member gets stored and shown
+            java.util.List<String> all = new java.util.ArrayList<>();
+            for (MlsRoster.Member m : MlsRoster.read(rost)) for (String t : m.tels) if (!t.equals(lctx.line)) ok.add(t);
+            all.addAll(ok);
+            java.util.List<String> who = MlsRoster.check(rost, lctx.chain[0], lctx.line, smsg.from, ok, true);
+            if (!gi.isEmpty()) sink.sv("gm:" + gi, String.join(",", all));
+            RcsClient.p("mls in: joined new group " + gi + " w/ " + who.size() + " other members, stored as its member list");
+            return;
         }
+        java.util.List<String> who = MlsRoster.check(rost, lctx.chain[0], lctx.line, smsg.from, ok, grp);
+        RcsClient.p("mls in: " + (grp ? "group" : "1:1") + " roster checked, " + who.size() + " other member devices");
     }
 
     /**

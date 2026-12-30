@@ -140,7 +140,7 @@ final class Cid {
      */
     private void keys() throws IOException {
         String string = this.sp.getString("pub", null);
-        String string2 = this.sp.getString("prv", null);
+        String string2 = secret("prv");
         if (string != null && string2 != null) {
             try {
                 this.spki = Base64.decode(string, 2);
@@ -158,7 +158,7 @@ final class Cid {
             this.spki = keyPairGenerateKeyPair.getPublic().getEncoded();
             this.prv = keyPairGenerateKeyPair.getPrivate();
             this.inst = iid(this.spki);
-            this.sp.edit().putString("pub", Base64.encodeToString(this.spki, 2)).putString("prv", Base64.encodeToString(this.prv.getEncoded(), 2)).remove("iid").commit();
+            this.sp.edit().putString("pub", Base64.encodeToString(this.spki, 2)).putString("prv", KeyWrap.wrap(this.prv.getEncoded())).remove("iid").commit();
             RcsClient.p("device key: generated a P-256 pair, instance id " + this.inst);
         } catch (GeneralSecurityException e2) {
             throw new IOException("EC P-256 generation failed: " + String.valueOf(e2), e2);
@@ -183,7 +183,7 @@ final class Cid {
             x4[0] = 5;
             System.arraycopy(r4, 0, x4, 1, 32);
             this.xpub = x4;
-            this.sp.edit().putString("xpub", Base64.encodeToString(x4, 2)).putString("xprv", Base64.encodeToString(k4.getPrivate().getEncoded(), 2)).commit();
+            this.sp.edit().putString("xpub", Base64.encodeToString(x4, 2)).putString("xprv", KeyWrap.wrap(k4.getPrivate().getEncoded())).commit();
             RcsClient.p("identity key: generated an X25519 pair, 33 byte public key");
         } catch (GeneralSecurityException e2) {
             throw new IOException("X25519 identity key generation failed: " + String.valueOf(e2), e2);
@@ -196,7 +196,7 @@ final class Cid {
      */
     private void ckey() throws IOException {
         String a1 = this.sp.getString("cpub1", null);
-        String b1 = this.sp.getString("cprv1", null);
+        String b1 = secret("cprv1");
         if (a1 != null && b1 != null) {
             try {
                 this.cs1 = Base64.decode(a1, 2);
@@ -212,7 +212,7 @@ final class Cid {
             this.cp1 = k1.getPrivate();
             this.sp.edit()
                     .putString("cpub1", Base64.encodeToString(this.cs1, 2))
-                    .putString("cprv1", Base64.encodeToString(this.cp1.getEncoded(), 2))
+                    .putString("cprv1", KeyWrap.wrap(this.cp1.getEncoded()))
                     .commit();
             RcsClient.p("certificate keys: generated a P-256 participant pair, " + this.cs1.length + " byte public key");
         } catch (GeneralSecurityException e2) {
@@ -456,6 +456,27 @@ final class Cid {
     }
 
     /**
+     * Messages (fork): reads a stored private key as plain Base64. Keys are kept encrypted with an Android
+     * Keystore key (KeyWrap); an older plain copy is encrypted the first time it's read.
+     * @param name the preference name
+     * @return the key as Base64, or null when none is stored
+     * @throws IOException when the stored key doesn't decrypt
+     */
+    String secret(String name) throws IOException {
+        String stored = this.sp.getString(name, null);
+        if (stored == null || stored.isEmpty()) return stored;
+        try {
+            byte[] raw = KeyWrap.unwrap(stored);
+            if (!KeyWrap.isWrapped(stored) && !this.sp.edit().putString(name, KeyWrap.wrap(raw)).commit()) {
+                RcsClient.p("keys: couldn't re-store " + name + " encrypted");
+            }
+            return Base64.encodeToString(raw, 2);
+        } catch (GeneralSecurityException ex) {
+            throw new IOException("the stored key " + name + " doesn't decrypt: " + ex, ex);
+        }
+    }
+
+    /**
      * Stores a string.
      * @param str  the key
      * @param str2 the value
@@ -557,7 +578,7 @@ final class Cid {
      * @throws IOException when no usable private key is stored
      */
     byte[] scal() throws IOException {
-        String s4 = this.sp.getString("xprv", null);
+        String s4 = secret("xprv");
         if (s4 == null || s4.isEmpty()) {
             throw new IOException("no stored x25519 private key");
         }

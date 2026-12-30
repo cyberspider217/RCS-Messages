@@ -68,7 +68,7 @@ final class KeyWrap {
     }
 
     /** Loads the Keystore key, making it on first use. */
-    private static SecretKey key() throws GeneralSecurityException, IOException {
+    private static synchronized SecretKey key() throws GeneralSecurityException, IOException { // one key even when threads race
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
         java.security.Key old = ks.getKey(ALIAS, null);
