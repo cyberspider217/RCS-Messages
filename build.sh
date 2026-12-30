@@ -67,7 +67,7 @@ for abi in $ABIS; do
     cp build/so/"$abi"/*.so "$W/lib/$abi/"
     (cd "$W" && zip -q -X -r u.apk lib)
     "$BT/zipalign" -f -p 4 "$W/u.apk" "$W/al.apk"
-    "$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" --ks-key-alias "$KS_ALIAS" --out "out/messages-$abi.apk" "$W/al.apk"
+    "$BT/apksigner" sign --ks "$KS" --ks-pass env:KS_PASS --ks-key-alias "$KS_ALIAS" --out "out/messages-$abi.apk" "$W/al.apk"
     rm -f "out/messages-$abi.apk.idsig"
 done
 sha256sum out/*.apk

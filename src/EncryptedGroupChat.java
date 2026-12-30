@@ -35,7 +35,7 @@ import java.util.UUID;
  */
 final class EncryptedGroupChat {
     /** Native MLS operations used here (see mls/src/lib.rs). */
-    private static final int TREE_ADD_ONE = 11, ADD_MANY = 13, REMOVE_ONE = 14, GROUP_INFO = 10;
+    private static final int TREE_ADD_ONE = 11, ADD_MANY = 13, REMOVE_MEMBERS = 14, GROUP_INFO = 10;
 
     /** AddGroupUsers / KickGroupUsers field that carries the MLS part. */
     static final int ADD_FIELD = 6, REMOVE_FIELD = 9;
@@ -62,8 +62,10 @@ final class EncryptedGroupChat {
         try {
             return !Mtg.over(MlsIn.open(context, ownNumber), mlsGroup.getBytes(StandardCharsets.UTF_8));
         } catch (IOException | GeneralSecurityException | IllegalStateException ex) {
-            RcsClient.p("group " + groupId + ": can't read its encryption state, treating it as not encrypted: " + ex);
-            return false;
+            // fail closed: a group that has encryption but can't be read is treated as encrypted, so nothing about
+            // it (like a new name) goes out unencrypted
+            RcsClient.p("group " + groupId + ": can't read its encryption state, treating it as encrypted: " + ex);
+            return true;
         }
     }
 
@@ -104,6 +106,9 @@ final class EncryptedGroupChat {
             byte[][] welcomes = MlsNative.unpack(added[2]);
             if (welcomes.length != 1) throw new IOException("adding made " + welcomes.length + " Welcome messages");
             byte[][] accepted = MlsNative.exe(MlsNative.ACC, Mtg.inpt(line, added[0], mlsGroup));
+            // the encryption keys came from the key server for these numbers: every new member must have a
+            // certificate that names one of them, or nothing is sent
+            checkNewMembers(before[4], accepted[3], numbers);
             byte[][] info = MlsNative.exe(GROUP_INFO, Mtg.inpt(line, accepted[0], mlsGroup));
             // info: state, GroupInfo, ratchet tree, epoch, epoch authenticator
             byte[] bundle = Tgm.gfb(commitList(commit), welcomes[0], info[1], info[4], info[2]);
@@ -115,9 +120,8 @@ final class EncryptedGroupChat {
     }
 
     /**
-     * Removes one person from an encrypted group: finds their device in the group, makes the commit, sends it with
-     * the request, and keeps the new state once the server took it. A person with more than one device keeps the
-     * other devices for now (untested case).
+     * Removes one person from an encrypted group: finds all their devices in the group, removes them in one
+     * commit, sends it with the request, and keeps the new state once the server took it.
      * @param context   any context
      * @param db        the app database
      * @param ownNumber this phone's number in the group
@@ -136,8 +140,8 @@ final class EncryptedGroupChat {
             MlsChatStore.Snapshot saved = line.stor.load(ownNumber, MlsIn.CHAT);
             byte[][] before = MlsNative.exe(MlsNative.STA, Mtg.inpt(line, saved.state(), mlsGroup));
             byte[] authBefore = before[2];
-            int member = memberIndex(before[4], number);
-            byte[][] removed = MlsNative.exe(REMOVE_ONE, Mtg.inpt(line, before[0], mlsGroup, Mls.u32b(member), new byte[0]));
+            byte[] members = memberIndexes(before[4], number);
+            byte[][] removed = MlsNative.exe(REMOVE_MEMBERS, Mtg.inpt(line, before[0], mlsGroup, members, new byte[0]));
             byte[][] accepted = MlsNative.exe(MlsNative.ACC, Mtg.inpt(line, removed[0], mlsGroup));
             byte[][] info = MlsNative.exe(GROUP_INFO, Mtg.inpt(line, accepted[0], mlsGroup));
             Pbw bundle = new Pbw();
@@ -169,29 +173,72 @@ final class EncryptedGroupChat {
     }
 
     /**
-     * Finds the member (leaf) index of a number in the group's member list.
+     * Finds the member (leaf) indexes of every device of a number in the group's member list.
      * @param roster the packed roster from the status call: rows of {4 byte index, certificate chain, key}
      * @param number the number, in E.164
-     * @return the first matching member index
+     * @return the indexes, four bytes each
      * @throws IOException when the number isn't in the encrypted group
      */
-    private static int memberIndex(byte[] roster, String number) throws IOException {
-        try {
-            for (byte[] row : MlsNative.unpack(roster)) {
-                byte[][] fields = MlsNative.unpack(row);
-                if (fields.length != 3 || fields[0].length != 4) continue;
-                byte[][] chain = MlsNative.unpack(fields[1]);
-                if (chain.length == 0) continue;
-                X509Certificate leaf = (X509Certificate) CertificateFactory.getInstance("X.509")
-                        .generateCertificate(new ByteArrayInputStream(chain[0]));
-                if (MlsIn.tels(leaf, number)) {
-                    return (fields[0][0] & 0xff) << 24 | (fields[0][1] & 0xff) << 16 | (fields[0][2] & 0xff) << 8 | fields[0][3] & 0xff;
-                }
-            }
-        } catch (GeneralSecurityException ex) {
-            throw new IOException("can't read the encrypted group's members: " + ex.getMessage(), ex);
+    private static byte[] memberIndexes(byte[] roster, String number) throws IOException {
+        ByteArrayOutputStream found = new ByteArrayOutputStream();
+        for (byte[][] member : members(roster)) {
+            if (names(member, number)) found.write(member[0], 0, 4);
         }
-        throw new IOException("this person isn't in the encrypted group");
+        if (found.size() == 0) throw new IOException("this person isn't in the encrypted group");
+        return found.toByteArray();
+    }
+
+    /**
+     * Checks the members an add brought in: each new device's certificate must name one of the added numbers, and
+     * its key must match the certificate. Members that were already there aren't checked again.
+     * @param before  the packed roster before the add
+     * @param after   the packed roster after the add
+     * @param numbers the numbers that were added, in E.164
+     * @throws IOException when a new device doesn't belong to an added number
+     */
+    private static void checkNewMembers(byte[] before, byte[] after, String[] numbers) throws IOException {
+        java.util.Set<String> known = new java.util.HashSet<>();
+        for (byte[][] member : members(before)) known.add(java.util.Base64.getEncoder().encodeToString(member[2]));
+        for (byte[][] member : members(after)) {
+            if (known.contains(java.util.Base64.getEncoder().encodeToString(member[2]))) continue;
+            boolean ours = false;
+            for (String number : numbers) if (names(member, number)) ours = true;
+            if (!ours) throw new IOException("a new encryption key doesn't belong to the people being added");
+            try {
+                if (!java.util.Arrays.equals(leaf(member).getPublicKey().getEncoded(), member[2])) {
+                    throw new IOException("a new member's key differs from its certificate");
+                }
+            } catch (GeneralSecurityException ex) {
+                throw new IOException("can't read a new member's certificate: " + ex.getMessage(), ex);
+            }
+        }
+    }
+
+    /** Splits a packed roster into its rows: {4 byte index, certificate chain, key}. */
+    private static List<byte[][]> members(byte[] roster) throws IOException {
+        List<byte[][]> rows = new ArrayList<>();
+        for (byte[] row : MlsNative.unpack(roster)) {
+            byte[][] fields = MlsNative.unpack(row);
+            if (fields.length != 3 || fields[0].length != 4) throw new IOException("MLS member list is invalid");
+            rows.add(fields);
+        }
+        return rows;
+    }
+
+    /** Reads a member's leaf certificate. */
+    private static X509Certificate leaf(byte[][] member) throws IOException, GeneralSecurityException {
+        byte[][] chain = MlsNative.unpack(member[1]);
+        if (chain.length == 0) throw new IOException("MLS member has no certificate");
+        return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(chain[0]));
+    }
+
+    /** Tells if a member's certificate names a number (tel:). */
+    private static boolean names(byte[][] member, String number) throws IOException {
+        try {
+            return MlsIn.tels(leaf(member), number);
+        } catch (GeneralSecurityException ex) {
+            return false;
+        }
     }
 
     /**

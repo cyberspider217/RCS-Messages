@@ -216,23 +216,6 @@ final class GroupChat {
     }
 
     /**
-     * Tells if a group chat is end-to-end encrypted (for the screens).
-     * @param context any context
-     * @param db      the app database
-     * @param thread  the chat's thread id
-     * @return true for an encrypted group
-     */
-    static boolean isEncrypted(Context context, Db db, long thread) {
-        String groupId = RcsClient.gidt(db, thread);
-        if (groupId.isEmpty()) return false;
-        try {
-            return EncryptedGroupChat.isEncrypted(context, db, ownNumberInGroup(context, db, thread), groupId);
-        } catch (IOException ex) {
-            return false;
-        }
-    }
-
-    /**
      * Renames a group for everyone in it.
      * @param context any context
      * @param db      the app database

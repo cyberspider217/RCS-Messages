@@ -507,27 +507,12 @@ final class Tgm {
     }
 
     /**
-     * Writes a wire dump to the dumps folder (app files dir).
+     * Wrote a wire dump to the dumps folder. Messages (fork): turned off - the requests hold the RCS token, so
+     * they're no longer written anywhere (old dumps are deleted on start, see Db.dropTestLeftovers).
      * @param nm the file name
      * @param b4 the bytes, or null
      */
     static void dmp(String nm, byte[] b4) {
-        if (RcsClient.CTX == null || b4 == null || b4.length == 0) {
-            return;
-        }
-        try {
-            java.io.File d4 = new java.io.File(RcsClient.CTX.getFilesDir(), "dumps");
-            if (!d4.isDirectory() && !d4.mkdirs()) {
-                throw new IOException("error creating " + d4);
-            }
-            java.io.File f4 = new java.io.File(d4, nm);
-            try (java.io.FileOutputStream o4 = new java.io.FileOutputStream(f4)) {
-                o4.write(b4);
-            }
-            RcsClient.p("tachygram: dumped " + b4.length + "B to " + f4.getName());
-        } catch (IOException e4) {
-            RcsClient.p("tachygram: dump of " + nm + " failed " + e4);
-        }
     }
 
     /**

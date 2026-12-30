@@ -148,9 +148,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- Messages (fork): only the system's cell broadcast service (it holds this privileged permission) may
+             send area notices; another app can't post a fake one -->
         <receiver
             android:name="dev.oddbyte.jivingjibe.SmsIn$Cb"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.READ_PRIVILEGED_PHONE_STATE">
             <intent-filter>
                 <action android:name="android.provider.Telephony.SMS_CB_RECEIVED" />
             </intent-filter>

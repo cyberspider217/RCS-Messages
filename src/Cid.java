@@ -246,7 +246,7 @@ final class Cid {
             KeyPair k4 = p256();
             byte[] pb = k4.getPublic().getEncoded();
             if (!sp.edit().putString("mpub:" + ms, Base64.encodeToString(pb, 2))
-                    .putString("mprv:" + ms, Base64.encodeToString(k4.getPrivate().getEncoded(), 2)).commit()) {
+                    .putString("mprv:" + ms, KeyWrap.wrap(k4.getPrivate().getEncoded())).commit()) {
                 throw new IOException("error storing the MLS device key of " + ms);
             }
             RcsClient.p("certificate keys: generated a P-256 device pair for " + ms);
@@ -282,7 +282,13 @@ final class Cid {
         if (sk.isEmpty()) {
             throw new IOException("No MLS device key for " + ms);
         }
-        return KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(Base64.decode(sk, 2)));
+        // Messages (fork): the key is kept encrypted with an Android Keystore key; an older plain copy is
+        // encrypted the first time it's read
+        byte[] der = KeyWrap.unwrap(sk);
+        if (!KeyWrap.isWrapped(sk) && !sp.edit().putString("mprv:" + ms, KeyWrap.wrap(der)).commit()) {
+            RcsClient.p("certificate keys: couldn't re-store the MLS device key of " + ms + " encrypted");
+        }
+        return KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(der));
     }
 
     /**

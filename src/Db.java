@@ -2434,6 +2434,14 @@ final class Db extends SQLiteOpenHelper {
      */
     void dropTestLeftovers(Context cx) {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        // Messages (fork): old request dumps hold the RCS token, so they go (once)
+        if (!sp.getBoolean("cln3", false)) {
+            java.io.File dumps = new java.io.File(cx.getFilesDir(), "dumps");
+            java.io.File[] old = dumps.listFiles();
+            if (old != null) for (java.io.File f : old) if (!f.delete()) RcsClient.p("cleanup: can't drop " + f.getName());
+            if (dumps.exists() && !dumps.delete()) RcsClient.p("cleanup: can't drop " + dumps.getName());
+            sp.edit().putBoolean("cln3", true).apply();
+        }
         if (sp.getBoolean("cln2", false)) return;
         java.io.File dir = new java.io.File(cx.getFilesDir(), "e2eeft");
         java.io.File[] fs = dir.listFiles();
@@ -2679,6 +2687,7 @@ final class Db extends SQLiteOpenHelper {
      */
     int delete(String key) {
         if (!key.matches("[mnl]:[0-9]+")) throw new IllegalArgumentException("not a row key: " + key);
+        dropFile(key); // Messages (fork): the app's own copy of the message's file goes too
         long id = Long.parseLong(key.substring(2));
         int n4;
         if (key.startsWith("m:")) {
@@ -2711,6 +2720,17 @@ final class Db extends SQLiteOpenHelper {
         ArrayList<String> ks = new ArrayList<>();
         ArrayList<Long> ts = mapped(t4);
         int n4 = 0;
+        // Messages (fork): the app's own copies of the chat's files go with the chat
+        for (long px : ts) {
+            try (Cursor c4 = cx.getContentResolver().query(MM, new String[]{"_id"}, "thread_id=?",
+                    new String[]{Long.toString(px)}, null)) {
+                while (c4 != null && c4.moveToNext()) {
+                    String key = "n:" + c4.getLong(0);
+                    dropFile(key);
+                    ks.add(key);
+                }
+            }
+        }
         for (long px : ts) {
             n4 += cx.getContentResolver().delete(ContentUris.withAppendedId(Telephony.Threads.CONTENT_URI, px), null, null);
             if (l4) ks.add("pxr:" + px);
@@ -2732,6 +2752,15 @@ final class Db extends SQLiteOpenHelper {
         }
         fire();
         return n4;
+    }
+
+    /**
+     * Messages (fork): deletes the app's own copy of a message's file (kept under files/shared), if it has one.
+     * @param key the row key
+     */
+    private void dropFile(String key) {
+        String[] mv = gv(key).split(",", 4);
+        if (mv.length > 2 && Shared.drop(cx, mv[2])) RcsClient.p("delete: removed the file of " + key);
     }
 
     /**

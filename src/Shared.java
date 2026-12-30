@@ -59,6 +59,28 @@ public final class Shared extends ContentProvider {
     }
 
     /**
+     * Messages (fork): deletes the app's own copy of a file (a received or decrypted picture, a recording...) when
+     * a uri points under the shared folder. Other uris are left alone.
+     * @param cx any context of the app
+     * @param ur the uri text, or null
+     * @return true when a file was deleted
+     */
+    static boolean drop(Context cx, String ur) {
+        if (ur == null || ur.isEmpty()) return false;
+        Uri u = Uri.parse(ur);
+        if (!"content".equals(u.getScheme()) || !authority(cx).equals(u.getAuthority())) return false;
+        try {
+            File f = dir(cx);
+            for (String sg : u.getPathSegments()) f = new File(f, sg);
+            String rt = dir(cx).getCanonicalPath() + File.separator;
+            if (!f.getCanonicalPath().startsWith(rt)) return false;
+            return f.isFile() && f.delete();
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    /**
      * Builds the content uri of a file under the shared folder.
      *
      * @param cx any context of the app

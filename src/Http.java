@@ -31,6 +31,10 @@ import javax.net.ssl.SSLSocketFactory;
 final class Http {
     final Map<String, String> jar = Collections.synchronizedMap(new LinkedHashMap<>());
     int tmo = 120000;
+    /** Messages (fork): the largest response body this client reads, or 0 for no limit. */
+    long maxBody;
+    /** Messages (fork): how long one whole response may take to arrive, in ms, or 0 for no limit. */
+    long maxTime;
     android.net.Network net;
 
     /**
@@ -341,7 +345,9 @@ final class Http {
                 outputStream.write(bArr);
             }
             outputStream.flush();
-            Rsp rsp = read(socket.getInputStream());
+            InputStream in = socket.getInputStream();
+            if (this.maxTime > 0) in = deadline(in, System.currentTimeMillis() + this.maxTime);
+            Rsp rsp = read(in, this.maxBody);
             for (String strCookie : rsp.hds("set-cookie")) {
                 int iSemi = strCookie.indexOf(59);
                 if (iSemi >= 0) {
@@ -362,6 +368,33 @@ final class Http {
                 }
             }
         }
+    }
+
+    /**
+     * Messages (fork): wraps a stream so reading from it fails once a deadline passes (a server that trickles a
+     * response byte by byte can't hold the download open forever).
+     * @param in  the stream
+     * @param end the deadline, in ms since 1970
+     * @return the wrapped stream
+     */
+    static InputStream deadline(InputStream in, long end) {
+        return new java.io.FilterInputStream(in) {
+            private void check() throws IOException {
+                if (System.currentTimeMillis() > end) throw new IOException("the response took too long");
+            }
+
+            @Override
+            public int read() throws IOException {
+                check();
+                return super.read();
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                check();
+                return super.read(b, off, len);
+            }
+        };
     }
 
     /**
@@ -388,8 +421,20 @@ final class Http {
      * @throws IOException when the status line is missing / invalid / the body can't be read
      */
     static Rsp read(InputStream inputStream) throws IOException {
+        return read(inputStream, 0);
+    }
+
+    /**
+     * Messages (fork): reads an HTTP response, refusing a body (or a header line) over a size limit before it's
+     * held in memory.
+     * @param inputStream the stream
+     * @param max         the largest body in bytes, or 0 for no limit
+     * @return the response
+     * @throws IOException when the response is invalid or too big
+     */
+    static Rsp read(InputStream inputStream, long max) throws IOException {
         Rsp rsp = new Rsp();
-        String strLine = line(inputStream);
+        String strLine = line(inputStream, max);
         if (strLine == null) {
             throw new IOException("no response line");
         }
@@ -400,8 +445,10 @@ final class Http {
         }
         rsp.code = Integer.parseInt(strLine.substring(iIndexOf + 1, iIndexOf2 < 0 ? strLine.length() : iIndexOf2).trim());
         rsp.why = iIndexOf2 < 0 ? "" : strLine.substring(iIndexOf2 + 1).trim();
+        int headers = 0;
         while (true) {
-            String strLine2 = line(inputStream);
+            String strLine2 = line(inputStream, max);
+            if (max > 0 && ++headers > 200) throw new IOException("response has too many header lines");
             if (strLine2 == null || strLine2.isEmpty()) {
                 break;
             }
@@ -419,15 +466,24 @@ final class Http {
         }
         String strHd = rsp.hd("transfer-encoding");
         if (strHd != null && strHd.toLowerCase(Locale.US).contains("chunked")) {
-            rsp.body = chunk(inputStream);
+            rsp.body = chunk(inputStream, max);
             return rsp;
         }
         String strHd2 = rsp.hd("content-length");
         if (strHd2 != null) {
-            rsp.body = exact(inputStream, Integer.parseInt(strHd2.trim()));
+            long length;
+            try {
+                length = Long.parseLong(strHd2.trim());
+            } catch (NumberFormatException ex) {
+                throw new IOException("bad content-length: " + strHd2, ex);
+            }
+            if (length < 0 || length > Integer.MAX_VALUE - 8 || max > 0 && length > max) {
+                throw new IOException("response is " + length + " bytes, over the limit");
+            }
+            rsp.body = exact(inputStream, (int) length);
             return rsp;
         }
-        rsp.body = rest(inputStream);
+        rsp.body = rest(inputStream, max);
         return rsp;
     }
 
@@ -438,6 +494,17 @@ final class Http {
      * @throws IOException when the read fails
      */
     static String line(InputStream inputStream) throws IOException {
+        return line(inputStream, 0);
+    }
+
+    /**
+     * Messages (fork): reads a line, w/o the line end, refusing one over 16 KB when a size limit is on.
+     * @param inputStream the stream
+     * @param max         the body limit (any value over 0 turns the line limit on), or 0
+     * @return the line, or null at the end of the stream
+     * @throws IOException when the read fails or the line is too long
+     */
+    static String line(InputStream inputStream, long max) throws IOException {
         int i;
         ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
         while (true) {
@@ -447,6 +514,7 @@ final class Http {
             }
             if (i != 13) {
                 byteArrayOutputStream.write(i);
+                if (max > 0 && byteArrayOutputStream.size() > 16384) throw new IOException("response header line is too long");
             }
         }
         if (i == -1 && byteArrayOutputStream.size() == 0) {
@@ -482,6 +550,17 @@ final class Http {
      * @throws IOException when the read fails
      */
     static byte[] rest(InputStream inputStream) throws IOException {
+        return rest(inputStream, 0);
+    }
+
+    /**
+     * Messages (fork): reads a stream to its end, stopping once it passes a size limit.
+     * @param inputStream the stream
+     * @param max         the largest body in bytes, or 0 for no limit
+     * @return the bytes
+     * @throws IOException when the read fails or the body is too big
+     */
+    static byte[] rest(InputStream inputStream, long max) throws IOException {
         ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
         byte[] bArr = new byte[8192];
         while (true) {
@@ -490,6 +569,7 @@ final class Http {
                 return byteArrayOutputStream.toByteArray();
             }
             byteArrayOutputStream.write(bArr, 0, i);
+            if (max > 0 && byteArrayOutputStream.size() > max) throw new IOException("response is over the " + max + " byte limit");
         }
     }
 
@@ -500,9 +580,20 @@ final class Http {
      * @throws IOException when the read fails / a chunk size is invalid
      */
     static byte[] chunk(InputStream inputStream) throws IOException {
+        return chunk(inputStream, 0);
+    }
+
+    /**
+     * Messages (fork): reads a chunked body, refusing a chunk that would take it over a size limit.
+     * @param inputStream the stream
+     * @param max         the largest body in bytes, or 0 for no limit
+     * @return the joined chunks
+     * @throws IOException when the read fails, a chunk size is invalid, or the body is too big
+     */
+    static byte[] chunk(InputStream inputStream, long max) throws IOException {
         ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
         while (true) {
-            String strLine = line(inputStream);
+            String strLine = line(inputStream, max);
             if (strLine == null) {
                 break;
             }
@@ -512,12 +603,21 @@ final class Http {
             }
             String strTrim = strLine.trim();
             if (!strTrim.isEmpty()) {
-                int i = Integer.parseInt(strTrim, 16);
-                if (i == 0) {
+                long size;
+                try {
+                    size = Long.parseLong(strTrim, 16);
+                } catch (NumberFormatException ex) {
+                    throw new IOException("bad chunk size: " + strTrim, ex);
+                }
+                if (size == 0) {
                     break;
                 }
-                byteArrayOutputStream.write(exact(inputStream, i));
-                line(inputStream);
+                // Messages (fork): check the size before taking memory for it
+                if (size < 0 || size > Integer.MAX_VALUE - 8 || max > 0 && byteArrayOutputStream.size() + size > max) {
+                    throw new IOException("response chunk of " + size + " bytes is over the limit");
+                }
+                byteArrayOutputStream.write(exact(inputStream, (int) size));
+                line(inputStream, max);
             }
         }
         return byteArrayOutputStream.toByteArray();

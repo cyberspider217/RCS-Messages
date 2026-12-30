@@ -547,12 +547,18 @@ fn call_op(op: i32, input: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
             vec![st, commit, welcome_pack, tree, pre.to_be_bytes().to_vec(), post.to_be_bytes().to_vec()]
         }
         14 => {
-            if input.len() != 8 { return Err(anyhow!("remove expects group id, member index, and authenticated data")); }
-            let member = u32::from_be_bytes(input[6].as_slice().try_into().map_err(|_| anyhow!("member index must be four bytes"))?);
+            if input.len() != 8 { return Err(anyhow!("remove expects group id, member indexes, and authenticated data")); }
+            // Messages (fork): one or more four-byte member indexes, so every device of a person goes in one commit
+            if input[6].is_empty() || input[6].len() % 4 != 0 { return Err(anyhow!("member indexes must be four bytes each")); }
+            let members: Vec<u32> = input[6].chunks(4).map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]])).collect();
             let mut gs = cl.load_group(&input[5])?;
             let pre = gs.current_epoch();
             let post = pre.checked_add(1).ok_or_else(|| anyhow!("MLS epoch overflow"))?;
-            let built = gs.commit_builder().remove_member(member)?.authenticated_data(input[7].clone()).build()?;
+            let mut builder = gs.commit_builder();
+            for member in members {
+                builder = builder.remove_member(member)?;
+            }
+            let built = builder.authenticated_data(input[7].clone()).build()?;
             let commit = built.commit_message.to_bytes()?;
             let st = save(&mut gs, &kp, &store, &mut hist)?;
             vec![st, commit, pre.to_be_bytes().to_vec(), post.to_be_bytes().to_vec()]
@@ -915,8 +921,23 @@ mod tests {
         post_enc.extend([gid.clone(), b"post-removal aad".to_vec(), b"post-removal payload".to_vec()]);
         let sent = call_op(6, &post_enc)?;
         let mut denied = base(&charlie[0], &cc, &csk, &roots, now)?;
-        denied.extend([gid, sent[1].clone()]);
+        denied.extend([gid.clone(), sent[1].clone()]);
         assert!(call_op(7, &denied).is_err());
+        // Messages (fork): op 14 takes several member indexes and removes them all in one commit
+        let bix = leaf_index(&alice[3], &bc[0])?;
+        let mut both = cix.to_be_bytes().to_vec();
+        both.extend_from_slice(&bix.to_be_bytes());
+        let mut remove_both = base(&alice[0], &ac, &ask, &roots, now)?;
+        remove_both.extend([gid.clone(), both, b"remove Bob and Charlie".to_vec()]);
+        let removed_both = call_op(14, &remove_both)?;
+        assert_eq!(removed_both[3], 2u64.to_be_bytes());
+        let mut accept_both = base(&removed_both[0], &ac, &ask, &roots, now)?;
+        accept_both.push(gid.clone());
+        let alice_alone = call_op(4, &accept_both)?;
+        assert_eq!(unpack(&alice_alone[3])?.len(), 1);
+        let mut bad_width = base(&alice[0], &ac, &ask, &roots, now)?;
+        bad_width.extend([gid, vec![0, 0, 1], b"bad".to_vec()]);
+        assert!(call_op(14, &bad_width).is_err());
         Ok(())
     }
 

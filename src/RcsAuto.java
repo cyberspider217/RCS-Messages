@@ -806,6 +806,24 @@ final class RcsAuto {
                 return miss(cx,db,th,key,0,txt(ex));
             }
             if (tk == null) return miss(cx,db,th,key,1,"This line needs an RCS registration.");
+            // Messages (fork): an encrypted file is only ever retried encrypted, in its 1:1 chat. It never falls
+            // back to plain RCS or to a text on its own (the user can still tap it and choose).
+            if (xp == Db.WMLS) {
+                if (many || id || ur == null) return miss(cx,db,th,key,0,"an encrypted file can only be resent in its 1:1 chat");
+                String mg;
+                try {
+                    mg = RcsClient.mgid(cx,db,th,ln,sp);
+                    if (!mg.isEmpty() && RcsClient.ended(cx,ln,mg)) mg = "";
+                } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+                    return miss(cx,db,th,key,kind(ex),txt(ex));
+                }
+                if (mg.isEmpty()) return miss(cx,db,th,key,0,"this chat isn't encrypted anymore, so the file wasn't sent unencrypted");
+                try {
+                    return fship(cx,db,th,key,ln,np[0],mg,tx,ur,tk);
+                } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+                    return miss(cx,db,th,key,kind(ex),txt(ex));
+                }
+            }
             if (xp != Db.WETF && cp >= 0 && (cp & 1) == 0) {
                 if (many || !tap && !sp.getBoolean(AFB,false)) return miss(cx,db,th,key,0,many ? "a group member has no RCS" : "the peer has no RCS");
                 String res = text(cx,db,th,key);
@@ -1013,7 +1031,9 @@ final class RcsAuto {
             String[] mv = db.gv(key).split(",",4);
             boolean dlv = mv.length > 3 && !mv[3].isEmpty() && RcsClient.pi(mv[3],0) >= Db.RDLV;
             if (mv.length < 2 || dlv || age >= AGE || !Tgm.rcon(cx,3,nd[3])) db.del(en.getKey());
-            else if (afb && age >= FB) {
+            // Messages (fork): an end-to-end encrypted message or file never goes out as a text on its own; it
+            // gets the "not delivered" notice instead, and the user can still choose Send as text
+            else if (afb && age >= FB && RcsClient.pi(mv[0],0) != Db.WMLS) {
                 String res = text(cx,db,th,key);
                 db.del(en.getKey());
                 if (!Later.sent(res)) Notify.failed(cx,th,res);

@@ -109,10 +109,19 @@ final class RcsFt {
             }
         }
         Http h = new Http();
+        // Messages (fork): never read more than the file limit into memory (a hostile server could otherwise
+        // run the app out of memory, and the redelivered message would crash it again)
+        h.maxBody = MAX;
+        h.maxTime = 5L * 60 * 1000; // one response may take at most 5 minutes
+        h.tmo = 30000; // and may go quiet for at most 30 s
         String url = f.url;
         Http.Rsp r = null;
-        boolean auth = tk != null;
+        // Messages (fork): the link comes from the sender, so only https is fetched, and the RCS token only goes to
+        // the carrier's own file server (the ftHTTPCSURI host from autoconfiguration), never to other hosts
+        boolean auth = tk != null && tokenHost(cx, url);
+        if (tk != null && !auth) RcsClient.p("ft: link isn't on the RCS file server, downloading without the token");
         for (int hop = 0; hop < 6; hop++) {
+            if (!url.regionMatches(true, 0, "https://", 0, 8)) throw new IOException("the download link isn't https");
             LinkedHashMap<String, String> hd = new LinkedHashMap<>();
             hd.put("user-agent", Tgm.UAG);
             if (auth) hd.put("authorization", "Bearer " + Base64.encodeToString(tk, 2));
@@ -124,6 +133,8 @@ final class RcsFt {
             }
             if (r.code >= 300 && r.code < 400 && r.hd("location") != null && hop < 5) {
                 url = r.hd("location");
+                // a redirect to another host never gets the token
+                if (auth && !tokenHost(cx, url)) auth = false;
                 continue;
             }
             break;
@@ -140,6 +151,34 @@ final class RcsFt {
         }
         RcsClient.p("ft: stored " + r.body.length + " byte " + ty);
         return new Object[]{out, ty};
+    }
+
+    /**
+     * Messages (fork): tells if a download link is on an RCS file server of this phone (the host of the
+     * ftHTTPCSURI that autoconfiguration gave a line), the only place the RCS token may go.
+     * @param cx  any context
+     * @param url the link
+     * @return true for an https link on one of those exact hosts
+     */
+    static boolean tokenHost(Context cx, String url) {
+        String host;
+        try {
+            java.net.URI uri = new java.net.URI(url);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) return false;
+            host = uri.getHost().toLowerCase(Locale.ROOT);
+        } catch (java.net.URISyntaxException ex) {
+            return false;
+        }
+        for (java.util.Map.Entry<String, ?> en : cx.getSharedPreferences(Cid.PRF, 0).getAll().entrySet()) {
+            if (!en.getKey().startsWith("acs_fts_") || !(en.getValue() instanceof String)) continue;
+            try {
+                java.net.URI server = new java.net.URI((String) en.getValue());
+                if (server.getHost() != null && host.equals(server.getHost().toLowerCase(Locale.ROOT))) return true;
+            } catch (java.net.URISyntaxException ex) {
+                // a stored server url that doesn't parse can't vouch for any host
+            }
+        }
+        return false;
     }
 
     /**
