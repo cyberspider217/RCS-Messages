@@ -490,7 +490,7 @@ final class Mtg {
      * @return the input fields
      * @throws IOException when a field does not pack
      */
-    private static byte[][] inpt(MlsIn.Lin lin, byte[] stat, byte[]... tail) throws IOException {
+    static byte[][] inpt(MlsIn.Lin lin, byte[] stat, byte[]... tail) throws IOException {
         byte[][] head = {stat, MlsNative.pack(lin.chain), lin.skey, MlsNative.pack(lin.roots),
                 MlsNative.u64(System.currentTimeMillis() / 1000)};
         byte[][] outs = Arrays.copyOf(head, head.length + tail.length);
@@ -509,5 +509,34 @@ final class Mtg {
         long val = rdr.u32();
         rdr.fin("MLS u32 field");
         return val;
+    }
+
+    /**
+     * Messages (fork): encrypts the FileInfo of an encrypted file transfer as an MLS application message in the
+     * group (the {@code <mls-file>} part), the AAD naming the transfer's message id like a text. The group state
+     * advances at once; the message itself rides in the FT-HTTP document, not the MLS outbox.
+     * @param lin  the line inputs
+     * @param gpid the group id
+     * @param msid the message id of the transfer
+     * @param info the RCC.16 FileInfo protobuf
+     * @return the MLSMessage bytes, the Era-ID and the epoch authenticator
+     * @throws IOException when an output has the wrong framing / the group has no Era-ID / the store write fails
+     * @throws GeneralSecurityException when the store fails
+     */
+    static Object[] sealFile(MlsIn.Lin lin, byte[] gpid, String msid, byte[] info) throws IOException, GeneralSecurityException {
+        synchronized (MlsIn.lk(lin.line)) {
+            MlsChatStore.Snapshot snap = lin.stor.load(lin.line, MlsIn.CHAT);
+            byte[][] stas = MlsNative.exe(MlsNative.STA, inpt(lin, snap.state(), gpid));
+            if (stas.length != 5) throw new IOException("MLS status output framing is invalid");
+            byte[][] ctls = MlsNative.exe(MlsNative.GCT, inpt(lin, stas[0], gpid));
+            if (ctls.length != 3 || ctls[1].length != 4) throw new IOException("MLS group lacks its Era-ID extension");
+            if (ctls[2].length == 1 && ctls[2][0] != 0) throw new IOException("the encrypted chat ended (end_mls)");
+            long era = rdu32(ctls[1]);
+            byte[][] encs = MlsNative.exe(MlsNative.ENC, inpt(lin, ctls[0], gpid, RcsMls.encodeAad(msid, era),
+                    RcsMls.encodeFileApp(rdu32(stas[3]), info)));
+            if (encs.length != 6 || !Arrays.equals(encs[3], stas[3])) throw new IOException("MLS key generation differs from the status");
+            lin.stor.advance(lin.line, MlsIn.CHAT, snap.revision(), encs[0]);
+            return new Object[]{encs[1], era, encs[5]};
+        }
     }
 }

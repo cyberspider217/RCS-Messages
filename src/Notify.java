@@ -176,6 +176,12 @@ final class Notify {
     }
 
     /**
+     * Messages (fork): the threads of the chat on screen while the app is in front (the chat and the provider
+     * threads it shows), empty for none. Main sets it; {@link #message} skips those threads.
+     */
+    static volatile long[] OPEN = new long[0];
+
+    /**
      * Posts or updates the conversation notification of one thread with a new incoming message.
      * It pushes the long lived shortcut, rebuilds the message history from the notification
      * the thread already has, and posts the thread notification and the group summary.
@@ -190,6 +196,8 @@ final class Notify {
      * @throws IllegalStateException when the contact provider or a contact photo fails to read
      */
     static void message(Context cx, long thread, String sender, String body, long ts, String mid) {
+        // Messages (fork): no notification for the chat that's open on screen (it shows the message already)
+        for (long o : OPEN) if (o == thread) return;
         NotificationManager nm = cx.getSystemService(NotificationManager.class);
         channel(nm);
         Person pe = person(cx, sender);

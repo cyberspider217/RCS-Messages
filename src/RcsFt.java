@@ -92,6 +92,13 @@ final class RcsFt {
      * @throws IOException when the link expired, the file is too big, or the download fails
      */
     static Got fetch(Context cx, Info f, byte[] tk) throws IOException {
+        Object[] r = fetch0(cx, f, tk);
+        File out = (File) r[0];
+        return new Got(Shared.uri(cx, out).toString(), (String) r[1], f.name);
+    }
+
+    /** Downloads like {@link #fetch} and hands back the file and its type (Messages fork: also for decrypting). */
+    private static Object[] fetch0(Context cx, Info f, byte[] tk) throws IOException {
         if (f.size > MAX) throw new IOException("file is " + f.size + " bytes, over the " + MAX + " byte limit");
         if (!f.until.isEmpty()) {
             try {
@@ -132,7 +139,7 @@ final class RcsFt {
             os.write(r.body);
         }
         RcsClient.p("ft: stored " + r.body.length + " byte " + ty);
-        return new Got(Shared.uri(cx, out).toString(), ty, f.name);
+        return new Object[]{out, ty};
     }
 
     /**
@@ -170,6 +177,67 @@ final class RcsFt {
 
     private static String nz(String s) {
         return s == null ? "" : s;
+    }
+
+    /** True for a file that comes end-to-end encrypted (Google Messages / iPhones send message/mls-ft). */
+    static boolean encrypted(String ty) {
+        return ty != null && ty.toLowerCase(Locale.ROOT).startsWith("message/mls");
+    }
+
+    // ---------------------------------------------------------------- encrypted file receive
+
+    /**
+     * Reads the file keys out of the opened {@code <mls-file>} payload: SecretPayload (version u16, type u16,
+     * generation u32, body vector), the body either an inner CPIM w/ the FileInfo protobuf or the protobuf itself.
+     * @param sec the opened SecretPayload
+     * @return the FileInfo
+     * @throws IOException when the framing / the FileInfo doesn't parse
+     */
+    static MlsMedia.FileInfo info(byte[] sec) throws IOException {
+        if (sec.length < 9) throw new IOException("the file key payload is too short");
+        int p = 8, f = sec[p] & 255, pre = f >>> 6;
+        if (pre == 3) throw new IOException("the file key payload has a reserved length prefix");
+        long n = f & 63;
+        p++;
+        for (int k = 1; k < 1 << pre; k++) n = n << 8 | (sec[p++] & 255);
+        if (n > sec.length - p) throw new IOException("the file key payload body runs past its end");
+        byte[] body = java.util.Arrays.copyOfRange(sec, p, p + (int) n);
+        byte[] data = body;
+        String bs = new String(body, StandardCharsets.ISO_8859_1);
+        int h1 = bs.indexOf("\r\n\r\n");
+        if (h1 >= 0) {
+            int h2 = bs.indexOf("\r\n\r\n", h1 + 4);
+            int cut = h2 >= 0 ? h2 + 4 : h1 + 4;
+            data = java.util.Arrays.copyOfRange(body, cut, body.length);
+        }
+        return MlsMedia.decodeFileInfo(data);
+    }
+
+    /**
+     * Downloads one encrypted file and decrypts it (RCC.16 Annex C) into files/shared/rcs.
+     * @param cx any context
+     * @param f  the file entry of the FT-HTTP document
+     * @param md the metadata w/ the keys from {@link #info}
+     * @param tk the RCS token, or null
+     * @return the stored plaintext file
+     * @throws IOException when the download / a check fails
+     * @throws java.security.GeneralSecurityException when the HMAC check / the cipher fails
+     */
+    static Got open(Context cx, Info f, MlsMedia.FileMetadata md, byte[] tk) throws IOException, java.security.GeneralSecurityException {
+        if (md == null || md.encryptionInfo == null) throw new IOException("the file key payload has no keys for the file");
+        File ef = (File) fetch0(cx, f, tk)[0];
+        String ty = md.contentType == null || md.contentType.isEmpty() ? "application/octet-stream"
+                : md.contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
+        String nm = md.fileName == null ? "" : md.fileName;
+        File out = Shared.make(cx, "rcs", ext(nm, ty));
+        if (!out.delete() && out.exists()) throw new IOException("can't reuse " + out);
+        try {
+            MlsMedia.decrypt(nm, md.encryptionInfo, ef.toPath(), out.toPath());
+        } finally {
+            if (!ef.delete()) RcsClient.p("ft: can't drop the encrypted download " + ef.getName());
+        }
+        RcsClient.p("ft: decrypted " + out.length() + " byte " + ty);
+        return new Got(Shared.uri(cx, out).toString(), ty, nm);
     }
 
     /**

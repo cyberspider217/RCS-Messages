@@ -103,6 +103,18 @@ final class RcsAuto {
     }
 
     /**
+     * Messages (fork): sends one request to the Group service (see {@link GroupChat}).
+     * @param ms   the line number
+     * @param fn   the method name
+     * @param body the request
+     * @return the answer body
+     * @throws IOException when the call fails / the server says no
+     */
+    static byte[] postGroupRequest(String ms, String fn, byte[] body) throws IOException {
+        return post(ms,Tgm.GRP,fn,body);
+    }
+
+    /**
      * Maps an HTTP code to a gRPC status, per https://github.com/grpc/grpc/blob/master/doc/http-grpc-status-mapping.md.
      * @param ht the HTTP code
      * @return the gRPC status
@@ -162,7 +174,7 @@ final class RcsAuto {
     static int caps(Db db, String ms, String[] pe, byte[] tk) throws IOException {
         if (pe.length == 0) return 0;
         byte[] r = look(ms,pe,tk);
-        int all = 15;
+        int all = 15 | RcsClient.GSMA; // Messages (fork): keep the GSMA standard bit
         for (String n : pe) {
             int b = RcsClient.cbits(r,n); db.cps(n,b); all &= b;
             db.sv("kh:" + Db.ckey(n),RcsClient.tagv(r,n,Tgm.MTAG[0][0]));
@@ -535,6 +547,128 @@ final class RcsAuto {
         String id = db.gv("w:" + key);
         out(cx,line,dest(ad,grp),wire.destWrap(dest(line.msis,false),body,0,id),tk);
         return done(cx,db,th,key,Db.WRCS,grp ? "" : ad,"rcs grpc-status 0, " + id);
+    }
+
+    // ---------------------------------------------------------------- Messages (fork): encrypted file send
+
+    /**
+     * Sends a picture / file end-to-end encrypted into a 1:1 MLS chat, in the form Google Messages and iPhones
+     * use: the file (and a thumbnail for pictures) encrypted w/ RCC.16 Annex C and uploaded as message/mls-ft,
+     * their keys in an RCC.16 FileInfo inside an MLS application message ({@code <mls-file>}), all in an FT-HTTP
+     * document w/ the MLS Epoch-Authenticator and Era-ID headers. A caption goes after it as an encrypted text.
+     * @param cx   any context
+     * @param db   the store
+     * @param th   the chat thread
+     * @param row  the provider thread of the row
+     * @param line the sending line
+     * @param ad   the recipient number
+     * @param mg   the MLS group id text
+     * @param tx   the caption, or an empty string
+     * @param ur   the attachment uri
+     * @param tk   the registration token
+     * @param rq   the row key this one answers, or an empty string
+     * @param wi   the wire id, or an empty string for a fresh one
+     * @return the service result line, a retry line, or "Send failed: " w/ the error
+     */
+    static String fsend(Context cx, Db db, long th, long row, Tel line, String ad, String mg, String tx, String ur, byte[] tk, String rq, String wi) {
+        String key = keep(db,th,row,tx,ur,type(cx,ur),Db.WMLS,rq,wi);
+        try {
+            return fship(cx,db,th,key,line,ad,mg,tx,ur,tk);
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+            RcsClient.err("send: encrypted file in thread " + th + " failed", ex);
+            return miss(cx,db,th,key,kind(ex),txt(ex));
+        }
+    }
+
+    private static String fship(Context cx, Db db, long th, String key, Tel line, String ad, String mg, String tx, String ur, byte[] tk)
+            throws IOException, java.security.GeneralSecurityException {
+        Tgm wire = new Tgm(Tgm.jms(line.msis),"",line.msis,true);
+        android.net.Uri u = android.net.Uri.parse(ur);
+        String mt = type(cx,ur);
+        byte[] fb;
+        try {
+            fb = RcsClient.rdu(cx,u);
+        } catch (IOException ex) {
+            throw new IllegalStateException("error reading " + ur + ": " + ex.getMessage(),ex);
+        }
+        String nm = Shared.displayName(cx,u);
+        if (nm == null || nm.isEmpty()) nm = "file";
+        java.io.File dir = new java.io.File(cx.getCacheDir(),"e2eeup");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("can't make " + dir);
+        java.io.File pin = new java.io.File(dir,UUID.randomUUID() + ".in"), pen = new java.io.File(dir,UUID.randomUUID() + ".enc");
+        java.io.File tin = new java.io.File(dir,UUID.randomUUID() + ".tin"), ten = new java.io.File(dir,UUID.randomUUID() + ".tenc");
+        try {
+            java.nio.file.Files.write(pin.toPath(),fb);
+            byte[] fk = Mls.rnd(32);
+            MlsMedia.FileEncryptionInfo fe = MlsMedia.encrypt(nm,fk,pin.toPath(),pen.toPath());
+            byte[] fc = java.nio.file.Files.readAllBytes(pen.toPath());
+            String[] fu = upload(cx,wire,line,"encrypted_file","message/mls-ft",fc,tk);
+            byte[] thb = mt.startsWith("image/") ? thumb(fb) : null;
+            MlsMedia.FileMetadata tm = null;
+            String[] tu = null;
+            long tsz = 0;
+            if (thb != null) {
+                java.nio.file.Files.write(tin.toPath(),thb);
+                MlsMedia.FileEncryptionInfo te = MlsMedia.encrypt("",Mls.rnd(32),tin.toPath(),ten.toPath());
+                byte[] tc = java.nio.file.Files.readAllBytes(ten.toPath());
+                tu = upload(cx,wire,line,"encrypted_file","message/mls-ft",tc,tk);
+                tsz = tc.length;
+                tm = new MlsMedia.FileMetadata(null,"image/jpeg",te);
+            }
+            byte[] info = MlsMedia.encodeFileInfo(new MlsMedia.FileInfo(new MlsMedia.FileMetadata(nm,mt,fe),tm,null,null));
+            String id = db.gv("w:" + key);
+            Object[] sl = Mtg.sealFile(MlsIn.open(cx,line.msis),mg.getBytes(StandardCharsets.UTF_8),id,info);
+            StringBuilder x = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<file xmlns=\"urn:gsma:params:xml:ns:rcs:rcs:fthttp\">");
+            x.append("<mls-file>").append(java.util.Base64.getEncoder().encodeToString((byte[]) sl[0])).append("</mls-file>");
+            if (tu != null) x.append("<file-info type=\"thumbnail\"><file-size>").append(tsz)
+                    .append("</file-size><content-type>message/mls-ft</content-type><data url=\"").append(xa(tu[0]))
+                    .append("\" until=\"").append(xa(tu[1])).append("\"></data></file-info>");
+            x.append("<file-info type=\"file\" file-disposition=\"attachment\"><file-size>").append(fc.length)
+                    .append("</file-size><file-name>encrypted_file</file-name><content-type>message/mls-ft</content-type><data url=\"")
+                    .append(xa(fu[0])).append("\" until=\"").append(xa(fu[1])).append("\"></data></file-info></file>");
+            byte[] body = Tgm.grch(Tgm.grcc(Tgm.FTT,x.toString().getBytes(StandardCharsets.UTF_8)),
+                    Tgm.grca(MlsWire.NS,"Epoch-Authenticator",java.util.Base64.getEncoder().encodeToString((byte[]) sl[2])),
+                    Tgm.grca(MlsWire.NS,"Era-ID",Long.toString((Long) sl[1])));
+            out(cx,line,dest(ad,false),wire.destWrap(dest(line.msis,false),body,0,id),tk);
+            RcsClient.p("send: thread " + th + " sent an encrypted " + mt + " (" + fb.length + " bytes" + (thb != null ? ", w/ thumbnail" : "") + ") as " + id);
+            if (!tx.isEmpty()) {
+                try {
+                    Mtg.send(MlsIn.open(cx,line.msis),tk,ad,mg.getBytes(StandardCharsets.UTF_8),tx,null);
+                } catch (IOException | java.security.GeneralSecurityException | RuntimeException ex) {
+                    RcsClient.err("send: the caption of encrypted file " + id + " failed", ex);
+                }
+            }
+            return done(cx,db,th,key,Db.WMLS,ad,"mls grpc-status 0, encrypted file " + id);
+        } finally {
+            for (java.io.File f : new java.io.File[]{pin,pen,tin,ten}) if (f.exists() && !f.delete()) RcsClient.p("send: can't drop " + f.getName());
+        }
+    }
+
+    /** Messages (fork): a JPEG thumbnail of a picture, longest side 320 px, or null when it doesn't decode. */
+    private static byte[] thumb(byte[] fb) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(fb,0,fb.length,o);
+            int s = 1;
+            while (Math.max(o.outWidth,o.outHeight) / (s * 2) >= 320) s *= 2;
+            o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = s;
+            android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeByteArray(fb,0,fb.length,o);
+            if (b == null) return null;
+            float k = 320f / Math.max(b.getWidth(),b.getHeight());
+            if (k < 1f) b = android.graphics.Bitmap.createScaledBitmap(b,Math.max(1,Math.round(b.getWidth() * k)),Math.max(1,Math.round(b.getHeight() * k)),true);
+            java.io.ByteArrayOutputStream os = new java.io.ByteArrayOutputStream();
+            b.compress(android.graphics.Bitmap.CompressFormat.JPEG,70,os);
+            return os.toByteArray();
+        } catch (RuntimeException ex) {
+            RcsClient.p("send: no thumbnail: " + ex);
+            return null;
+        }
+    }
+
+    private static String xa(String s) {
+        return s == null ? "" : s.replace("&","&amp;").replace("\"","&quot;").replace("<","&lt;").replace(">","&gt;");
     }
 
     /**

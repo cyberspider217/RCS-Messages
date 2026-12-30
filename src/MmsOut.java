@@ -59,6 +59,11 @@ final class MmsOut {
             int lim = cfg == null ? 0 : cfg.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE,0);
             if (lim <= 0) throw new IOException("The carrier did not supply its MMS size limit.");
             Mms.Pdu pdu = pdu(recipients, text, cx, attachment, lim, cfg);
+            // Messages (fork): the carrier gets clean numbers in the To header (see toAddresses). A group chat
+            // stored under its RCS group id is texted to its members' numbers; the message still shows in this chat.
+            pdu.to.clear();
+            pdu.to.addAll(toAddresses(cx, line, GroupChat.withMemberNumbers(cx, db, th, recipients)));
+            addSmil(pdu);
             String sj = db.gv("subj:" + th);
             if (!sj.isEmpty()) pdu.sub = sj;
             pdu.sbi = line.sid;
@@ -95,6 +100,7 @@ final class MmsOut {
                         Long.toString(mid)), null, null);
             }
             String msg = ex.getMessage();
+            RcsClient.p("mms: thread " + th + " not queued: " + ex); // Messages (fork): so bug reports show why
             return "MMS not queued: " + (msg == null ? ex.getClass().getName() : msg);
         }
     }
@@ -304,6 +310,72 @@ final class MmsOut {
         }
         if (pdu.ps.isEmpty()) throw new IOException("MMS needs text or an attachment");
         return pdu;
+    }
+
+    /**
+     * Messages (fork): turns the chat's recipients into addresses the carrier's MMS server accepts.
+     * Numbers saved with spaces, dashes or brackets ("(650) 555-0100") become plain numbers in E.164 when the
+     * country is known ("+16505550100"), an RCS group id (32 hex characters) is dropped, and this phone's own
+     * number is left out of a group (it's the sender). T-Mobile answers "service denied" (0xE1) otherwise.
+     * @param cx         any context
+     * @param line       the sending line
+     * @param recipients the chat's recipients
+     * @return the To addresses, in order, without repeats
+     * @throws IOException when no address is left
+     */
+    static Set<String> toAddresses(Context cx, Tel line, String[] recipients) throws IOException {
+        String country = "";
+        try {
+            android.telephony.TelephonyManager tm = cx.getSystemService(android.telephony.TelephonyManager.class)
+                    .createForSubscriptionId(line.sid);
+            String iso = tm.getSimCountryIso();
+            if (iso != null) country = iso.toUpperCase(java.util.Locale.ROOT);
+        } catch (RuntimeException ex) {
+            RcsClient.p("mms: no SIM country for the To numbers: " + ex);
+        }
+        Set<String> out = new LinkedHashSet<>();
+        for (String recipient : peers(recipients)) {
+            if (recipient.indexOf('@') > 0) {
+                out.add(recipient);
+                continue;
+            }
+            if (recipient.matches("[0-9a-f]{32}")) continue;
+            String digits = android.telephony.PhoneNumberUtils.normalizeNumber(recipient);
+            if (digits.isEmpty()) continue;
+            String e164 = country.isEmpty() ? null : android.telephony.PhoneNumberUtils.formatNumberToE164(digits, country);
+            out.add(e164 != null ? e164 : digits);
+        }
+        if (out.size() > 1 && line.msis != null && !line.msis.isEmpty()) out.remove(line.msis);
+        if (out.isEmpty()) throw new IOException("MMS needs a phone number or e-mail address to send to");
+        return out;
+    }
+
+    /**
+     * Messages (fork): adds a SMIL layout as the first part, like the stock Android messaging apps do. Some
+     * carriers turn down a multipart MMS that has none.
+     * @param pdu the message, with its text and file parts
+     */
+    static void addSmil(Mms.Pdu pdu) {
+        StringBuilder body = new StringBuilder();
+        for (Mms.Pt part : pdu.ps) {
+            String kind = part.ct.startsWith("image/") ? "img" : part.ct.startsWith("video/") ? "video"
+                    : part.ct.startsWith("audio/") ? "audio" : part.ct.equals("text/plain") ? "text" : "ref";
+            String region = kind.equals("text") ? " region=\"Text\"" : kind.equals("img") || kind.equals("video") ? " region=\"Image\"" : "";
+            body.append("<par dur=\"5000ms\"><").append(kind).append(" src=\"").append(part.cl).append("\"")
+                    .append(region).append("/></par>");
+        }
+        String smil = "<smil><head><layout><root-layout/>"
+                + "<region id=\"Image\" top=\"0\" left=\"0\" height=\"80%\" width=\"100%\" fit=\"meet\"/>"
+                + "<region id=\"Text\" top=\"80%\" left=\"0\" height=\"20%\" width=\"100%\" fit=\"scroll\"/>"
+                + "</layout></head><body>" + body + "</body></smil>";
+        Mms.Pt part = new Mms.Pt();
+        part.ct = "application/smil";
+        part.nm = "smil.xml";
+        part.cid = "<smil>";
+        part.cl = "smil.xml";
+        part.cs = 106;
+        part.d = smil.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        pdu.ps.add(0, part);
     }
 
     /**

@@ -437,6 +437,26 @@ final class Chat {
          * @param tid the thread id
          */
         void fplain(long tid);
+
+        /**
+         * Messages (fork): switches a chat that's set to Encrypted RCS over to unencrypted RCS.
+         * @param tid the thread id
+         */
+        void switchToUnencrypted(long tid);
+
+        /**
+         * Messages (fork): reads what happened in a group chat ("Alex left"), oldest first. Blocking, worker thread.
+         * @param tid the thread id
+         * @return the events; none for a chat that isn't an RCS group
+         */
+        java.util.List<GroupChat.Event> groupEvents(long tid);
+
+        /**
+         * Messages (fork): tells if this phone left / was removed from a group thread.
+         * @param tid the thread id
+         * @return true when this phone isn't in the group
+         */
+        boolean notInGroup(long tid);
     }
 
     static final ExecutorService WORK = Executors.newFixedThreadPool(8);
@@ -924,6 +944,8 @@ final class Chat {
         String[] it = rcs ? new String[]{"Details", "Colour", "Background", "Safety code"}
                 : new String[]{"Details", subOn || !subject.isEmpty() ? "Edit subject" : "Add subject", "Colour",
                         "Background"};
+        // Messages (fork): group chats have no safety code until they get end-to-end encryption
+        if (group) it = java.util.Arrays.stream(it).filter(item -> !item.equals("Safety code")).toArray(String[]::new);
         if (You.on) it = java.util.Arrays.stream(it).filter(x -> !x.equals("Colour") && !x.equals("Background"))
                 .toArray(String[]::new);
         String[] its = it;
@@ -960,6 +982,10 @@ final class Chat {
 
     /** Opens the safety code panel for this thread. */
     private void safety() {
+        if (You.on) {
+            materialSafetyCode();
+            return;
+        }
         FrameLayout ly = new FrameLayout(ac);
         ly.setClickable(true);
         ly.setOnClickListener(vw -> unpop());
@@ -1005,6 +1031,93 @@ final class Chat {
         ly.addView(cl, lp);
         pop = ly;
         root.addView(ly, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /**
+     * Messages (fork): shows the safety code as a Material dialog: a shield, the code in a rounded card
+     * (3 rows of 4 groups of digits, in a fixed-width font), a short explanation, and Copy / Done.
+     */
+    private void materialSafetyCode() {
+        LinearLayout body = UiHelper.column(ac);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        LinearLayout codeCard = UiHelper.column(ac);
+        codeCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        codeCard.setBackground(You.round(ac, You.SURF_TOP, 16));
+        codeCard.setPadding(You.dp(ac, 12), You.dp(ac, 16), You.dp(ac, 12), You.dp(ac, 16));
+        View shield = UiHelper.glyphView(ac, "shield", UiHelper.PRIMARY, 1);
+        LinearLayout.LayoutParams shieldParams = new LinearLayout.LayoutParams(You.dp(ac, 24), You.dp(ac, 24));
+        shieldParams.bottomMargin = You.dp(ac, 12);
+        codeCard.addView(shield, shieldParams);
+        View loading = UiHelper.loader(ac, 5, UiHelper.TEXT, UiHelper.DIVIDER);
+        codeCard.addView(loading);
+        body.addView(codeCard, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView explanation = UiHelper.text(ac, "Compare these numbers with the ones on " + ttl + "'s phone "
+                + "(in Google Messages: Verify encryption). If they match, no one can read your messages in between.",
+                UiHelper.DIM, false);
+        You.size(explanation, 14);
+        LinearLayout.LayoutParams explanationParams = new LinearLayout.LayoutParams(-1, -2);
+        explanationParams.topMargin = You.dp(ac, 16);
+        body.addView(explanation, explanationParams);
+
+        String[] codeForCopy = {null};
+        android.app.Dialog dialog = UiHelper.panel(ac, "Safety code", body, new String[]{"Copy", "Done"}, button -> {
+            if (button == 0 && codeForCopy[0] != null) {
+                android.content.ClipboardManager clipboard = ac.getSystemService(android.content.ClipboardManager.class);
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Safety code", codeForCopy[0]));
+                return false; // keep the dialog open after Copy
+            }
+            return true;
+        });
+
+        // Working out the code talks to the encryption store, so it runs in the background.
+        WORK.execute(() -> {
+            String code = null, error = null;
+            try {
+                code = host.safety(tid);
+            } catch (IOException ex) {
+                error = String.valueOf(ex.getMessage());
+            }
+            String foundCode = code, foundError = error;
+            ac.runOnUiThread(() -> {
+                if (!dialog.isShowing()) return;
+                codeCard.removeView(loading);
+                if (foundError != null) {
+                    TextView errorText = UiHelper.text(ac, foundError, UiHelper.ERROR, false);
+                    You.size(errorText, 14);
+                    codeCard.addView(errorText);
+                    return;
+                }
+                // The first line is the code as digit groups; a second line, if any, is a warning.
+                String[] lines = foundCode.split("\n", 2);
+                String[] groups = lines[0].trim().split("\\s+");
+                codeForCopy[0] = lines[0].trim();
+                for (int row = 0; row < 3 && row * 4 < groups.length; row++) {
+                    StringBuilder rowText = new StringBuilder();
+                    for (int column = 0; column < 4 && row * 4 + column < groups.length; column++) {
+                        if (column > 0) rowText.append("  ");
+                        rowText.append(groups[row * 4 + column]);
+                    }
+                    TextView rowView = UiHelper.text(ac, rowText.toString(), UiHelper.TEXT, false);
+                    rowView.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    rowView.setFontFeatureSettings("tnum");
+                    You.size(rowView, 17);
+                    rowView.setMaxLines(1);
+                    rowView.setGravity(Gravity.CENTER);
+                    LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-2, -2);
+                    if (row > 0) rowParams.topMargin = You.dp(ac, 6);
+                    codeCard.addView(rowView, rowParams);
+                }
+                if (lines.length > 1 && !lines[1].trim().isEmpty()) {
+                    TextView warning = UiHelper.text(ac, lines[1].trim(), UiHelper.WARNING, false);
+                    You.size(warning, 14);
+                    LinearLayout.LayoutParams warningParams = new LinearLayout.LayoutParams(-1, -2);
+                    warningParams.topMargin = You.dp(ac, 12);
+                    codeCard.addView(warning, warningParams);
+                }
+            });
+        });
     }
 
     /** Opens the background picker for this thread. */
@@ -1097,6 +1210,10 @@ final class Chat {
         root.addView(ly, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
     }
 
+    /** Messages (fork): the compose row, and the note that replaces it in a group this phone isn't in. */
+    private View composeRow;
+    private TextView notInGroupNote;
+
     /**
      * Builds the composer: the reply and attachment strips, the field with the attach and
      * emoji glyphs inside, the recording strip and the send button.
@@ -1149,7 +1266,14 @@ final class Chat {
         rw.addView(sendButton, sp);
         You.composer(field, plus, smile, rw);
         if (You.on) UiHelper.swap(plus, "add-circle");
-        return UiHelper.column(ac, bars, rw);
+        // Messages (fork): a group this phone isn't in anymore shows a note instead of the compose row
+        composeRow = rw;
+        notInGroupNote = UiHelper.text(ac, "You're not in this group anymore", UiHelper.DIM, false);
+        You.size(notInGroupNote, 14);
+        notInGroupNote.setGravity(Gravity.CENTER);
+        notInGroupNote.setPadding(16 * unit, 16 * unit, 16 * unit, 20 * unit);
+        notInGroupNote.setVisibility(View.GONE);
+        return UiHelper.column(ac, bars, notInGroupNote, rw);
     }
 
     /** Runs the plus glyph: it cancels a recording, closes an open panel or opens attach. */
@@ -1315,6 +1439,16 @@ final class Chat {
         pg.lat = Later.items(ac, tid);
         pg.title = host.title(tid);
         pg.hint = host.hint(tid);
+        if (group) {
+            // Messages (fork): what happened in the group, worded here on the worker since names need contacts
+            for (GroupChat.Event event : host.groupEvents(tid)) {
+                String sentence = GroupChat.describe(event, host::name);
+                if (sentence.isEmpty()) continue;
+                pg.groupEvents.add(event);
+                pg.groupEventSentences.add(sentence);
+            }
+            pg.notInGroup = host.notInGroup(tid);
+        }
         return pg;
     }
 
@@ -1465,8 +1599,18 @@ final class Chat {
         if (wtop) want.add(rget(prev, Arrays.asList("t", rcs, ttl, hnt, msgs.isEmpty() ? 0 : msgs.get(0).xp), this::topLine));
         LocalDate dy = null, tday = LocalDate.now();
         int ptk = 0;
+        // Messages (fork): group events ("Alex left") go between the messages, by time. Events older than the
+        // first loaded message wait until the window reaches the top of the chat.
+        List<GroupChat.Event> events = pg.groupEvents;
+        int nextEvent = 0;
+        if (!wtop && !msgs.isEmpty()) {
+            while (nextEvent < events.size() && events.get(nextEvent).time < msgs.get(0).ts) nextEvent++;
+        }
         for (int ix = 0; ix < msgs.size(); ix++) {
             Msg mg = msgs.get(ix);
+            while (nextEvent < events.size() && events.get(nextEvent).time <= mg.ts) {
+                dy = addGroupEventRow(want, prev, pg, nextEvent++, dy, tday);
+            }
             LocalDate dd = day(mg.ts);
             if (!dd.equals(dy)) want.add(rget(prev, Arrays.asList("d", dd, tday), () -> dayLine(dd)));
             dy = dd;
@@ -1480,6 +1624,9 @@ final class Chat {
             want.add(vw);
         }
         if (wend) {
+            while (nextEvent < events.size()) {
+                dy = addGroupEventRow(want, prev, pg, nextEvent++, dy, tday);
+            }
             for (Later.Item it : pg.lat) {
                 if (gone.contains("later" + it.id)) continue;
                 want.add(rget(prev, Arrays.asList("l", it.id, it.when, it.uri, it.text, when(it.when)), () -> pending(it)));
@@ -1511,6 +1658,10 @@ final class Chat {
             }
         }
         rows.requestLayout();
+        if (composeRow != null) {
+            composeRow.setVisibility(pg.notInGroup ? View.GONE : View.VISIBLE);
+            notInGroupNote.setVisibility(pg.notInGroup ? View.VISIBLE : View.GONE);
+        }
         typing();
         strips();
         jvis();
@@ -1923,6 +2074,40 @@ final class Chat {
     }
 
     /**
+     * Messages (fork): adds one group event row, with a date line first when the day changes.
+     * @param want      the rows being built
+     * @param prev      the rows on screen now, for reuse
+     * @param pg        the page
+     * @param index     the event's index in the page
+     * @param shownDay  the day of the row before, or null
+     * @param today     today
+     * @return the event's day
+     */
+    private LocalDate addGroupEventRow(List<View> want, Map<Object, View> prev, Page pg, int index, LocalDate shownDay,
+                                       LocalDate today) {
+        GroupChat.Event event = pg.groupEvents.get(index);
+        String sentence = pg.groupEventSentences.get(index);
+        LocalDate eventDay = day(event.time);
+        if (!eventDay.equals(shownDay)) want.add(rget(prev, Arrays.asList("d", eventDay, today), () -> dayLine(eventDay)));
+        want.add(rget(prev, Arrays.asList("g", event.time, sentence), () -> groupEventLine(sentence)));
+        return eventDay;
+    }
+
+    /**
+     * Messages (fork): one group event line ("Alex left"), small and centred like Google Messages.
+     * @param sentence the words
+     * @return the line
+     */
+    private View groupEventLine(String sentence) {
+        TextView line = UiHelper.text(ac, sentence, photoBg ? UiHelper.onf(UiHelper.DEEP) : UiHelper.DIM, false);
+        You.size(line, 12);
+        line.setGravity(Gravity.CENTER);
+        line.setPadding(24 * unit, 0, 24 * unit, 0);
+        line.setLayoutParams(gap(-1, 8));
+        return line;
+    }
+
+    /**
      * Builds a date line.
      * @param dd the day
      * @return Today, Yesterday, or the weekday and the date
@@ -2120,8 +2305,20 @@ final class Chat {
         wp.addView(bv, bp);
         if (!rc.isEmpty()) {
             TextView bd = badge(rc);
+            if (You.on) You.reaction(bd, mg.mine);
             bd.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
             int bh = bd.getMeasuredHeight();
+            if (You.on) {
+                // Messages (fork): the chip overlaps the bubble's lower edge on the side toward the middle of the
+                // screen, like Google Messages (their bubble: lower right; mine: lower left); the bubble keeps its size
+                bp.bottomMargin = bh - bh / 4;
+                FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2,
+                        Gravity.BOTTOM | (mg.mine ? Gravity.START : Gravity.END));
+                cp.setMarginStart(You.dp(ac, 10));
+                cp.setMarginEnd(You.dp(ac, 10));
+                wp.addView(bd, cp);
+                return wp;
+            }
             bp.bottomMargin = bh / 4;
             if (!stk) bv.setPadding(bv.getPaddingLeft(), bv.getPaddingTop(), bv.getPaddingRight(),
                     bv.getPaddingBottom() + bh - bh / 4);
@@ -2302,6 +2499,24 @@ final class Chat {
                 mg.mine ? 1 : 2);
         if (ns && !mg.mine) tv.setTextColor(UiHelper.DIM);
         if (mg.rp == null && mg.uri == null) return tv;
+        if (You.on && mg.rp == null) {
+            // Messages (fork): like Google Messages, a picture / video stands on its own (rounded, no bubble
+            // around it) and its caption is a bubble of its own under it. A file / voice message gets the bubble
+            // look back once it loads (fillAtt), from the spare bubble background in the frame tag.
+            LinearLayout cl = UiHelper.column(ac);
+            cl.setGravity(mg.mine ? Gravity.END : Gravity.START);
+            View av = attView(mg, false);
+            av.setTag(MEDIA_BG, UiHelper.bubble(ac, "", fl, lt, 200 * unit, tc, mg.mine ? 1 : 2).getBackground());
+            cl.addView(av, new LinearLayout.LayoutParams(-2, -2));
+            if (!mg.body.isEmpty()) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                lp.topMargin = You.dp(ac, 2);
+                if (tv.getBackground() instanceof UiHelper.Box) // a tight corner toward the picture above
+                    ((UiHelper.Box) tv.getBackground()).corner(mg.mine ? new int[]{24, 6, 24, 24} : new int[]{6, 24, 24, 24});
+                cl.addView(tv, lp);
+            }
+            return cl;
+        }
         LinearLayout cl = UiHelper.column(ac);
         cl.setBackground(tv.getBackground());
         tv.setBackground(null);
@@ -2509,6 +2724,11 @@ final class Chat {
         return rw;
     }
 
+    /** Messages (fork): the largest picture / video thumbnail in a chat, in dp (Google Messages-like). */
+    private static final int MEDIA_W = 260, MEDIA_H = 320;
+    /** Messages (fork): view tag w/ the spare bubble background of a media frame. */
+    private static final int MEDIA_BG = 0x7f0f0031;
+
     /**
      * Builds the attachment part of a bubble. The space holds the last known size (or a tile size) until the file loads.
      * @param mg  the message
@@ -2517,11 +2737,12 @@ final class Chat {
      */
     private View attView(Msg mg, boolean stk) {
         FrameLayout bx = new FrameLayout(ac);
-        int mx = stk ? 120 : 176;
+        boolean yo = You.on && !stk; // Messages (fork): full-resolution media in px, not style pixels
+        int mx = yo ? You.dp(ac, MEDIA_H) : stk ? 120 : 176;
         String ak = mx + ":" + mg.uri;
         int[] sz = asz.get(ak);
-        bx.setMinimumWidth(sz == null ? 176 * unit : sz[0]);
-        bx.setMinimumHeight(sz == null ? 44 * unit : sz[1]);
+        bx.setMinimumWidth(sz == null ? yo ? You.dp(ac, 200) : 176 * unit : sz[0]);
+        bx.setMinimumHeight(sz == null ? yo ? You.dp(ac, 150) : 44 * unit : sz[1]);
         bx.addOnLayoutChangeListener((vw, lf, tp, rt, bt, ol, ot, or, ob) -> {
             if (hold == null && bx.getChildCount() > 0) asz.put(ak, new int[]{rt - lf, bt - tp});
         });
@@ -2571,6 +2792,19 @@ final class Chat {
     private void fillAtt(FrameLayout bx, Msg mg, Att at, boolean stk) {
         bx.setMinimumWidth(0);
         bx.setMinimumHeight(0);
+        if (You.on && !stk) {
+            View mv = You.media(ac, at.image, at.an, at.still, at.length, MEDIA_W, MEDIA_H);
+            if (mv != null) {
+                bx.addView(mv);
+                bx.setContentDescription((at.still != null ? "Video " : "Photo ") + at.name);
+                return;
+            }
+            Object bg = bx.getTag(MEDIA_BG);
+            if (bg instanceof Drawable) {
+                bx.setBackground((Drawable) bg);
+                bx.setPadding(You.dp(ac, 12), You.dp(ac, 10), You.dp(ac, 16), You.dp(ac, 10));
+            }
+        }
         View im = pic(at, true);
         if (im != null) {
             bx.addView(im, new FrameLayout.LayoutParams(im.getLayoutParams().width, im.getLayoutParams().height));
@@ -3376,6 +3610,34 @@ final class Chat {
         if (attach != null) {
             FrameLayout fr = new FrameLayout(ac);
             String us = attach;
+            Runnable drop = () -> {
+                attach = null;
+                strips();
+                save();
+            };
+            if (You.on) {
+                // Messages (fork): like Google Messages, a picture / video waits as a rounded thumbnail w/ a round
+                // close button on its corner; other files keep the strip
+                LinearLayout.LayoutParams lp = gap(-2, 8);
+                lp.setMarginStart(You.dp(ac, 12));
+                bars.addView(fr, lp);
+                att(us, You.dp(ac, 112), at -> {
+                    if (!us.equals(attach)) return;
+                    View mv = You.media(ac, at.image, at.an, at.still, at.length, 112, 112);
+                    if (mv != null) {
+                        fr.addView(mv);
+                        fr.addView(You.thumbClose(ac, drop));
+                        fr.setContentDescription("Attached " + at.name);
+                    } else {
+                        bars.removeView(fr);
+                        FrameLayout tf = new FrameLayout(ac);
+                        tf.addView(fileTile(at));
+                        bars.addView(strip(tf, "Remove attachment", drop), gap(-1, 8));
+                    }
+                });
+                sendState();
+                return;
+            }
             att(us, 40, at -> {
                 if (!us.equals(attach)) return;
                 View im = pic(at, true);
@@ -3858,6 +4120,8 @@ final class Chat {
                 else if (lid >= 0) Later.free(ac, lid);
             }
         }, res -> {
+            // Messages (fork): the first send of a new group makes its RCS group, so the chat may now be RCS
+            if (on && group) retx();
             boolean kp = lost(res);
             if (kp) RcsClient.p("send: thread " + tid + " keeps the draft" + (rq ? " and reply " + rk : "") + " after " + res);
             if (!on) {
@@ -3938,16 +4202,31 @@ final class Chat {
      * @return true when {@code res} is the warning
      */
     private boolean mwrn(String res, Runnable go) {
+        if (res != null && res.equals(RcsClient.CANT_ENCRYPT)) {
+            // Messages (fork): a chat set to Encrypted RCS couldn't start or restart encryption, so ask
+            // before switching it to unencrypted RCS. Cancel leaves the message unsent.
+            TextView question = UiHelper.text(ac, "Switch it to unencrypted RCS and send?", UiHelper.TEXT, false);
+            UiHelper.panel(ac, "Can't encrypt this chat", question, new String[]{"Switch and send", "Cancel"}, button -> {
+                if (button == 0) {
+                    host.switchToUnencrypted(tid);
+                    go.run();
+                }
+                return true;
+            });
+            return true;
+        }
         if (res != null && res.equals(RcsClient.FWRN)) {
             // Messages (fork): one picture/file of an encrypted chat may go as plain RCS, after this tap only
-            UiHelper.notice(notes, res, "Send unencrypted", () -> {
+            UiHelper.notice(notes, "Files can't be encrypted yet", "Send unencrypted", () -> {
                 host.fplain(tid);
                 go.run();
             }, "Close");
             return true;
         }
         if (res == null || !res.startsWith(RcsClient.MWRN)) return false;
-        UiHelper.notice(notes, res, "Send without encryption", () -> {
+        // Messages (fork): short words; the full reason stays in the log
+        RcsClient.p("send: thread " + tid + " not sent: " + res);
+        UiHelper.notice(notes, "Couldn't encrypt", "Send unencrypted", () -> {
             host.mpln(tid);
             go.run();
         }, "Close");
@@ -4720,10 +4999,13 @@ final class Chat {
         final Map<String, Msg> refs = new HashMap<>();
         final Set<String> late = new HashSet<>();
         List<Later.Item> lat;
+        /** Messages (fork): the group's events and their sentences, in the same order. */
+        List<GroupChat.Event> groupEvents = new ArrayList<>();
+        List<String> groupEventSentences = new ArrayList<>();
         String title, hint;
         long[] lo, hi;
         int md, nw = -1;
-        boolean ur, top, end, np;
+        boolean ur, top, end, np, notInGroup;
     }
 
     /** What one attachment holds: a picture, a voice length or a file name. */
@@ -4769,6 +5051,8 @@ final class Chat {
                 try (MediaMetadataRetriever mr = new MediaMetadataRetriever()) {
                     mr.setDataSource(cx, ur);
                     still = mr.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, max, max);
+                    String dn = mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION); // Messages (fork)
+                    if (dn != null) length = Long.parseLong(dn);
                 }
             }
         }

@@ -294,6 +294,15 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Messages (fork): the provider threads a chat shows (see {@link #mapped}).
+     * @param th the thread id
+     * @return the provider thread ids, or just {@code th} when it isn't local
+     */
+    java.util.ArrayList<Long> shown(long th) {
+        return mapped(th);
+    }
+
+    /**
      * Lists the provider threads that link to a local thread.
      * @param th the thread id
      * @return the provider thread ids, or just {@code th} when it isn't local
@@ -2359,7 +2368,15 @@ final class Db extends SQLiteOpenHelper {
      * @return "1" for on, "0" for off, or an empty string to follow the global setting
      */
     String typingChat(long tid, boolean send) {
-        return gv((send ? "ts:" : "tr:") + tid);
+        if (send) return gv("ts:" + tid);
+        // Messages (fork): the receive choice used to share the "tr:" key with the trash, so turning it on or
+        // off made the chat look trashed in 1970 and the 30 day purge deleted it. It lives under "tyr:" now.
+        String old = gv("tr:" + tid);
+        if (gv("tyr:" + tid).isEmpty() && ("0".equals(old) || "1".equals(old))) {
+            sv("tyr:" + tid, old);
+            del("tr:" + tid);
+        }
+        return gv("tyr:" + tid);
     }
 
     /**
@@ -2370,7 +2387,7 @@ final class Db extends SQLiteOpenHelper {
      * @throws IllegalArgumentException when v is another value
      */
     void setTypingChat(long tid, boolean send, String v) {
-        String k4 = (send ? "ts:" : "tr:") + tid;
+        String k4 = (send ? "ts:" : "tyr:") + tid; // Messages (fork): "tyr:", see typingChat
         if (v.isEmpty()) del(k4);
         else if ("1".equals(v) || "0".equals(v)) sv(k4, v);
         else throw new IllegalArgumentException("typing choice must be empty, 1 or 0: " + v);
@@ -2408,6 +2425,24 @@ final class Db extends SQLiteOpenHelper {
         boolean fu = getWritableDatabase().delete("kv", "k GLOB 'ur:*'", null) > 0;
         if (n4 > 0 || fu) fire();
         return n4;
+    }
+
+    /**
+     * Messages (fork): drops what test builds 041-047 left on the phone: the encrypted-file message copies (they
+     * hold file keys) and kept file keys. Runs once.
+     * @param cx any context
+     */
+    void dropTestLeftovers(Context cx) {
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        if (sp.getBoolean("cln2", false)) return;
+        java.io.File dir = new java.io.File(cx.getFilesDir(), "e2eeft");
+        java.io.File[] fs = dir.listFiles();
+        if (fs != null) for (java.io.File f : fs) if (!f.delete()) RcsClient.p("cleanup: can't drop " + f.getName());
+        if (dir.exists() && !dir.delete()) RcsClient.p("cleanup: can't drop " + dir.getName());
+        getWritableDatabase().delete("kv", "k GLOB 'fk:*' OR k GLOB 'mltry:*' OR k GLOB 'ftv:*' OR k GLOB 'gsg:*'", null);
+        sp.edit().putBoolean("cln2", true).remove("cln1").remove("gsmatry").remove("reg_mlsent").apply();
+        for (String k : new java.util.ArrayList<>(sp.getAll().keySet()))
+            if (k.startsWith("reg_mlsent") || k.startsWith("reg_mltag") || k.startsWith("ftv:") || k.startsWith("mltry:")) sp.edit().remove(k).apply();
     }
 
     int markRead(long tid) {
@@ -2588,6 +2623,16 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Messages (fork): tells a real trash time (milliseconds since 1970, after 2001) from an old typing choice
+     * ("0" / "1") that used to be stored under the same "tr:" key.
+     * @param value the stored value
+     * @return true for a trash time
+     */
+    private static boolean trashTime(String value) {
+        return RcsClient.pl(value, 0L) > 1_000_000_000_000L;
+    }
+
+    /**
      * Deletes the messages of every chat that went to the trash before a cutoff.
      * @param cut the oldest trash time to keep, in ms
      * @return the count of chats the purge deleted
@@ -2596,8 +2641,8 @@ final class Db extends SQLiteOpenHelper {
     int purge(long cut) {
         int n4 = 0;
         for (java.util.Map.Entry<String, String> e4 : kvm("tr:").entrySet()) {
-            if (RcsClient.pl(e4.getValue(), 0L) >= cut) {
-                continue;
+            if (RcsClient.pl(e4.getValue(), 0L) >= cut || !trashTime(e4.getValue())) {
+                continue; // Messages (fork): never purge a chat over an old typing choice stored under "tr:"
             }
             long t4 = Long.parseLong(e4.getKey().substring(3));
             tdel(t4);
@@ -2616,6 +2661,7 @@ final class Db extends SQLiteOpenHelper {
         String[] pf = {"pn:", "ar:", "ur:", "tr:"};
         for (int n = 0; n < pf.length; n++) {
             for (java.util.Map.Entry<String, String> e4 : kvm(pf[n]).entrySet()) {
+                if (n == 3 && !trashTime(e4.getValue())) continue; // Messages (fork): an old typing choice, not a trash time
                 long[] f4 = m4.computeIfAbsent(Long.parseLong(e4.getKey().substring(3)), k4 -> new long[4]);
                 f4[n] = n == 2 ? 1 : RcsClient.pl(e4.getValue(), 0L);
             }
@@ -2674,7 +2720,7 @@ final class Db extends SQLiteOpenHelper {
         if (l4) n4 += d4.delete("local_msg", "tid=?", new String[]{Long.toString(t4)});
         for (long x : ts) {
             for (String pf : new String[]{"lc:", "ad:", "pr:", "md:", "fp:", "nm:", "se:", "sb:", "rq:", "dr:", "du:",
-                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "tr:", "mp:", "rdf:", "fpl:"}) ks.add(pf + x);
+                    "mu:", "rg:", "gp:", "vc:", "rgl:", "ur:", "pn:", "ar:", "tr:", "tyr:", "mp:", "rdf:", "fpl:"}) ks.add(pf + x);
         }
         d4.beginTransaction();
         try {
@@ -2718,7 +2764,7 @@ final class Db extends SQLiteOpenHelper {
      * @param b4 the caps bits
      */
     void cps(String n4, int b4) {
-        sv("cp:" + ckey(n4), b4 + "," + System.currentTimeMillis());
+        sv("cp:" + ckey(n4), b4 + "," + System.currentTimeMillis() + ",g"); // Messages (fork): ",g" = has the GSMA bit
     }
 
     /**
@@ -2730,11 +2776,13 @@ final class Db extends SQLiteOpenHelper {
      */
     int cpb(String[] np, long rc, long nr) {
         if (np.length == 0) return -1;
-        int all = 15;
+        int all = 15 | RcsClient.GSMA; // Messages (fork): keep the GSMA standard bit
         long now = System.currentTimeMillis();
         for (String n4 : np) {
             String[] v4 = gv("cp:" + ckey(n4)).split(",");
-            if (v4.length != 2) return -1;
+            // Messages (fork): entries from before the GSMA caps bit lack ",g"; fresh lookups replace them
+            if (v4.length == 2 && rc != Long.MAX_VALUE) return -1;
+            if (v4.length != 2 && v4.length != 3) return -1;
             int b4 = pint(v4[0], -1, "cp:" + n4);
             long t4 = RcsClient.pl(v4[1], -1L);
             if (b4 < 0 || t4 < 0 || now - t4 > ((b4 & 1) != 0 ? rc : nr)) return -1;

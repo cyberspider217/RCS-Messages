@@ -40,6 +40,21 @@ final class RcsMls {
         return new Wr().u16(1).u16(1).u32(generation).vec(cpim).out();
     }
 
+    /** Messages (fork): the inner CPIM head of the file-key message of an encrypted file (as Google Messages / iPhones send it). */
+    static final String FCPIM = "\r\nContent-Type: message/mls-rcs-file-info\r\n\r\n";
+
+    /**
+     * Messages (fork): encodes the application SecretPayload v1 that carries the FileInfo of an encrypted file.
+     * @param generation MLS generation used to encrypt this message
+     * @param info       the RCC.16 FileInfo protobuf
+     * @return encoded SecretPayload bytes
+     * @throws IOException if the generation is invalid
+     */
+    static byte[] encodeFileApp(long generation, byte[] info) throws IOException {
+        u32(generation, "key generation");
+        return new Wr().u16(1).u16(1).u32(generation).vec(cat(FCPIM.getBytes(StandardCharsets.US_ASCII), info)).out();
+    }
+
     /**
      * Encodes application AuthenticatedData v1 in the form that Bugle sends: version, message ID, Era-ID, one zero byte.
      * @param messageId outer CPIM Message-ID token

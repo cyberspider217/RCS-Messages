@@ -245,6 +245,13 @@ public final class Main extends Activity implements Chat.Host {
         You.bars(this, You.dark(this));
         String fe = fonts();
         db = Db.one(this);
+        work.execute(() -> { // Messages (fork)
+            try {
+                db.dropTestLeftovers(getApplicationContext());
+            } catch (RuntimeException ex) {
+                RcsClient.p("cleanup: " + ex);
+            }
+        });
         Later.rearm(this);
         Bday.schedule(this);
         if (st != null) {
@@ -491,12 +498,42 @@ public final class Main extends Activity implements Chat.Host {
         else if (vw == INBOX) lrows();
         else if (vw == CHAT && chat != null) chat.refresh();
         else if (vw == SETTINGS) settings();
+        front = true;
+        vis();
+    }
+
+    /** Messages (fork): true between onResume and onPause. */
+    private boolean front;
+
+    /** Messages (fork): tells Notify which chat is on screen (w/ the provider threads it shows), so it doesn't notify for it. */
+    private void vis() {
+        if (!(front && vw == CHAT && chat != null)) {
+            Notify.OPEN = new long[0];
+            return;
+        }
+        long t = tid;
+        Notify.OPEN = new long[]{t};
+        work.execute(() -> {
+            try {
+                java.util.ArrayList<Long> mp = db.shown(t);
+                long[] a = new long[mp.size() + 1];
+                a[0] = t;
+                for (int k = 0; k < mp.size(); k++) a[k + 1] = mp.get(k);
+                hd.post(() -> {
+                    if (front && vw == CHAT && chat != null && tid == t) Notify.OPEN = a;
+                });
+            } catch (RuntimeException ex) {
+                RcsClient.p("notify: reading the threads of chat " + t + " failed: " + ex);
+            }
+        });
     }
 
     /** Stops the store listener while the app is away. */
     @Override
     protected void onPause() {
         super.onPause();
+        front = false;
+        vis();
         Db.watch(null);
         RcsKeep.lsn(null);
     }
@@ -809,6 +846,7 @@ public final class Main extends Activity implements Chat.Host {
         }
         vw = v;
         pop = null;
+        vis(); // Messages (fork)
         if (v != INBOX) pks.clear();
         int u = UiHelper.unit(this);
         FrameLayout fr = new FrameLayout(this);
@@ -908,7 +946,16 @@ public final class Main extends Activity implements Chat.Host {
             case STICKERS:
             case REACTS: settings(); break;
             case FEDIT: fdone(); break;
-            case NEW: nback(); break;
+            case NEW:
+                if (addPeopleThread >= 0) {
+                    long group = addPeopleThread;
+                    addPeopleThread = -1;
+                    to.clear();
+                    details(group);
+                } else {
+                    nback();
+                }
+                break;
             default: inbox();
         }
     }
@@ -1513,6 +1560,36 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
+     * Messages (fork): reads what happened in a group chat.
+     * @param t the thread id
+     * @return the events, oldest first
+     */
+    @Override
+    public List<GroupChat.Event> groupEvents(long t) {
+        return GroupChat.events(db, t);
+    }
+
+    /**
+     * Messages (fork): tells if this phone left or was removed from a group chat.
+     * @param t the thread id
+     * @return true when this phone isn't in the group anymore
+     */
+    @Override
+    public boolean notInGroup(long t) {
+        return GroupChat.notInGroup(db, t);
+    }
+
+    /**
+     * Messages (fork): switches a chat that's set to Encrypted RCS over to unencrypted RCS, after the user said yes.
+     * @param t the thread id
+     */
+    @Override
+    public void switchToUnencrypted(long t) {
+        db.smod(t, Db.RCS);
+        RcsClient.p("settings: thread " + t + " switched from Encrypted RCS to Plaintext RCS (user said yes)");
+    }
+
+    /**
      * Lets a thread send w/o MLS for a day after an MLS setup error.
      * @param t the thread id
      */
@@ -1526,6 +1603,10 @@ public final class Main extends Activity implements Chat.Host {
      * In search mode the bar holds the search field.
      */
     private void inbox() {
+        // Messages (fork): the chat list shows who's typing, so it listens for typing changes while it's open
+        if (You.on) typingListen(id -> {
+            if (vw == INBOX) refl();
+        });
         int u = UiHelper.unit(this);
         LinearLayout cl = UiHelper.column(this);
         if (srch) {
@@ -1656,6 +1737,8 @@ public final class Main extends Activity implements Chat.Host {
                 ? "Chats you archive show here. To archive a chat, long press it in the inbox."
                 : "Chats you delete wait here for 30 days, then they go for good.", null) : null;
         if (acard != null) fr.addView(acard);
+        scard = You.on && srch ? You.empty(this, "", null) : null; // Messages (fork): no search match = the same card
+        if (scard != null) fr.addView(scard);
         cl.addView(fr, new LinearLayout.LayoutParams(-1, 0, 1f));
         show(INBOX, cl);
         if (lst != null) fill(box, lst, lerr, lfs);
@@ -1725,7 +1808,7 @@ public final class Main extends Activity implements Chat.Host {
                     boolean nd = rs.getInt(7) != 1 && (rs.isNull(5) || rs.getInt(5) != 1) && ts < nag;
                     rows.add(new Object[]{t, nm, pv, ts, uc, pe, ph, fc, fs.kind(t, gp, pe, kn),
                             f4 != null && f4[1] > 0 && ts <= f4[1], f4 == null ? 0L : f4[0],
-                            f4 != null && f4[3] > 0 && ts <= f4[3], nd});
+                            f4 != null && f4[3] > 0 && ts <= f4[3], nd, You.on ? routeOf(t, ts) : 0});
                 }
             } catch (RuntimeException ex) {
                 er = ex.toString();
@@ -1798,8 +1881,11 @@ public final class Main extends Activity implements Chat.Host {
             boolean pn = (Long) r[10] > 0, pk = pks.contains(t);
             boolean nd = (Boolean) r[12];
             String st = pks.isEmpty() ? null : pk ? "Selected" : "Not selected";
+            // Messages (fork): while someone types, the preview says so (with moving dots), like iMessage
+            String typingNow = You.on ? typingWords(t, (Integer) r[8]) : "";
             String sg = nm + "\u001f" + pv + "\u001f" + tm + "\u001f" + uc + "\u001f" + r[7] + "\u001f"
-                    + System.identityHashCode(r[6]) + "\u001f" + pn + "\u001f" + pk + "\u001f" + nd;
+                    + System.identityHashCode(r[6]) + "\u001f" + pn + "\u001f" + pk + "\u001f" + nd + "\u001f" + typingNow
+                    + "\u001f" + r[13];
             Object[] hv = rvw.get(t);
             View rw;
             if (hv != null && sg.equals(hv[0])) {
@@ -1808,7 +1894,17 @@ public final class Main extends Activity implements Chat.Host {
             } else {
                 View lead = pk ? ptile() : r[6] != null ? UiHelper.photo(this, (Bitmap) r[6], 44)
                         : yav(((String[]) r[5]).length == 1 ? ((String[]) r[5])[0] : null, () -> UiHelper.avatar(this, nm, (Integer) r[7], 44));
-                rw = UiHelper.listRow(this, lead, nm, pv, pn ? UiHelper.glyphView(this, "pin", UiHelper.DIM, 1)
+                // Messages (fork): RCS chats (encrypted ones too) get a badge on the avatar's bottom right
+                if (!pk && (Integer) r[13] > 0) lead = You.rcsBadge(this, lead);
+                boolean typingShown = !typingNow.isEmpty();
+                CharSequence shownPreview = pv;
+                if (typingShown) {
+                    android.text.SpannableString words = new android.text.SpannableString(typingNow);
+                    words.setSpan(new android.text.style.ForegroundColorSpan(UiHelper.PRIMARY), 0, words.length(), 0);
+                    shownPreview = words;
+                }
+                rw = UiHelper.listRow(this, lead, nm, shownPreview, typingShown ? You.typingMark(this)
+                                : pn ? UiHelper.glyphView(this, "pin", UiHelper.DIM, 1)
                                 : nd ? UiHelper.glyphView(this, "reply", UiHelper.DIM, 1) : null,
                         tm, uc, UiHelper.PRIMARY, () -> {
                             if (pks.isEmpty()) chat(t);
@@ -1843,6 +1939,22 @@ public final class Main extends Activity implements Chat.Host {
         tset();
         filt();
         sdraw(rows);
+    }
+
+    /**
+     * Messages (fork): the chat list words for who's typing in a chat: "typing" in a 1:1 chat, "Sam is typing" /
+     * "Sam and Maya are typing" / "3 people are typing" in a group, or empty when nobody types.
+     * @param t    the thread id
+     * @param kind the row's folder type bits (unused, kept for a later per-folder choice)
+     * @return the words, or empty
+     */
+    private String typingWords(long t, int kind) {
+        String[] typers = Tgm.typing(t);
+        if (typers.length == 0) return "";
+        if (!db.grp(t)) return "typing";
+        if (typers.length == 1) return name(typers[0]) + " is typing";
+        if (typers.length == 2) return name(typers[0]) + " and " + name(typers[1]) + " are typing";
+        return typers.length + " people are typing";
     }
 
     /**
@@ -2056,7 +2168,9 @@ public final class Main extends Activity implements Chat.Host {
         });
         View del = UiHelper.iconButton(this, "delete", "Delete", 0, UiHelper.TEXT, () -> {
             pks.clear();
-            drop(dm, "Deleted " + (dm.size() == 1 ? dm.values().iterator().next() : dm.size() + " chats"));
+            // Messages (fork): like Delete chat, picked chats go to the trash; only the Trash page deletes for good
+            if (trcv) drop(dm, "Deleted " + (dm.size() == 1 ? dm.values().iterator().next() : dm.size() + " chats"));
+            else trash(dm);
         });
         LinearLayout br = UiHelper.bar(this, this::sclr, "Close selection", null, String.valueOf(pks.size()), arch, del, more);
         UiHelper.swap(br.getChildAt(0), "close");
@@ -2191,11 +2305,28 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
-     * Hides chats at once and deletes them when the Undo notice closes without Undo.
+     * Messages (fork): deletes chats for good after one confirmation.
      * @param ts the thread ids, each to its chat name
      * @param tx the notice text
      */
     private void drop(LinkedHashMap<Long, String> ts, String tx) {
+        int groups = 0;
+        for (long t : ts.keySet()) if (db.grp(t)) groups++;
+        String what = ts.size() == 1 ? (groups == 1 ? "group" : "chat")
+                : ts.size() + (groups == ts.size() ? " groups" : " chats");
+        TextView body = UiHelper.text(this, "This can't be undone.", UiHelper.TEXT, false);
+        UiHelper.panel(this, "Delete " + what + "?", body, new String[]{"Delete", "Cancel"}, button -> {
+            if (button == 0) dropNow(ts, tx);
+            return true;
+        });
+    }
+
+    /**
+     * Hides chats at once and deletes them when the Undo notice closes without Undo.
+     * @param ts the thread ids, each to its chat name
+     * @param tx the notice text
+     */
+    private void dropNow(LinkedHashMap<Long, String> ts, String tx) {
         Context ap = getApplicationContext();
         dels.addAll(ts.keySet());
         refl();
@@ -2242,7 +2373,9 @@ public final class Main extends Activity implements Chat.Host {
             try {
                 db.strash(t, System.currentTimeMillis());
                 Notify.clear(ap, t);
-                hd.post(() -> dgo.add(t));
+                // Messages (fork): a trashed chat stays in the list data (the Trash page shows it), so it
+                // stops being hidden here instead of waiting to disappear like a deleted chat
+                hd.post(() -> dels.remove(t));
             } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
                 String er = "error moving " + nm + " to trash: " + ex;
                 hd.post(() -> {
@@ -2254,6 +2387,42 @@ public final class Main extends Activity implements Chat.Host {
                     notice(er);
                     refl();
                 });
+            }
+            hd.post(this::reload);
+        }, "jj-trash").start());
+    }
+
+    /**
+     * Messages (fork): moves picked chats to the trash when the Undo notice closes without Undo.
+     * @param ts the thread ids, each to its chat name
+     */
+    private void trash(LinkedHashMap<Long, String> ts) {
+        Context ap = getApplicationContext();
+        dels.addAll(ts.keySet());
+        refl();
+        Chat.undo(notes, "Moved " + (ts.size() == 1 ? ts.values().iterator().next() : ts.size() + " chats") + " to trash", () -> {
+            dels.removeAll(ts.keySet());
+            refl();
+        }, () -> new Thread(() -> {
+            long now = System.currentTimeMillis();
+            for (Map.Entry<Long, String> e : ts.entrySet()) {
+                long t = e.getKey();
+                try {
+                    db.strash(t, now);
+                    Notify.clear(ap, t);
+                    hd.post(() -> dels.remove(t)); // Messages (fork): see trash(long, String)
+                } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                    String er = "error moving " + e.getValue() + " to trash: " + ex;
+                    hd.post(() -> {
+                        dels.remove(t);
+                        if (isDestroyed()) {
+                            RcsClient.p(er);
+                            return;
+                        }
+                        notice(er);
+                        refl();
+                    });
+                }
             }
             hd.post(this::reload);
         }, "jj-trash").start());
@@ -2515,6 +2684,14 @@ public final class Main extends Activity implements Chat.Host {
             acard.setVisibility(ae ? View.VISIBLE : View.GONE);
             if (ae) none.setVisibility(View.GONE);
         }
+        if (scard != null) {
+            boolean se = srch && none.getVisibility() == View.VISIBLE;
+            scard.setVisibility(se ? View.VISIBLE : View.GONE);
+            if (se) {
+                You.emptyText(scard, none.getText());
+                none.setVisibility(View.GONE);
+            }
+        }
         if (ycard != null) {
             boolean em = !arcv && !trcv && !srch && f == null && tot == 0 && lok && pks.isEmpty();
             ycard.setVisibility(em ? View.VISIBLE : View.GONE);
@@ -2542,6 +2719,8 @@ public final class Main extends Activity implements Chat.Host {
     private View ycard;
     /** Messages (fork): the empty Archived / Trash card, or null. */
     private View acard;
+    /** Messages (fork): the no-match card while searching, or null. */
+    private View scard;
 
     /** Draws the folder tabs w/ their unread counts. */
     private void tset() {
@@ -2679,7 +2858,10 @@ public final class Main extends Activity implements Chat.Host {
         });
         work.execute(() -> {
             try {
-                if (You.on ? RcsClient.recapOpen(getApplicationContext(), db, t) : RcsClient.recap(getApplicationContext(), db, t)) hd.post(() -> {
+                boolean changed = You.on ? RcsClient.recapOpen(getApplicationContext(), db, t) : RcsClient.recap(getApplicationContext(), db, t);
+                // Messages (fork): redraw RCS / SMS-MMS after the check even when the check found nothing new, since
+                // another lookup (e.g. while picking people for a new group) may have finished after the chat opened
+                if (changed || You.on) hd.post(() -> {
                     if (vw == CHAT && chat != null && tid == t) chat.retx();
                 });
                 if (You.on) RcsClient.p("open: thread " + t + " looks like " + (texting(t) ? "text (SMS/MMS)" : "RCS")
@@ -2697,7 +2879,8 @@ public final class Main extends Activity implements Chat.Host {
     private void newChat() {
         int u = UiHelper.unit(this);
         LinearLayout cl = UiHelper.column(this);
-        cl.addView(UiHelper.bar(this, this::back, "Back", null, fwdText != null || fwdUri != null ? "Send to"
+        boolean adding = addPeopleThread >= 0; // Messages (fork): this is the "Add people" screen of a group
+        cl.addView(UiHelper.bar(this, this::back, "Back", null, adding ? "Add people" : fwdText != null || fwdUri != null ? "Send to"
                 : You.on ? "New conversation" : "New chat"));
         LinearLayout bd = UiHelper.column(this);
         bd.setPadding(0, 0, 0, 16 * u);
@@ -2720,8 +2903,8 @@ public final class Main extends Activity implements Chat.Host {
         LinearLayout pk = UiHelper.column(this);
         side(bd, pk, 8);
         trows(pk);
-        put(bd, sims(NEW, 0, "With", this::newChat), 8, true);
-        UiHelper.Press go = UiHelper.button(this, fwdText != null || fwdUri != null ? "Send" : "Start chat", null, UiHelper.PRIMARY, UiHelper.LINK, this::start);
+        if (!adding) put(bd, sims(NEW, 0, "With", this::newChat), 8, true);
+        UiHelper.Press go = UiHelper.button(this, adding ? "Add" : fwdText != null || fwdUri != null ? "Send" : "Start chat", null, UiHelper.PRIMARY, UiHelper.LINK, this::start);
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(You.on ? -1 : -2, -2);
         gp.topMargin = 16 * u;
         if (!You.on) gp.setMarginStart(16 * u);
@@ -2906,6 +3089,10 @@ public final class Main extends Activity implements Chat.Host {
         ArrayList<String> ns = a4ck(true);
         if (ns == null) return;
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(toField.getWindowToken(), 0);
+        if (addPeopleThread >= 0) {
+            addPickedPeople(addPeopleThread, ns);
+            return;
+        }
         int sub4 = nsub;
         String fwt4 = fwdText, fwu4 = fwdUri;
         if ((fwt4 != null || fwu4 != null) && ns.size() > 1) {
@@ -3018,10 +3205,19 @@ public final class Main extends Activity implements Chat.Host {
                     : Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(q));
             try (Cursor c = getContentResolver().query(cu, new String[]{
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER},
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Phone.TYPE,
+                    ContactsContract.CommonDataKinds.Phone.LABEL},
                     null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " COLLATE LOCALIZED ASC")) {
                 if (c == null) throw new IllegalStateException("The contacts provider returned no cursor.");
-                while (c.moveToNext() && rs.size() < 60) rs.add(new String[]{Cid.nz(c.getString(0)), Cid.nz(c.getString(1))});
+                // Messages (fork): each row also carries the contact id and the number's label (Mobile, Work...),
+                // so a contact with several numbers can show as one row
+                while (c.moveToNext() && rs.size() < 60) {
+                    CharSequence label = ContactsContract.CommonDataKinds.Phone.getTypeLabel(getResources(),
+                            c.isNull(3) ? 0 : c.getInt(3), Cid.nz(c.getString(4)));
+                    rs.add(new String[]{Cid.nz(c.getString(0)), Cid.nz(c.getString(1)), Cid.nz(c.getString(2)), String.valueOf(label)});
+                }
             } catch (RuntimeException ex) {
                 er = ex.toString();
             }
@@ -3055,6 +3251,10 @@ public final class Main extends Activity implements Chat.Host {
                     : "No contact matches \"" + q + "\".", UiHelper.DIM, false));
             return;
         }
+        if (You.on) {
+            contactSuggestions(sg, pk, rs);
+            return;
+        }
         for (String[] r : rs) {
             String nm = r[0].isEmpty() ? r[1] : r[0];
             LinearLayout rw = UiHelper.across(this);
@@ -3078,6 +3278,98 @@ public final class Main extends Activity implements Chat.Host {
             });
             sg.addView(rw);
         }
+    }
+
+    /** Messages (fork): contacts whose numbers are shown in the suggestions (by contact id). */
+    private final HashSet<String> openContacts = new HashSet<>();
+
+    /**
+     * Messages (fork): the suggestions with one row per contact. A contact with two or more numbers shows
+     * "N numbers"; tapping it shows each number (with its label, like Mobile or Work), and tapping a number
+     * picks it.
+     * @param sg   the suggestion column
+     * @param pk   the picked number column
+     * @param rows each {name, number, contact id, number label}
+     */
+    private void contactSuggestions(LinearLayout sg, LinearLayout pk, List<String[]> rows) {
+        int u = UiHelper.unit(this);
+        LinkedHashMap<String, List<String[]>> byContact = new LinkedHashMap<>();
+        for (String[] row : rows) {
+            String key = row[2].isEmpty() ? "n:" + row[1] : row[2];
+            List<String[]> numbers = byContact.computeIfAbsent(key, k -> new ArrayList<>());
+            String digits = PhoneNumberUtils.normalizeNumber(row[1]);
+            boolean repeat = false;
+            for (String[] seen : numbers) {
+                if (PhoneNumberUtils.normalizeNumber(seen[1]).equals(digits)) repeat = true;
+            }
+            if (!repeat) numbers.add(row);
+        }
+        for (Map.Entry<String, List<String[]>> contact : byContact.entrySet()) {
+            List<String[]> numbers = contact.getValue();
+            String[] first = numbers.get(0);
+            String name = first[0].isEmpty() ? first[1] : first[0];
+            boolean several = numbers.size() > 1;
+            boolean open = several && openContacts.contains(contact.getKey());
+            LinearLayout row = UiHelper.across(this);
+            row.setMinimumHeight(56 * u);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(yav(first[1], () -> UiHelper.avatar(this, name, db.colr(first[1], name), 40)));
+            String under = several ? numbers.size() + " numbers" : You.phone(first[1]);
+            LinearLayout words = UiHelper.column(this, UiHelper.line(this, name, UiHelper.TEXT, false),
+                    UiHelper.line(this, under, UiHelper.DIM, false));
+            LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            wordsParams.setMarginStart(12 * u);
+            row.addView(words, wordsParams);
+            if (several) {
+                View arrow = UiHelper.glyphView(this, "chevron-down", UiHelper.DIM, 1);
+                arrow.setRotation(open ? 180f : 0f);
+                row.addView(arrow);
+                row.setContentDescription(name + ", " + numbers.size() + " numbers, " + (open ? "hide" : "show") + " numbers");
+                row.setOnClickListener(v -> {
+                    if (!openContacts.remove(contact.getKey())) openContacts.add(contact.getKey());
+                    contactSuggestions(clear(sg), pk, rows);
+                });
+            } else {
+                row.setContentDescription(name + ", " + first[1]);
+                row.setOnClickListener(v -> pickNumber(pk, first[1]));
+            }
+            sg.addView(row);
+            if (!open) continue;
+            for (String[] number : numbers) {
+                LinearLayout numberRow = UiHelper.across(this);
+                numberRow.setMinimumHeight(48 * u);
+                numberRow.setGravity(Gravity.CENTER_VERTICAL);
+                numberRow.setPadding(52 * u, 0, 0, 0);
+                LinearLayout numberWords = UiHelper.column(this, UiHelper.line(this, You.phone(number[1]), UiHelper.TEXT, false),
+                        UiHelper.line(this, number[3], UiHelper.DIM, false));
+                numberRow.addView(numberWords, new LinearLayout.LayoutParams(0, -2, 1f));
+                numberRow.setContentDescription(name + ", " + number[3] + ", " + number[1]);
+                numberRow.setOnClickListener(v -> pickNumber(pk, number[1]));
+                sg.addView(numberRow);
+            }
+        }
+    }
+
+    /** Messages (fork): empties a column and gives it back. */
+    private static LinearLayout clear(LinearLayout column) {
+        column.removeAllViews();
+        return column;
+    }
+
+    /**
+     * Messages (fork): adds a tapped suggestion number to the picked list.
+     * @param pk     the picked number column
+     * @param number the number as saved in contacts
+     */
+    private void pickNumber(LinearLayout pk, String number) {
+        String n = a4num(number);
+        if (n == null) {
+            terr("Check " + number + ". Enter a phone number, a short code or an e-mail address.");
+            return;
+        }
+        if (!to.contains(n)) to.add(n);
+        toField.setText("");
+        trows(pk);
     }
 
     /**
@@ -3187,7 +3479,7 @@ public final class Main extends Activity implements Chat.Host {
         cl.addView(UiHelper.bar(this, this::back, "Back", null, "Settings"));
         LinearLayout bd = UiHelper.column(this);
         bd.addView(You.lead(srow("Messaging", "SIM cards, RCS, resend as text", () -> sopen("send")), "sim"));
-        bd.addView(You.lead(srow("Chats", "Receipts, typing, folders", () -> sopen("chat")), "chat"));
+        bd.addView(You.lead(srow("Chats", You.on ? "Encryption, receipts, typing, folders" : "Receipts, typing, folders", () -> sopen("chat")), "chat"));
         bd.addView(You.lead(srow("Notifications", "Chat bubbles", () -> sopen("note")), "bell"));
         if (You.on) bd.addView(You.gap(this));
         bd.addView(You.lead(srow("Appearance", You.on ? "Theme, message text size" : "Theme, bubbles, font", () -> sopen("look")), "palette"));
@@ -3279,9 +3571,9 @@ public final class Main extends Activity implements Chat.Host {
                     sp.edit().putBoolean("noe2ee", !v).apply();
                     RcsClient.p("settings: end-to-end encryption " + (v ? "on" : "off"));
                 }));
-                side(bd, UiHelper.text(this, "When off, your RCS messages and files are sent without end-to-end "
-                        + "encryption, even to people whose app supports it. Chats whose Transport you set to Encrypted "
-                        + "RCS in their details stay encrypted. Encrypted messages you receive still open.", UiHelper.DIM, false), 0);
+                side(bd, UiHelper.text(this, "When off, the RCS messages and files you send aren't end-to-end encrypted. "
+                        + "Chats you set to Encrypted RCS stay encrypted, and encrypted messages you get still open.",
+                        UiHelper.DIM, false), 0);
                 bd.addView(UiHelper.switchRow(this, "Send read receipts", Tgm.rcon(this, 2, ""),
                         v -> Tgm.rcst(this, 2, "", v)));
                 bd.addView(UiHelper.switchRow(this, "Send typing indicators", Tgm.typingGlobal(this, true),
@@ -3362,11 +3654,13 @@ public final class Main extends Activity implements Chat.Host {
                 bd.addView(srow("Source code", "github.com/kururin625/RCS-Messages, GPL-3.0-or-later",
                         () -> web("https://github.com/kururin625/RCS-Messages")));
                 boolean adv = sp.getBoolean("adv", false);
+                if (You.on) bd.addView(You.gap(this));
                 bd.addView(UiHelper.switchRow(this, "Show advanced options", adv, v -> {
                     sp.edit().putBoolean("adv", v).apply();
                     settings();
                 }));
-                bd.addView(UiHelper.row(this, "Share RCS log (private info removed)", null, null,
+                if (You.on) bd.addView(You.gap(this));
+                bd.addView(UiHelper.row(this, "Share RCS log", "Private info is removed first", null,
                         () -> startActivityForResult(LogShare.pick(), LOGS)));
                 bd.addView(UiHelper.row(this, "Save a bug report", null, null, () -> {
                     // Messages (fork): say what's in it before saving
@@ -4192,6 +4486,8 @@ public final class Main extends Activity implements Chat.Host {
                 dv.mu = db.cmu(t);
                 dv.md = db.mode(t);
                 dv.fp = db.fp(t);
+                dv.rcsGroup = dv.gp && !RcsClient.gidt(db, t).isEmpty(); // Messages (fork)
+                dv.notInGroup = dv.rcsGroup && GroupChat.notInGroup(db, t);
                 dv.pns = new String[dv.pe.length];
                 dv.pcs = new int[dv.pe.length];
                 for (int k = 0; k < dv.pe.length; k++) {
@@ -4219,7 +4515,7 @@ public final class Main extends Activity implements Chat.Host {
         String ad, nm, perr;
         String[] pe, pns;
         int[] pcs;
-        boolean gp, tys, tyr;
+        boolean gp, tys, tyr, rcsGroup, notInGroup;
         int fc, md, fp;
         long mu;
         Bitmap ph;
@@ -4247,7 +4543,8 @@ public final class Main extends Activity implements Chat.Host {
         tn.setGravity(Gravity.CENTER);
         put(who, tn, 8, false);
         if (!gp && pe.length == 1 && !nm.equals(Contacts.fmt(pe[0]))) put(who, UiHelper.text(this, Contacts.fmt(pe[0]), UiHelper.DIM, false), 4, false);
-        put(who, UiHelper.link(this, "Edit name", () -> rename(t)), 8, false);
+        if (dv.rcsGroup && !dv.notInGroup) put(who, UiHelper.link(this, "Edit group name", () -> editGroupName(t)), 8, false);
+        else put(who, UiHelper.link(this, "Edit name", () -> rename(t)), 8, false);
         bd.addView(who);
         bd.addView(sims(CHAT, t, "Send from", () -> details(t)));
         if (prefs().getBoolean(Tgm.RCPC, false)) {
@@ -4280,6 +4577,9 @@ public final class Main extends Activity implements Chat.Host {
         foot(sec, t);
         bd.addView(sec);
         bd.addView(UiHelper.header(this, pe.length == 1 ? "1 other person" : pe.length + " other people"));
+        // Messages (fork): an RCS group you're in can be managed here (Add people, remove, Leave group)
+        boolean canManageGroup = dv.rcsGroup && !dv.notInGroup && You.on;
+        if (canManageGroup) bd.addView(groupActionRow("person-add", "Add people", false, () -> openAddPeople(t)));
         for (int k = 0; k < pe.length; k++) {
             String p = pe[k], pn = dv.pns[k];
             LinearLayout rw = UiHelper.across(this);
@@ -4287,6 +4587,21 @@ public final class Main extends Activity implements Chat.Host {
             rw.setPadding(16 * u, 0, 16 * u, 0);
             rw.setOnClickListener(x -> person(p));
             rw.setContentDescription(pn + ", open profile");
+            if (canManageGroup) {
+                // Long-press a member (or the accessibility action) to remove them
+                rw.setOnLongClickListener(x -> {
+                    You.popup(x, new String[]{"Remove from group"}, item -> confirmRemovePerson(t, p, pn));
+                    return true;
+                });
+                rw.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                    @Override
+                    public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                        super.onInitializeAccessibilityNodeInfo(host, info);
+                        info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                                android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Remove from group"));
+                    }
+                });
+            }
             int pc = dv.pcs[k];
             rw.addView(yav(p, () -> UiHelper.avatar(this, pn, pc, 40)));
             LinearLayout tx = UiHelper.column(this, UiHelper.line(this, pn, UiHelper.TEXT, false));
@@ -4297,6 +4612,156 @@ public final class Main extends Activity implements Chat.Host {
             rw.addView(tx, lp);
             bd.addView(rw);
         }
+        if (canManageGroup) bd.addView(groupActionRow("leave", "Leave group", true, () -> confirmLeaveGroup(t)));
+        else if (dv.notInGroup) side(bd, UiHelper.text(this, "You're not in this group anymore.", UiHelper.DIM, false), 12);
+    }
+
+    // ---- Messages (fork): group chat management on the Details screen -----------------------------------------
+
+    /**
+     * Builds one group action row ("Add people", "Leave group"), lined up with the member rows.
+     * @param icon      the glyph name
+     * @param label     the words
+     * @param dangerous true for the red "Leave group" row
+     * @param onTap     what a tap does
+     * @return the row
+     */
+    private View groupActionRow(String icon, String label, boolean dangerous, Runnable onTap) {
+        int u = UiHelper.unit(this);
+        LinearLayout row = UiHelper.across(this);
+        row.setMinimumHeight(56 * u);
+        row.setPadding(16 * u, 0, 16 * u, 0);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.FrameLayout iconCircle = new android.widget.FrameLayout(this);
+        iconCircle.setBackground(You.round(this, dangerous ? 0 : You.SEC_C, 20));
+        View glyph = UiHelper.glyphView(this, icon, dangerous ? UiHelper.ERROR : You.ON_SEC_C, 1);
+        iconCircle.addView(glyph, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        row.addView(iconCircle, new LinearLayout.LayoutParams(40 * u, 40 * u));
+        TextView text = UiHelper.line(this, label, dangerous ? UiHelper.ERROR : UiHelper.TEXT, false);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        textParams.setMarginStart(12 * u);
+        row.addView(text, textParams);
+        row.setBackground(You.ripple(null, new android.graphics.drawable.ColorDrawable(0xffffffff)));
+        row.setOnClickListener(v -> onTap.run());
+        row.setContentDescription(label);
+        return row;
+    }
+
+    /** The group chat that the "Add people" screen adds to, or -1 when it's the normal New conversation screen. */
+    private long addPeopleThread = -1;
+
+    /**
+     * Opens "Add people": the New conversation picker, with an Add button that adds to this group.
+     * @param t the thread id
+     */
+    private void openAddPeople(long t) {
+        addPeopleThread = t;
+        to.clear();
+        newChat();
+    }
+
+    /**
+     * Adds the picked people to the group, then goes back to its Details.
+     * @param t       the thread id
+     * @param numbers the picked numbers
+     */
+    private void addPickedPeople(long t, ArrayList<String> numbers) {
+        for (String number : numbers) {
+            if (!number.matches("\\+[1-9][0-9]{6,14}")) {
+                terr("Check " + number + ". Group members need a full phone number with the country code.");
+                return;
+            }
+        }
+        notice(numbers.size() == 1 ? "Adding " + name(numbers.get(0)) + "\u2026" : "Adding " + numbers.size() + " people\u2026");
+        runGroupRequest(t, () -> GroupChat.addPeople(this, db, t, numbers.toArray(new String[0])), "Couldn't add", () -> {
+            addPeopleThread = -1;
+            to.clear();
+            details(t);
+        });
+    }
+
+    /**
+     * Asks, then removes one person from the group.
+     * @param t      the thread id
+     * @param number their number
+     * @param name   their name
+     */
+    private void confirmRemovePerson(long t, String number, String name) {
+        TextView body = UiHelper.text(this, name + " won't get new messages from this group.", UiHelper.TEXT, false);
+        UiHelper.panel(this, "Remove " + name + "?", body, new String[]{"Remove", "Cancel"}, button -> {
+            if (button == 0) {
+                runGroupRequest(t, () -> GroupChat.removePerson(this, db, t, number), "Couldn't remove " + name, () -> {
+                    if (vw == DETAILS && tid == t) details(t);
+                });
+            }
+            return true;
+        });
+    }
+
+    /**
+     * Asks, then leaves the group and opens the chat (which then shows "You're not in this group anymore").
+     * @param t the thread id
+     */
+    private void confirmLeaveGroup(long t) {
+        TextView body = UiHelper.text(this, "You won't get messages from this group anymore.", UiHelper.TEXT, false);
+        UiHelper.panel(this, "Leave group?", body, new String[]{"Leave", "Cancel"}, button -> {
+            if (button == 0) runGroupRequest(t, () -> GroupChat.leave(this, db, t), "Couldn't leave the group", () -> chat(t));
+            return true;
+        });
+    }
+
+    /**
+     * Asks for a new group name and renames the group for everyone.
+     * @param t the thread id
+     */
+    private void editGroupName(long t) {
+        EditText field = UiHelper.field(this, "Group name");
+        field.setSingleLine(true);
+        field.setText(db.gv("nm:" + t));
+        field.setSelection(field.length());
+        TextView hint = UiHelper.text(this, "Everyone in the group sees this name.", UiHelper.DIM, false);
+        hint.setPadding(0, 8 * UiHelper.unit(this), 0, 0);
+        UiHelper.panel(this, "Group name", UiHelper.column(this, field, hint), new String[]{"Save", "Cancel"}, button -> {
+            String name = field.getText().toString().trim();
+            boolean changed = !name.isEmpty() && !name.equals(db.gv("nm:" + t));
+            if (button == 0 && changed) {
+                runGroupRequest(t, () -> GroupChat.rename(this, db, t, name), "Couldn't rename the group", () -> {
+                    if (vw == DETAILS && tid == t) details(t);
+                });
+            }
+            return true;
+        });
+        field.requestFocus();
+    }
+
+    /** A group request that talks to the server and may fail. */
+    private interface GroupRequest {
+        void run() throws IOException;
+    }
+
+    /**
+     * Runs a group request in the background, then shows the error or runs {@code onDone}.
+     * @param t          the thread id
+     * @param request    the request
+     * @param failPrefix the words before the error, e.g. "Couldn't leave the group"
+     * @param onDone     what to do after it worked (on the main thread)
+     */
+    private void runGroupRequest(long t, GroupRequest request, String failPrefix, Runnable onDone) {
+        work.execute(() -> {
+            String error = null;
+            try {
+                request.run();
+            } catch (IOException ex) {
+                error = ex.getMessage();
+                RcsClient.err("group request for thread " + t + " failed", ex);
+            }
+            String shownError = error;
+            hd.post(() -> {
+                if (isDestroyed()) return;
+                if (shownError != null) notice(failPrefix + ": " + shownError);
+                else onDone.run();
+            });
+        });
     }
 
     /**
@@ -4489,7 +4954,45 @@ public final class Main extends Activity implements Chat.Host {
      */
     @Override
     public boolean texting(long t) {
-        String h = RcsClient.hint(this, db, t);
+        return texting(t, RcsClient.hint(this, db, t));
+    }
+
+    /** Messages (fork): chat list route marks: none (texting / unknown), RCS, or end-to-end encrypted RCS. */
+    static final int ROUTE_TEXT = 0, ROUTE_RCS = 1, ROUTE_ENCRYPTED = 2;
+
+    /** Messages (fork): route of each chat in the list, by thread id: {last message time, route, worked out at}. */
+    private final java.util.concurrent.ConcurrentHashMap<Long, long[]> routes = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Messages (fork): works out how a chat in the list sends, for its avatar badge. Reuses the last answer while
+     * the chat has no new message and the answer is under a minute old. Worker thread.
+     * @param t  the thread id
+     * @param ts the chat's last message time
+     * @return {@link #ROUTE_TEXT}, {@link #ROUTE_RCS} or {@link #ROUTE_ENCRYPTED}
+     */
+    private int routeOf(long t, long ts) {
+        long now = System.currentTimeMillis();
+        long[] known = routes.get(t);
+        if (known != null && known[0] == ts && now - known[2] < 60_000L) return (int) known[1];
+        int route;
+        try {
+            String h = RcsClient.hint(this, db, t);
+            boolean encrypted = h.startsWith("MLS encrypted RCS") || h.startsWith("Waiting for encrypted file");
+            route = encrypted ? ROUTE_ENCRYPTED : texting(t, h) ? ROUTE_TEXT : ROUTE_RCS;
+        } catch (RuntimeException ex) {
+            route = ROUTE_TEXT;
+        }
+        routes.put(t, new long[]{ts, route, now});
+        return route;
+    }
+
+    /**
+     * Tells if a thread sends as SMS or MMS, from its route hint.
+     * @param t the thread id
+     * @param h the route hint from {@link RcsClient#hint}
+     * @return true for SMS or MMS
+     */
+    private boolean texting(long t, String h) {
         if (You.on) {
             // Messages (fork): "Text message" until RCS is confirmed (looked-up caps, a live MLS link, an RCS
             // group); unknown caps and "waiting" states count as texting

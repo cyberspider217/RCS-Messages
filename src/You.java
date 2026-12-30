@@ -450,6 +450,24 @@ final class You {
                 p.glyphColors(fg);
             }
         }
+        // Messages (fork): Material's two-line snackbar. When the text and the buttons don't fit on one line,
+        // the text goes on top and the buttons line up at the end of a second row.
+        nb.post(() -> {
+            if (tx.getLineCount() <= 1 || nb.getOrientation() == android.widget.LinearLayout.VERTICAL) return;
+            java.util.List<android.view.View> buttons = new java.util.ArrayList<>();
+            for (int k = 0; k < nb.getChildCount(); k++) if (nb.getChildAt(k) != tx) buttons.add(nb.getChildAt(k));
+            if (buttons.isEmpty()) return;
+            android.widget.LinearLayout buttonRow = new android.widget.LinearLayout(cx);
+            buttonRow.setGravity(android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL);
+            for (android.view.View button : buttons) {
+                nb.removeView(button);
+                buttonRow.addView(button);
+            }
+            nb.setOrientation(android.widget.LinearLayout.VERTICAL);
+            nb.setPadding(dp(cx, 16), dp(cx, 6), dp(cx, 8), dp(cx, 4));
+            tx.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, -2));
+            nb.addView(buttonRow, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        });
     }
 
     static int dp(Context cx, float v) {
@@ -675,6 +693,20 @@ final class You {
         ed.setMinHeight(dp(cx, 48));
     }
 
+    /**
+     * Messages (fork): text boxes inside a dialog get the brighter surface colour. The normal box colour is the
+     * dialog's own colour, so a box there couldn't be seen.
+     * @param view the dialog body (searched through)
+     */
+    static void dialogFields(android.view.View view) {
+        if (view instanceof android.widget.EditText) {
+            view.setBackground(round(view.getContext(), SURF_TOP, 24));
+        } else if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) dialogFields(group.getChildAt(i));
+        }
+    }
+
     /** Material 3 menu surface. */
     static void menu(android.widget.LinearLayout mn) {
         Context cx = mn.getContext();
@@ -790,6 +822,27 @@ final class You {
         title.setTypeface(UiHelper.font(false));
         UiHelper.size(title, 22);
         title.setPadding(0, 0, 0, dp(cx, 16));
+    }
+
+    /**
+     * Material 3 dialog button row: 24dp above the buttons, 8dp between them, and each text button a 40dp-tall
+     * pill with 12dp side padding so the tap targets and ripples don't touch.
+     * @param buttonRow the button row of a dialog
+     */
+    static void dialogButtons(android.widget.LinearLayout buttonRow) {
+        Context cx = buttonRow.getContext();
+        buttonRow.setPadding(0, dp(cx, 24), 0, 0);
+        for (int i = 0; i < buttonRow.getChildCount(); i++) {
+            android.view.View button = buttonRow.getChildAt(i);
+            button.setMinimumHeight(dp(cx, 40));
+            button.setPadding(dp(cx, 12), button.getPaddingTop(), dp(cx, 12), button.getPaddingBottom());
+            if (button instanceof android.widget.TextView) {
+                ((android.widget.TextView) button).setGravity(android.view.Gravity.CENTER);
+            }
+            android.widget.LinearLayout.LayoutParams params = new android.widget.LinearLayout.LayoutParams(-2, -2);
+            if (i > 0) params.setMarginStart(dp(cx, 8));
+            button.setLayoutParams(params);
+        }
     }
 
     /** Material 3 filter chip look for a folder tab. */
@@ -928,6 +981,134 @@ final class You {
         tv.setTextColor(UiHelper.DIM);
     }
 
+    // ---------------------------------------------------------------- chat media
+
+    /** Corner radius of a picture / video in a chat, in dp. */
+    static final int MEDIA_R = 20;
+
+    /**
+     * A picture / video thumbnail like Google Messages: full resolution, rounded, cropped to sane proportions
+     * inside maxW x maxH dp; a video gets a round play button and its length.
+     * @param cx    any context
+     * @param img   the picture, or null
+     * @param an    an animated picture, or null
+     * @param still the video frame, or null
+     * @param len   the video length in ms, or below zero when unknown
+     * @param maxW  the widest, in dp
+     * @param maxH  the tallest, in dp
+     * @return the view, or null when the attachment is no picture / video
+     */
+    static android.view.View media(Context cx, android.graphics.Bitmap img, android.graphics.drawable.Drawable an,
+            android.graphics.Bitmap still, long len, int maxW, int maxH) {
+        android.graphics.Bitmap bm = img != null ? img : still;
+        int sw, sh;
+        if (bm != null) {
+            sw = bm.getWidth();
+            sh = bm.getHeight();
+        } else if (an != null) {
+            sw = an.getIntrinsicWidth();
+            sh = an.getIntrinsicHeight();
+        } else {
+            return null;
+        }
+        if (sw <= 0 || sh <= 0) return null;
+        int mw = dp(cx, maxW), mh = dp(cx, maxH), minW = Math.min(dp(cx, 120), mw), minH = Math.min(dp(cx, 96), mh);
+        float k = Math.min((float) mw / sw, (float) mh / sh);
+        int w = Math.round(sw * k), h = Math.round(sh * k);
+        if (w < minW) w = minW; // very tall: crop the sides
+        if (h < minH) h = minH; // very wide: crop top and bottom
+        android.widget.FrameLayout fr = new android.widget.FrameLayout(cx);
+        android.widget.ImageView iv = new android.widget.ImageView(cx);
+        iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        if (bm != null) iv.setImageBitmap(bm);
+        else {
+            iv.setImageDrawable(an);
+            if (an instanceof android.graphics.drawable.AnimatedImageDrawable) {
+                ((android.graphics.drawable.AnimatedImageDrawable) an).setFilterBitmap(true);
+                ((android.graphics.drawable.AnimatedImageDrawable) an).start();
+            }
+        }
+        iv.setBackgroundColor(SURF_HIGH);
+        iv.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        fr.addView(iv, new android.widget.FrameLayout.LayoutParams(w, h));
+        float r = dp(cx, MEDIA_R);
+        fr.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(android.view.View v, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), r);
+            }
+        });
+        fr.setClipToOutline(true);
+        // a faint hairline so a white picture keeps its edge on a light chat
+        android.graphics.drawable.GradientDrawable hl = new android.graphics.drawable.GradientDrawable();
+        hl.setCornerRadius(r);
+        hl.setStroke(Math.max(1, dp(cx, 1)), dark ? 0x1fffffff : 0x1f000000);
+        fr.setForeground(hl);
+        if (still != null) {
+            android.view.View pb = new android.view.View(cx) {
+                private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+                private final android.graphics.Path tri = new android.graphics.Path();
+
+                @Override
+                protected void onDraw(Canvas c) {
+                    float cw = getWidth(), ch = getHeight(), rr = Math.min(cw, ch) / 2f;
+                    pt.setColor(0x80000000);
+                    c.drawCircle(cw / 2f, ch / 2f, rr, pt);
+                    float s = rr * 0.42f;
+                    tri.reset();
+                    tri.moveTo(cw / 2f - s * 0.55f, ch / 2f - s);
+                    tri.lineTo(cw / 2f + s * 0.95f, ch / 2f);
+                    tri.lineTo(cw / 2f - s * 0.55f, ch / 2f + s);
+                    tri.close();
+                    pt.setColor(0xffffffff);
+                    c.drawPath(tri, pt);
+                }
+            };
+            pb.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            fr.addView(pb, new android.widget.FrameLayout.LayoutParams(dp(cx, 56), dp(cx, 56), android.view.Gravity.CENTER));
+            if (len >= 0) {
+                long s = (len + 500) / 1000;
+                android.widget.TextView du = new android.widget.TextView(cx);
+                du.setText(s / 60 + ":" + (s % 60 < 10 ? "0" : "") + s % 60);
+                du.setTextColor(0xffffffff);
+                size(du, 12);
+                du.setTypeface(medium());
+                du.setFontFeatureSettings("tnum");
+                du.setBackground(round(cx, 0x8c000000, 10));
+                du.setPadding(dp(cx, 8), dp(cx, 2), dp(cx, 8), dp(cx, 2));
+                android.widget.FrameLayout.LayoutParams dl = new android.widget.FrameLayout.LayoutParams(-2, -2,
+                        android.view.Gravity.BOTTOM | android.view.Gravity.START);
+                dl.setMargins(dp(cx, 10), 0, 0, dp(cx, 10));
+                fr.addView(du, dl);
+            }
+        }
+        fr.setLayoutParams(new android.widget.FrameLayout.LayoutParams(w, h));
+        return fr;
+    }
+
+    /**
+     * The round close button on the corner of a draft attachment thumbnail.
+     * @param cx   any context
+     * @param shut the close action
+     * @return the button, w/ a 4dp inset from the corner
+     */
+    static android.view.View thumbClose(Context cx, Runnable shut) {
+        UiHelper.Press b = UiHelper.iconButton(cx, "close", "Remove attachment", 0, UiHelper.TEXT, shut);
+        b.setBackground(ripple(oval(SURF_TOP), oval(0xffffffff)));
+        b.setMinWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(0);
+        int s = dp(cx, 28);
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(s, s,
+                android.view.Gravity.TOP | android.view.Gravity.END);
+        lp.setMargins(0, dp(cx, 4), dp(cx, 4), 0);
+        b.setLayoutParams(lp);
+        b.setPadding(dp(cx, 4), dp(cx, 4), dp(cx, 4), dp(cx, 4));
+        b.setElevation(dp(cx, 2));
+        return b;
+    }
+
     /** Reaction chip that sits on the bubble's lower corner. */
     static void reaction(android.widget.TextView tv) {
         if (!on) return;
@@ -937,6 +1118,32 @@ final class You {
         tv.setBackground(g);
         size(tv, 13);
         tv.setPadding(dp(cx, 7), dp(cx, 2), dp(cx, 7), dp(cx, 2));
+    }
+
+    /**
+     * Reaction chip, final look: a 28dp circle for one emoji (a pill w/ more emoji or a count), ringed in the
+     * chat background so it reads as cut out of the bubble's corner. On their bubbles it takes the tonal
+     * secondary color, on mine the highest surface, so it never melts into the bubble under it.
+     * @param tv   the chip
+     * @param mine true on my own bubble
+     */
+    static void reaction(android.widget.TextView tv, boolean mine) {
+        if (!on) return;
+        Context cx = tv.getContext();
+        int h = dp(cx, 28);
+        android.graphics.drawable.GradientDrawable g = round(cx, mine ? SURF_TOP : SEC_C, 14);
+        g.setStroke(dp(cx, 2), SURF);
+        tv.setBackground(g);
+        size(tv, 14);
+        tv.setIncludeFontPadding(false);
+        tv.setGravity(android.view.Gravity.CENTER);
+        tv.setTextColor(mine ? UiHelper.TEXT : ON_SEC_C);
+        tv.setMinHeight(h);
+        tv.setMinWidth(h);
+        tv.setMinimumHeight(h);
+        tv.setMinimumWidth(h);
+        tv.setPadding(dp(cx, 6), 0, dp(cx, 6), 0);
+        if (tv.getText().length() > 2) tv.setLetterSpacing(0.08f); // a little air between several emoji
     }
 
     /** The compose field: a 56dp pill w/ room for the 48dp icons inside. */
@@ -1306,6 +1513,79 @@ final class You {
         bx.setBackground(round(cx, SURF_HIGH, 20));
         bx.addView(v, new android.widget.FrameLayout.LayoutParams(dp(cx, 52), dp(cx, 36)));
         return bx;
+    }
+
+    /**
+     * Messages (fork): the small moving dots in front of "typing" in the chat list.
+     * @param cx any context
+     * @return the dots, 20 x 12 dp
+     */
+    static android.view.View typingMark(Context cx) {
+        android.view.View v = new android.view.View(cx) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(Canvas c) {
+                float r = dp(getContext(), 2.2f), gap = dp(getContext(), 6.5f), rise = dp(getContext(), 2);
+                float x0 = getWidth() / 2f - gap, y = getHeight() / 2f;
+                long t = android.os.SystemClock.uptimeMillis();
+                for (int k = 0; k < 3; k++) {
+                    double phase = ((t % 900) / 900.0 - k * .18) * 2 * Math.PI;
+                    float wave = (float) Math.max(0, Math.sin(phase));
+                    paint.setColor(UiHelper.PRIMARY);
+                    paint.setAlpha(Math.round(255 * (.45f + .55f * wave)));
+                    c.drawCircle(x0 + k * gap, y - rise * wave, r, paint);
+                }
+                if (isShown()) postInvalidateOnAnimation();
+            }
+        };
+        v.setLayoutParams(new android.view.ViewGroup.LayoutParams(dp(cx, 20), dp(cx, 12)));
+        v.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return v;
+    }
+
+    /**
+     * Messages (fork): the RCS mark on a chat list avatar: the "speaking corner" badge on the bottom right, a
+     * rounded badge whose bottom-left corner points back at the avatar, with two short lines in it, ringed in
+     * the list colour.
+     * @param cx     any context
+     * @param avatar the avatar view (it keeps its size)
+     * @return the avatar with the badge
+     */
+    static android.view.View rcsBadge(Context cx, android.view.View avatar) {
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(cx) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final android.graphics.Path path = new android.graphics.Path();
+
+            @Override
+            protected void dispatchDraw(Canvas c) {
+                super.dispatchDraw(c);
+                android.view.View child = getChildAt(0);
+                if (child == null) return;
+                float size = dp(getContext(), 16), ring = dp(getContext(), 2);
+                float x = child.getRight() - size / 2, y = child.getBottom() - size / 2;
+                speakingCorner(c, x, y, size / 2 + ring, SURF);
+                speakingCorner(c, x, y, size / 2, UiHelper.PRIMARY);
+                paint.setColor(ON_PRI);
+                float line = dp(getContext(), 1.4f);
+                c.drawRoundRect(x - size * .2f, y - size * .08f - line / 2, x + size * .2f, y - size * .08f + line / 2, line, line, paint);
+                c.drawRoundRect(x - size * .2f, y + size * .1f - line / 2, x + size * .06f, y + size * .1f + line / 2, line, line, paint);
+            }
+
+            /** The rounded badge with a square bottom-left corner, centred on (x, y), half size h. */
+            private void speakingCorner(Canvas c, float x, float y, float h, int color) {
+                path.reset();
+                path.moveTo(x - h, y + h);
+                path.lineTo(x - h, y);
+                path.arcTo(x - h, y - h, x + h, y + h, 180, 270, false);
+                path.close();
+                paint.setColor(color);
+                c.drawPath(path, paint);
+            }
+        };
+        // the avatar fills the slot the list gives it, and the badge sits inside the avatar's square
+        frame.addView(avatar, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        return frame;
     }
 
     /** The long-press reaction bar: a raised pill like in the video. */
@@ -1871,6 +2151,7 @@ final class You {
         android.widget.LinearLayout rw = UiHelper.across(cx);
         rw.setGravity(android.view.Gravity.CENTER_VERTICAL);
         rw.setBackground(round(cx, SURF_HIGH, 16));
+        rw.setTag(CARD_TAG, Boolean.TRUE); // on a settings page the card color and group corners replace this
         rw.setPadding(dp(cx, 16), dp(cx, 14), dp(cx, 16), dp(cx, 14));
         android.view.View ic = UiHelper.glyphView(cx, g, c, 1);
         android.widget.LinearLayout.LayoutParams ip = new android.widget.LinearLayout.LayoutParams(dp(cx, 24), dp(cx, 24));
@@ -1925,6 +2206,15 @@ final class You {
         cd.setLayoutParams(lp);
         cd.setVisibility(android.view.View.GONE);
         return cd;
+    }
+
+    /**
+     * Changes the text of a card from {@link #empty(Context, String, Runnable)}.
+     * @param card the card
+     * @param s    the new text
+     */
+    static void emptyText(android.view.View card, CharSequence s) {
+        ((android.widget.TextView) ((android.view.ViewGroup) card).getChildAt(0)).setText(s);
     }
 
     /** A picked chat row in selection mode: a secondaryContainer pill. */

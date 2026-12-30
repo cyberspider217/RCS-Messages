@@ -684,6 +684,9 @@ final class UiHelper {
             put("clock", 0x3c, 0x42, 0x91, 0x91, 0x9d, 0x81, 0x42, 0x3c);
             put("contact", 0x7e, 0x66, 0x66, 0x7e, 0x42, 0x42, 0x7e, 0x7e);
             put("lock", 0x00, 0x3c, 0x24, 0x7e, 0x7e, 0x7e, 0x7e, 0x00);
+            // Messages (fork): pixel versions of the group action icons ("add person", "leave")
+            put("person-add", 0x00, 0x30, 0x32, 0x37, 0x02, 0x78, 0x78, 0x00);
+            put("leave", 0x00, 0x70, 0x44, 0x5e, 0x44, 0x40, 0x70, 0x00);
             put("reply", 0x00, 0x10, 0x20, 0x7c, 0x22, 0x12, 0x02, 0x00);
             put("call", 0xe0, 0xe0, 0xc0, 0xc0, 0x60, 0x33, 0x1f, 0x0f);
             put("mic", 0x18, 0x18, 0x18, 0x5a, 0x42, 0x3c, 0x18, 0x3c);
@@ -745,6 +748,9 @@ final class UiHelper {
             vec("contact", "s U 2 5 20 14 2 ; s O 8.5 11 2.6 ; s M 4.5 16.5 Q 8.5 12.8 12.5 16.5 "
                     + "; s M 15 10 L 19 10 ; s M 15 14 L 19 14");
             vec("lock", "s U 5 11 14 9 2 ; s M 8.5 11 L 8.5 8 Q 12 3.5 15.5 8 L 15.5 11");
+            // Messages (fork): group actions
+            vec("person-add", "s O 9.5 8 3.6 ; s M 3 20 Q 9.5 12.5 16 20 ; s M 19 7 L 19 13 ; s M 16 10 L 22 10");
+            vec("leave", "s M 13 4 L 6 4 L 6 20 L 13 20 ; s M 10.5 12 L 20.5 12 ; s M 16.5 8 L 20.5 12 L 16.5 16");
             vec("reply", "s M 10 6.5 L 4 12 L 10 17.5 ; s M 4 12 L 15 12 Q 20 12 20 18.5");
             vec("call", "f M 5.5 3.5 Q 5.5 2.8 6.3 2.8 L 9 2.8 Q 9.8 2.8 10.1 3.5 L 11.8 7.6 "
                     + "Q 12.1 8.4 11.4 8.9 L 9.4 10.3 Q 11.3 14.6 15 16.7 L 16.4 14.8 Q 17 14 17.8 14.4 "
@@ -951,6 +957,11 @@ final class UiHelper {
             this.nm = name;
             this.color = color;
             pt.setAntiAlias(false);
+        }
+
+        /** Messages (fork): tells if this is the plain row chevron. */
+        boolean chevron() {
+            return "chevron".equals(nm);
         }
 
         /**
@@ -1548,6 +1559,7 @@ final class UiHelper {
 
     static LinearLayout row(Context cx, String title, String value, View end, Runnable go) {
         int u = unit(cx);
+        if (You.on && end != null && end.getTag(GTAG) instanceof Glyph && ((Glyph) end.getTag(GTAG)).chevron()) return row(cx, title, value, null, go); // Messages (fork): no chevrons, like the main settings page
         LinearLayout rw = across(cx);
         rw.setMinimumHeight((You.on ? 56 : 44) * u);
         rw.setPadding((You.on ? 20 : 16) * u, 0, (You.on ? 16 : 12) * u, 0);
@@ -2364,6 +2376,7 @@ final class UiHelper {
         tt.setPadding(0, 0, 0, 8 * u);
         if (You.on) You.panel(bx, tt);
         bx.addView(tt);
+        if (You.on) You.dialogFields(body); // Messages (fork): visible text boxes in dialogs
         bx.addView(body);
         LinearLayout acts = across(cx);
         acts.setGravity(Gravity.END);
@@ -2373,7 +2386,10 @@ final class UiHelper {
                 if (done.test(ix)) d.dismiss();
             }));
         }
-        if (ops.length > 0) bx.addView(acts, new LinearLayout.LayoutParams(-1, -2));
+        if (ops.length > 0) {
+            if (You.on) You.dialogButtons(acts); // Messages (fork): Material 3 spacing for the dialog buttons
+            bx.addView(acts, new LinearLayout.LayoutParams(-1, -2));
+        }
         d.setContentView(scroll(cx, bx));
         Window w = d.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

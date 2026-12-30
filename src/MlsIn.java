@@ -960,4 +960,89 @@ final class MlsIn {
     private static byte[] utf8(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }
+
+    /**
+     * Messages (fork): sends the MLS-signed delivered receipt for an encrypted file, like {@link #dlv} does for an
+     * encrypted text. The group comes from the {@code <mls-file>} MLSMessage.
+     * @param cx   app context
+     * @param g4   the Tachyon client of the line
+     * @param tk   the verified auth token
+     * @param addr the sender in E.164
+     * @param msid the id of the file message
+     * @param msg  the {@code <mls-file>} MLSMessage bytes
+     * @param era  the Era-ID header value
+     */
+    static void fileDlv(Context cx, Tgm g4, byte[] tk, String addr, String msid, byte[] msg, String era) {
+        if (!Tgm.rcon(cx, Db.RDLV, addr)) {
+            RcsClient.p("receipt: delivered is off for " + addr);
+            return;
+        }
+        try {
+            synchronized (lk(g4.msis())) {
+                Lin lctx = open(cx, g4.msis());
+                String rid = RcsMls.mxid(UUID.randomUUID());
+                long erid = Long.parseLong(era == null ? "" : era.trim());
+                Mls.Rd rdr = new Mls.Rd(msg);
+                rdr.u16();
+                rdr.u16();
+                byte[] gpid = rdr.v();
+                byte[][] outs = MlsNative.exe(MlsNative.SGN, comn(lctx, lctx.stor.load(lctx.line, CHAT).state(), gpid,
+                        new byte[]{(byte) 0xF0, 2}, new byte[0], RcsMls.encodeDlv(rid, erid, msid, 1, 0)));
+                if (outs.length != 4) throw new IOException("MLS sign has an invalid output");
+                Http.Rsp rsp = g4.mrcpt(addr, rid, msid, outs[1], outs[3], erid, false, tk);
+                RcsClient.p("receipt: signed delivered " + rid + " for encrypted file " + msid + " grpc-status " + Tgm.gst(rsp));
+            }
+        } catch (IOException | GeneralSecurityException | RuntimeException ex) {
+            RcsClient.err("error sending signed delivered receipt for encrypted file " + msid + ": ", ex);
+        }
+    }
+
+    /**
+     * Messages (fork): opens the {@code <mls-file>} MLS message of an encrypted file transfer w/ the chat's MLS
+     * state, the same checks as an incoming text (epoch authenticator, sender certificate, Era-ID). The opened
+     * payload holds the file keys; it's kept under kv fk:&lt;id&gt; so a redelivery (e.g. after a failed download)
+     * can still open the file, because an MLS message opens only once.
+     * @param cx   app context
+     * @param db   app database
+     * @param msis our line
+     * @param inid the inbox id
+     * @param addr the sender in E.164
+     * @param msg  the MLSMessage bytes
+     * @param era  the Era-ID header value
+     * @param auth the Epoch-Authenticator header value (base64)
+     * @return the decrypted SecretPayload bytes
+     * @throws IOException when a check fails / the message was opened before w/o a kept key
+     * @throws GeneralSecurityException when the store / a certificate fails
+     */
+    static byte[] fileInfo(Context cx, Db db, String msis, String inid, String addr, byte[] msg, String era, String auth)
+            throws IOException, GeneralSecurityException {
+        String kept = db.gv("fk:" + inid);
+        if (!kept.isEmpty()) return java.util.Base64.getDecoder().decode(kept);
+        if (era == null || auth == null) throw new IOException("the encrypted file has no " + (era == null ? "Era-ID" : "Epoch-Authenticator") + " header");
+        synchronized (lk(msis)) {
+            Lin lctx = open(cx, msis);
+            Dbs sink = new Dbs(cx, db, -1);
+            String rpid = "c:f:" + inid;
+            flush(lctx, sink);
+            if (!sink.gv(kvid("mx:", lctx, rpid)).isEmpty()) throw new IOException("the key message of " + inid + " was opened before and its key is gone");
+            long erid;
+            try {
+                erid = Long.parseLong(era.trim());
+            } catch (NumberFormatException ex) {
+                throw new IOException("the encrypted file has an invalid Era-ID", ex);
+            }
+            byte[] eauth = java.util.Base64.getDecoder().decode(auth.trim());
+            MlsChatStore.Snapshot snap = lctx.stor.load(lctx.line, CHAT);
+            byte[][] outs = MlsNative.exe(MlsNative.RCV, comn(lctx, snap.state(), new byte[0], msg));
+            if (outs.length != 12 || !"application".equals(new String(outs[1], StandardCharsets.US_ASCII)))
+                throw new IOException("the file key message is not an MLS application message");
+            if (!Arrays.equals(outs[8], eauth)) throw new IOException("the file key message's epoch authenticator differs from the header");
+            if (!tels(cert(outs[5]), addr)) throw new IOException("the file key message's sender certificate does not name tel:" + addr);
+            if (gera(lctx, outs[0], outs[11]) != erid) throw new IOException("the file key message's Era-ID differs from the header");
+            lctx.stor.receive(lctx.line, CHAT, snap.revision(), outs[0], utf8(rpid), new byte[0], "");
+            flush(lctx, sink);
+            db.sv("fk:" + inid, java.util.Base64.getEncoder().encodeToString(outs[2]));
+            return outs[2];
+        }
+    }
 }

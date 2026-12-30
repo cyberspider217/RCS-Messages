@@ -1265,6 +1265,7 @@ public class RcsClient {
         if (t4[0].contains("rcs.mls")) p("caps: peer tag " + t4[0] + "=" + t4[1]);
         int o4 = t4[0].equals(Tgm.MTAG[1][0]) && t4[1].matches("[+-]?[0-9]+") && new java.math.BigInteger(t4[1]).equals(new java.math.BigInteger(Tgm.MTAG[1][1])) ? 4
                 : t4[0].equals(Tgm.MTAG[2][0]) && Boolean.parseBoolean(t4[1]) ? 8 : 0;
+        if (t4[0].equals("+g.gsma.rcs.mls.mls-version") && t4[1].equalsIgnoreCase("v1")) o4 |= GSMA; // Messages (fork)
         if (t4[0].equals("+g.3gpp.iari-ref") && (t4[1].contains("iari.rcse.im") || t4[1].contains("iari.rcs.fthttp"))) o4 |= 1;
         return o4;
     }
@@ -1791,6 +1792,8 @@ public class RcsClient {
             String key = wi.isEmpty() ? "" : db.gv("x:" + wi);
             if (!key.isEmpty() && !db.gv(key).isEmpty()) return RcsAuto.dupe(cx,db,th,key,wi);
             if (!key.isEmpty()) p("send: wire id " + wi + " names row " + key + ", which is gone, sending a new row");
+            // Messages (fork): a group this phone left / was removed from takes no more messages
+            if (GroupChat.notInGroup(db, th)) return "You're not in this group anymore.";
             return asend(cx,db,th,tx,ur,rq,wi);
         }
     }
@@ -1839,16 +1842,35 @@ public class RcsClient {
                 mg = "";
             }
             if (ne) p("send: thread " + th + ", end-to-end encryption is off in settings, no MLS");
+            // Messages (fork): a 1:1 chat set to Encrypted RCS whose encryption ended (end_mls) restarts it (a new era
+            // of the encrypted chat) when we send. Only these chats restart; if it can't, the user is asked (CANT_ENCRYPT).
+            boolean restartingEncryption = false;
+            boolean setToEncrypted = md == Db.E2EE && !many && pe.length == 1;
+            if (end && setToEncrypted) {
+                String to = RcsAuto.nums(cx,ln,pe)[0];
+                db.del("mg:" + ln.msis + ":" + to);
+                p("send: thread " + th + " is set to Encrypted RCS, restarts encryption after end_mls: a new era of the chat");
+                end = false;
+                restartingEncryption = true;
+            }
             int cp = -1;
             String gt = null;
             String[] gm = null;
-            if (!ne && !end && mg.isEmpty() && mgok(md,fp,tk) && !many && ur == null && !sj && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
+            boolean gs = false;
+            if (!ne && !end && mg.isEmpty() && mgok(md,fp,tk) && !many && (ur == null || setToEncrypted) && !sj && pe.length == 1 && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
                 String to = RcsAuto.nums(cx,ln,pe)[0];
                 cp = RcsAuto.capc(db,ln.msis,new String[]{to},tk);
-                p("send: thread " + th + " peer caps " + cp + " (1 RCS, 4 MLS launch " + Tgm.MTAG[1][1] + ", 8 MLS groups), MLS start needs 1+4");
+                p("send: thread " + th + " peer caps " + cp + " (1 RCS, 4 MLS launch " + Tgm.MTAG[1][1] + ", 8 MLS groups, 16 GSMA MLS v1), MLS start needs 1+4");
                 if ((cp & 5) == 5) {
                     gt = to;
                     gm = new String[]{to};
+                } else if ((cp & (1 | 4 | GSMA)) == (1 | GSMA) && (setToEncrypted || gsmaTry(cx,db,to))) {
+                    // Messages (fork): the peer only advertises the GSMA standard (mls-version v1), e.g. an iPhone;
+                    // a failed setup goes as plain RCS like before
+                    p("send: thread " + th + " peer has only the GSMA MLS tags (caps " + cp + "), setting up encryption");
+                    gt = to;
+                    gm = new String[]{to};
+                    gs = true;
                 }
             }
             if (!ne && !end && mg.isEmpty() && mgok(md,fp,tk) && many && ur == null && !sj && !sp.getString(Tgm.ck("mls_chain",ln.msis,Tgm.APP),"").isEmpty()) {
@@ -1865,7 +1887,13 @@ public class RcsClient {
             if (gt != null) {
                 try {
                     mg = Mtg.grp(cx,db,kds(sp,ln.msis),tk,ln.msis,gt,gm);
+                    if (gs) p("send: thread " + th + " encryption w/ the standard-only peer is set up, group " + mg);
                 } catch (IOException | java.security.GeneralSecurityException | IllegalStateException ex) {
+                    if (gs || restartingEncryption || setToEncrypted) {
+                        p("send: thread " + th + " encryption setup " + (restartingEncryption ? "(restart after end_mls)" : gs ? "w/ the standard-only peer" : "(chat set to Encrypted RCS)") + " failed" + (setToEncrypted ? "" : ", sending plain RCS") + ": " + ex);
+                        if (gs && !setToEncrypted) db.sv("gsno:" + Db.ckey(gt), Long.toString(System.currentTimeMillis()));
+                        mg = "";
+                    } else {
                     RcsAuto.Way wy = RcsAuto.pick(md,fp,seen,live,true,many,false,cp);
                     if (wy == RcsAuto.Way.WAIT || wy == RcsAuto.Way.MLS) throw ex;
                     long un = pl(db.gv("mp:" + th), 0L);
@@ -1874,12 +1902,28 @@ public class RcsClient {
                         return MWRN + Tgm.fe(cx, String.valueOf(ex.getMessage()));
                     }
                     p("send: thread " + th + " goes w/o MLS until " + java.time.Instant.ofEpochMilli(un) + " after an MLS setup error: " + ex);
+                    }
                 }
             }
-            // Messages (fork): an encrypted 1:1 chat can't carry files yet (the MLS code only sends text), so
-            // a picture/file asks first and, only after "Send unencrypted" for this one message, goes as
-            // plain RCS. Texts in the chat stay encrypted; nothing is downgraded w/o the user's tap.
+            // Messages (fork): a 1:1 chat set to Encrypted RCS that still has no encryption (the restart / setup
+            // didn't work, or the peer shows no encryption support) asks before it switches to unencrypted RCS
+            if (setToEncrypted && mg.isEmpty() && !live && tk != null) {
+                p("send: thread " + th + " is set to Encrypted RCS but can't be encrypted now, asking to switch to unencrypted RCS");
+                return CANT_ENCRYPT;
+            }
+            // Messages (fork): an encrypted group chat can't carry files yet, so a picture/file there asks first and,
+            // only after "Send unencrypted" for this one message, goes as plain RCS. Nothing is downgraded w/o the
+            // user's tap.
             boolean enc = !mg.isEmpty() || live && (md == Db.AUTO || md == Db.E2EE) && fp != Db.PETF;
+            // Messages (fork): a 1:1 MLS chat sends pictures and files end-to-end encrypted, like Google
+            // Messages / iPhones (FT-HTTP w/ <mls-file>); groups keep the old behavior
+            if (ur != null && !mg.isEmpty() && !many && pe.length == 1 && tk != null && !sj && !ne) {
+                p("send: thread " + th + " sends the file end-to-end encrypted");
+                String to = RcsAuto.nums(cx,ln,pe)[0];
+                long row = db.loc(th) ? db.proxy(th,pe[0]) : th;
+                db.ssb(row,ln.sid);
+                return RcsAuto.fsend(cx,db,th,row,ln,to,mg,tx,ur,tk,rq,wi);
+            }
             if (ur != null && enc) {
                 boolean one = !many && pe.length == 1 && tk != null && !sj;
                 boolean ask = one && offer(cx,db,th,md,fp,tk);
@@ -1947,7 +1991,20 @@ public class RcsClient {
             }
             if (way == RcsAuto.Way.RCS) {
                 if (!id && np == null) np = RcsAuto.nums(cx,ln,pe);
-                String to = id ? ad : many ? RcsAuto.group(db,th,ln,np,tk,md == Db.RCS ? -1 : cp) : np[0];
+                String to;
+                if (id || !many) {
+                    to = id ? ad : np[0];
+                } else {
+                    try {
+                        to = RcsAuto.group(db,th,ln,np,tk,md == Db.RCS ? -1 : cp);
+                    } catch (IOException ex) {
+                        // Messages (fork): when the RCS group can't be made (e.g. someone in it has no RCS), an
+                        // Automatic group chat goes as group MMS, like Google Messages does
+                        if (md != Db.AUTO) throw ex;
+                        p("send: thread " + th + " can't make the RCS group, sending as group MMS: " + ex.getMessage());
+                        return xms(cx,db,th,ln,pe,tx,ur,true);
+                    }
+                }
                 long row = db.loc(th) ? db.proxy(th,many ? to : pe[0]) : th;
                 db.ssb(row,ln.sid);
                 if (!rq.isEmpty()) p("send: thread " + th + ", rcs reply to " + rq);
@@ -2002,6 +2059,9 @@ public class RcsClient {
     /** Messages (fork): the reason shown with the "Send without encryption" button. */
     static final String NOTREADY = "encryption isn't ready for this chat yet. You can send it as plain RCS, "
             + "which isn't end-to-end encrypted.";
+
+    /** Messages (fork): the answer when a 1:1 chat set to Encrypted RCS can't be encrypted (Chat asks to switch). */
+    static final String CANT_ENCRYPT = "Can't encrypt this chat right now.";
 
     /**
      * Messages (fork): tells if Settings > Chats > End-to-end encryption is off.
@@ -2083,6 +2143,27 @@ public class RcsClient {
      */
     static boolean nomls(int cp) {
         return cp >= 0 && (cp & 1) != 0 && (cp & 12) == 0;
+    }
+
+    /** Messages (fork): caps bit for a peer that advertises the GSMA MLS standard (+g.gsma.rcs.mls.mls-version=v1). */
+    static final int GSMA = 16;
+
+    /**
+     * Messages (fork): tells if a send may set up encryption w/ a peer that only uses the GSMA standard (e.g. an
+     * iPhone): end-to-end encryption is on and the last failed try for this number is over a day old.
+     * @param cx any context
+     * @param db the app database
+     * @param to the peer number
+     * @return true to try
+     */
+    static boolean gsmaTry(Context cx, Db db, String to) {
+        if (noE2ee(cx)) return false;
+        long no = pl(db.gv("gsno:" + Db.ckey(to)), 0L);
+        if (no + 86400000L > System.currentTimeMillis()) {
+            p("send: encryption w/ " + to + " failed less than a day ago, not trying again yet");
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -3050,7 +3131,8 @@ public class RcsClient {
         }
         if (sm != null) return MlsIn.ctl(cx, db, g4, sm, sb);
         if (ity == GRPN) {
-            p("pull: " + id + " group notification for " + gi + ", not stored");
+            // Messages (fork): group pushes update the members / name and show "Alex left" style lines
+            p("pull: " + id + " " + GroupChat.handleUpdate(cx, db, g4.msis(), gi, pb));
             return id;
         }
         MlsWire mw;
@@ -3147,6 +3229,8 @@ public class RcsClient {
         // file; download it and store the row with the file. A failed download leaves the message on the server
         // (no ack) for 2 more deliveries, then stores a note instead of an empty "Can't show this message" row.
         String fu = null, fm = null;
+        byte[] mfb = null; // Messages (fork): the <mls-file> MLS message of a decrypted encrypted file, for its receipt
+        String mfe = null;
         if (tx.isEmpty() && wt == Db.WRCS) {
             String fd = RcsFt.doc(pb);
             if (!fd.isEmpty()) {
@@ -3156,11 +3240,48 @@ public class RcsClient {
                     tx = "A file was sent, but the message had no download link.";
                 } else {
                     try {
+                        String mf = RcsFt.encrypted(fi.type) ? Tgm.xtag(fd, "mls-file") : null;
+                        if (mf != null && !mf.isEmpty()) {
+                            // Messages (fork): an end-to-end encrypted file (RCC.16): <mls-file> is an MLS message w/
+                            // the file keys (FileInfo); the download is AES-CTR + HMAC (Annex C)
+                            String era = null, eau = null;
+                            for (String[] h : hs) {
+                                if (h[1].equalsIgnoreCase("Era-ID")) era = h[2];
+                                else if (h[1].equalsIgnoreCase("Epoch-Authenticator")) eau = h[2];
+                            }
+                            try {
+                                byte[] mlm = java.util.Base64.getMimeDecoder().decode(mf);
+                                mfb = mlm;
+                                mfe = era;
+                                byte[] sec = MlsIn.fileInfo(cx, db, g4.msis(), id, ad, mlm, era, eau);
+                                MlsMedia.FileInfo inf = RcsFt.info(sec);
+                                RcsFt.Got gf = RcsFt.open(cx, fi, inf.file, tk);
+                                fu = gf.uri;
+                                fm = gf.type;
+                                wt = Db.WMLS;
+                                db.del("ftn:" + id);
+                                db.del("fk:" + id); // the file keys are only needed until the file is open
+                                p("ft: " + id + " from " + ad + ", encrypted " + fm + " received and decrypted");
+                            } catch (java.security.GeneralSecurityException | IllegalArgumentException | IllegalStateException e7) {
+                                err("ft: couldn't open the encrypted file " + id, e7);
+                                db.del("fk:" + id);
+                                tx = "Encrypted picture or file that Messages couldn't open. Ask them to send it again.";
+                            }
+                        } else {
                         RcsFt.Got gf = RcsFt.fetch(cx, fi, tk);
                         fu = gf.uri;
                         fm = gf.type;
                         db.del("ftn:" + id);
                         p("ft: " + id + " from " + ad + ", " + fm + " received");
+                        if (RcsFt.encrypted(fm)) {
+                            // Messages (fork): the file is end-to-end encrypted and can't be opened yet; say so
+                            // instead of showing the ciphertext as a broken attachment (the download stays on disk)
+                            p("ft: " + id + " is end-to-end encrypted, kept at " + gf.uri + ", shown as a note");
+                            fu = null;
+                            fm = null;
+                            tx = "Encrypted picture or file. Messages can't open these yet.";
+                        }
+                        }
                     } catch (IOException | RuntimeException e4) {
                         int n = (int) pl(db.gv("ftn:" + id), 0L) + 1;
                         err("ft: download " + n + " of 3 failed for " + id + " from " + ad, e4);
@@ -3169,6 +3290,7 @@ public class RcsClient {
                             return null;
                         }
                         db.del("ftn:" + id);
+                        db.del("fk:" + id);
                         tx = RcsFt.label(fi.type) + " couldn't be downloaded. Ask them to send it again.";
                     }
                 }
@@ -3189,7 +3311,11 @@ public class RcsClient {
         String rp = Tgm.replyId(hs);
         if (!rp.isEmpty()) db.setReplyWire(key, rp);
         Tgm.typingPut(th, ad, 0L);
-        if (rr) {
+        if (rr && mfb != null) {
+            // Messages (fork): an encrypted file gets the MLS-signed delivered receipt like an encrypted text (no
+            // read receipt, like MlsIn); a plain receipt here makes Google Messages end the encrypted chat
+            MlsIn.fileDlv(cx, g4, tk, gi.isEmpty() ? ad : gi, ci, mfb, mfe); // a group's receipt goes to the group, like dlv()
+        } else if (rr) {
             rsnd(cx, g4, tk, ad, Db.RDLV, ci, gi);
             String qk = "rd:" + (gi.isEmpty() ? ad : gi);
             String q4 = db.gv(qk);
@@ -3351,7 +3477,11 @@ public class RcsClient {
      */
     static String rcid(byte[] pb, String id) throws IOException {
         byte[] d4 = fld(pb, 2);
-        return d4.length == 0 ? id : new String(d4, StandardCharsets.UTF_8);
+        if (d4.length == 0) return id;
+        String s4 = new String(d4, StandardCharsets.UTF_8);
+        // Messages (fork): field 2 can hold a header triple (iPhones put the MLS Epoch-Authenticator there),
+        // not an id; a receipt w/ those bytes as the id fails w/ gRPC 3
+        return s4.matches("[\\x21-\\x7e]{1,128}") ? s4 : id;
     }
 
     /**
