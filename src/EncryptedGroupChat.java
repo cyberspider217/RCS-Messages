@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Messages (fork): the end-to-end encryption (MLS) side of changing who's in an encrypted RCS group.
-// UNTESTED: written from Google Messages' request layout and RCC.16, never run against real phones.
+// UNTESTED: never run against real phones.
 package dev.oddbyte.jivingjibe;
 
 import android.content.Context;
