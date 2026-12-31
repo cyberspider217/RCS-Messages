@@ -5086,6 +5086,7 @@ public final class Main extends Activity implements Chat.Host {
      */
     @Override
     public String name(String n) {
+        if (Db.isUnknownSender(n)) return "Unknown sender"; // Messages (fork): Android's placeholder address
         String c = has(android.Manifest.permission.READ_CONTACTS) ? Contacts.name(this, n) : null;
         if (c != null) return c;
         return Contacts.fmt(n);

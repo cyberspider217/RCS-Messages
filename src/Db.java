@@ -632,6 +632,21 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Messages (fork): the placeholder address Android's SMS backup gives messages that have no sender.
+     * It is a fixed string, the same in every language.
+     */
+    static final String UNKNOWN_SENDER = "\u02BCUNKNOWN_SENDER!\u02BC";
+
+    /**
+     * Messages (fork): checks for Android's "no sender" placeholder address.
+     * @param address the address
+     * @return true for the placeholder
+     */
+    static boolean isUnknownSender(String address) {
+        return UNKNOWN_SENDER.equals(address);
+    }
+
+    /**
      * Checks for a known service address format.
      * @param ad the resolved address
      * @return true for a service id or prekey manager address
@@ -940,7 +955,7 @@ final class Db extends SQLiteOpenHelper {
         try {
             c4 = this.cx.getContentResolver().query(CV,
                     new String[]{"_id", "recipient_ids", "date", "read", "snippet",
-                            "has_attachment"}, null, null, "date DESC");
+                            "has_attachment", "message_count"}, null, null, "date DESC");
         } catch (SecurityException e4) {
             err = e4.toString();
             c4 = null;
@@ -954,6 +969,9 @@ final class Db extends SQLiteOpenHelper {
                     if (row == null) {
                         if (!Cid.nz(kv.get("pxr:" + t4)).isEmpty()) continue;
                         String[] rw = rset(c4.getString(1), ca);
+                        // Messages (fork): Android's SMS backup makes an empty chat with a placeholder address
+                        // on every backup run; it holds no messages, so it stays out of the list
+                        if (rw.length == 1 && isUnknownSender(rw[0]) && c4.getInt(6) == 0) continue;
                         String[] pe = dfil(rw, Cid.nz(kv.get("rg:" + t4)));
                         boolean fb = pe.length == 0;
                         if (fb) pe = gfb(t4, rw);
