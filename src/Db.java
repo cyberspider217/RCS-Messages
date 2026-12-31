@@ -2505,6 +2505,23 @@ final class Db extends SQLiteOpenHelper {
      */
     void dropTestLeftovers(Context cx) {
         android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF, 0);
+        // Messages (fork): before 1.1.0 a delivered receipt that came back before an encrypted message was saved
+        // got lost, so its "not delivered" tracker stayed and later showed "Message not delivered" for a message that
+        // was delivered. Those trackers (older than an hour when this runs) go once, with their notification.
+        if (!sp.getBoolean("ndclean1", false)) {
+            long cut = System.currentTimeMillis() - 3600000L;
+            int gone = 0;
+            for (java.util.Map.Entry<String, String> en : kvm("nd:").entrySet()) {
+                String[] nd = en.getValue().split(",", 4);
+                if (nd.length > 1 && RcsClient.pl(nd[1], 0L) < cut) {
+                    del(en.getKey());
+                    gone++;
+                }
+            }
+            if (gone > 0) Notify.late(cx, -1, "", 0, false);
+            RcsClient.p("cleanup: dropped " + gone + " old not-delivered tracker(s) left from lost receipts");
+            sp.edit().putBoolean("ndclean1", true).apply();
+        }
         // Messages (fork): old request dumps hold the RCS token, so they go (once)
         if (!sp.getBoolean("cln3", false)) {
             java.io.File dumps = new java.io.File(cx.getFilesDir(), "dumps");
