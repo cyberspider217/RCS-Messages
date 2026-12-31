@@ -1919,6 +1919,7 @@ public final class Main extends Activity implements Chat.Host {
         }
         tct.clear();
         HashSet<Long> seen = new HashSet<>();
+        String swipeRight = SwipeActions.right(this), swipeLeft = SwipeActions.left(this); // Messages (fork)
         for (Object[] r : rows) {
             long t = (Long) r[0];
             if (dels.contains(t)) continue;
@@ -1936,7 +1937,7 @@ public final class Main extends Activity implements Chat.Host {
             String typingNow = You.on ? typingWords(t, (Integer) r[8]) : "";
             String sg = nm + "\u001f" + pv + "\u001f" + tm + "\u001f" + uc + "\u001f" + r[7] + "\u001f"
                     + System.identityHashCode(r[6]) + "\u001f" + pn + "\u001f" + pk + "\u001f" + nd + "\u001f" + typingNow
-                    + "\u001f" + r[13];
+                    + "\u001f" + r[13] + "\u001f" + swipeRight + "\u001f" + swipeLeft + "\u001f" + r[9] + "\u001f" + (kd & Db.TMU);
             Object[] hv = rvw.get(t);
             View rw;
             if (hv != null && sg.equals(hv[0])) {
@@ -1968,11 +1969,14 @@ public final class Main extends Activity implements Chat.Host {
                 boolean ar = (Boolean) r[9];
                 long rts = (Long) r[3];
                 String rnm = (String) r[1];
-                if (pks.isEmpty() && !trcv) {
-                    rw = new UiHelper.Swipe(this, rw, ar ? "Unarchive" : "Archive",
-                            () -> lact(ar ? "unarchiving chat" : "archiving chat",
-                                    () -> db.sarc(t, ar ? 0 : Math.max(System.currentTimeMillis(), rts))),
-                            "Delete", () -> trash(t, rnm));
+                // Messages (fork): what each swipe does comes from Settings > Chats > Swipe actions
+                boolean muted = (kd & Db.TMU) != 0;
+                Runnable rightRun = swipeAction(swipeRight, t, rnm, ar, rts, uc > 0, pn, muted);
+                Runnable leftRun = swipeAction(swipeLeft, t, rnm, ar, rts, uc > 0, pn, muted);
+                if (pks.isEmpty() && !trcv && (rightRun != null || leftRun != null)) {
+                    rw = new UiHelper.Swipe(this, rw, SwipeActions.label(swipeRight, ar, uc > 0, pn, muted), rightRun,
+                            SwipeActions.label(swipeLeft, ar, uc > 0, pn, muted), leftRun);
+                    SwipeActions.colorLabels(rw, swipeRight, swipeLeft);
                 }
                 rvw.put(t, new Object[]{sg, rw});
             }
@@ -2521,6 +2525,38 @@ public final class Main extends Activity implements Chat.Host {
     /** Builds the inbox rows again from the last read list. */
     private void refl() {
         if (vw == INBOX && box != null && lst != null) fill(box, lst, lerr, lfs);
+    }
+
+    /**
+     * Messages (fork): the work a swipe does on one chat, the same calls the long-press menu makes.
+     * @param action   one of the SwipeActions actions
+     * @param thread   the thread id
+     * @param name     the chat name (for the Moved to trash notice)
+     * @param archived true when the chat is archived
+     * @param lastTime the time of the chat's last message
+     * @param unread   true when the chat has unread messages
+     * @param pinned   true when the chat is pinned
+     * @param muted    true when the chat is muted
+     * @return the work, or null for None
+     */
+    private Runnable swipeAction(String action, long thread, String name, boolean archived, long lastTime,
+                                 boolean unread, boolean pinned, boolean muted) {
+        switch (action) {
+            case SwipeActions.ARCHIVE:
+                return () -> lact(archived ? "unarchiving chat" : "archiving chat",
+                        () -> db.sarc(thread, archived ? 0 : Math.max(System.currentTimeMillis(), lastTime)));
+            case SwipeActions.DELETE:
+                return () -> trash(thread, name);
+            case SwipeActions.READ:
+                return unread ? () -> lact("marking chat read", () -> markRead(thread))
+                        : () -> lact("marking chat unread", () -> db.sunr(thread, true));
+            case SwipeActions.PIN:
+                return () -> lact(pinned ? "unpinning chat" : "pinning chat", () -> db.spin(thread, !pinned));
+            case SwipeActions.MUTE:
+                return () -> lact(muted ? "unmuting chat" : "muting chat", () -> db.scmu(thread, muted ? 0 : -1));
+            default:
+                return null;
+        }
     }
 
     /**
@@ -3636,6 +3672,12 @@ public final class Main extends Activity implements Chat.Host {
                 side(bd, UiHelper.text(this, "When off, the mic button and Record audio are hidden, so a voice "
                         + "message can't be sent by accident.", UiHelper.DIM, false), 0);
                 bd.addView(UiHelper.row(this, "Folders", null, chev(), this::flist));
+                // Messages (fork): what swiping a chat in the chat list does
+                bd.addView(UiHelper.header(this, "Swipe actions"));
+                bd.addView(UiHelper.choiceRow(this, "Swipe right", SwipeActions.ACTION_NAMES,
+                        SwipeActions.indexOf(SwipeActions.right(this)), k -> SwipeActions.save(this, true, k)));
+                bd.addView(UiHelper.choiceRow(this, "Swipe left", SwipeActions.ACTION_NAMES,
+                        SwipeActions.indexOf(SwipeActions.left(this)), k -> SwipeActions.save(this, false, k)));
                 break;
             case "note":
                 ttl = "Notifications";

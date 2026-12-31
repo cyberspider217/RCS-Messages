@@ -1929,6 +1929,7 @@ final class UiHelper {
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_MOVE && sw) {
                 float t = e.getX() - px;
+                if (t > 0 && srun == null || t < 0 && erun == null) t = 0; // Messages (fork): side set to None
                 row.setTranslationX(t);
                 sv.setVisibility(t > 0 ? VISIBLE : INVISIBLE);
                 ev.setVisibility(t < 0 ? VISIBLE : INVISIBLE);
