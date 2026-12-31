@@ -768,7 +768,7 @@ final class Tgm {
         {"+g.gsma.rcs.mls.mls-kds", "2"},
         {"+g.google.rcs.mls-launch-iteration", "1"},
         {"+g.google.rcs.mls-supports-groups", "true"},
-        // Messages (fork): other phones also show the GSMA standard tag; w/o it a
+        // Messages (fork): today's Google Messages and newer iPhones also show the GSMA standard tag; w/o it a
         // peer may treat us as unencrypted (they read our MLS messages, reply plain and end the group)
         {"+g.gsma.rcs.mls.mls-version", "v1"}
     };

@@ -221,7 +221,7 @@ final class RcsFt {
         return s == null ? "" : s;
     }
 
-    /** True for a file that comes end-to-end encrypted (sent as message/mls-ft). */
+    /** True for a file that comes end-to-end encrypted (Google Messages / iPhones send message/mls-ft). */
     static boolean encrypted(String ty) {
         return ty != null && ty.toLowerCase(Locale.ROOT).startsWith("message/mls");
     }

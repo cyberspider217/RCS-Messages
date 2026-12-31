@@ -2089,7 +2089,7 @@ public class RcsClient {
                         to = RcsAuto.group(db,th,ln,np,tk,md == Db.RCS ? -1 : cp);
                     } catch (IOException ex) {
                         // Messages (fork): when the RCS group can't be made (e.g. someone in it has no RCS), an
-                        // Automatic group chat goes as group MMS
+                        // Automatic group chat goes as group MMS, like Google Messages does
                         if (md != Db.AUTO) throw ex;
                         p("send: thread " + th + " can't make the RCS group, sending as group MMS: " + ex.getMessage());
                         return xms(cx,db,th,ln,pe,tx,ur,true);
@@ -3444,7 +3444,7 @@ public class RcsClient {
         Tgm.typingPut(th, ad, 0L);
         if (rr && mfb != null) {
             // Messages (fork): an encrypted file gets the MLS-signed delivered receipt like an encrypted text (no
-            // read receipt, like MlsIn); a plain receipt here can make the other phone end the encrypted chat
+            // read receipt, like MlsIn); a plain receipt here makes Google Messages end the encrypted chat
             MlsIn.fileDlv(cx, g4, tk, gi.isEmpty() ? ad : gi, ci, mfb, mfe); // a group's receipt goes to the group, like dlv()
         } else if (rr) {
             rsnd(cx, g4, tk, ad, Db.RDLV, ci, gi);
