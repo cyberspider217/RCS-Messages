@@ -539,14 +539,24 @@ public class RcsClient {
             return rfr(cx, g4, t4);
         } catch (IOException e4) {
             byte[] lv = Tgm.ctok(cx);
-            if (lv != null && !frc && !fr) {
+            // Messages (fork): under app RCS the server always refuses RegisterRefresh (gRPC 7); the renewal that
+            // works is a new sign-in. Keeping the live token here left it to run out, then RCS stayed off until
+            // the Register button was tapped. This runs only inside the renewal window before the token ends.
+            // It waits for the token's last half hour (one keep pass gap), since a new sign-in drops the old token
+            // first and a failed one would otherwise end RCS early.
+            long tokenLeft = cx.getSharedPreferences(Cid.PRF, 0).getLong(Tgm.ck("reg_exp"), 0L)
+                    - System.currentTimeMillis() / 1000L;
+            boolean appRenewal = Tgm.APP.equals(Tgm.RAP) && e4 instanceof RegFail && ((RegFail) e4).grpc == 7
+                    && (lv == null || tokenLeft <= RcsKeep.WAIT + 60L);
+            if (lv != null && !frc && !fr && !appRenewal) {
                 err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", keeping the live token", e4);
                 return lv;
             }
             if (net(e4)) {
                 throw e4;
             }
-            if (!ns && !frc && !tre(e4)) {
+            if (appRenewal) p("refresh: " + t4.msis + " under app RCS was refused, signing in again before the token ends");
+            if (!ns && !frc && !tre(e4) && !appRenewal) {
                 err("refresh: " + t4.msis + " under app " + Tgm.RAP + ", refresh failed w/o TachyonError 4, 5, or 14, Bugle sends no Register for that, the next keep pass refreshes again", e4);
                 throw e4;
             }

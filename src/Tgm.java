@@ -2346,7 +2346,7 @@ final class Tgm {
      */
     byte[] rfbody(long ts) throws IOException {
         Pbw p4 = new Pbw();
-        p4.raw(1, khdr(UUID.randomUUID().toString(), this.rht, RAP));
+        p4.raw(1, refreshHeader(khdr(UUID.randomUUID().toString(), this.rht, RAP)));
         p4.raw(2, id());
         p4.num(3, ts);
         byte[] m4 = rfmsg(ts);
@@ -2354,6 +2354,22 @@ final class Tgm {
         p4.raw(4, this.cd.xsig(m4));
         p4.raw(13, rgData());
         return p4.out();
+    }
+
+    /**
+     * Messages (fork): the RegisterRefresh request header names the caller: the line's Id (field 10, the way
+     * other calls' headers carry it). Without it the refresh of the app RCS registration was refused with
+     * "The caller does not have permission".
+     * @param header the serialized header from khdr
+     * @return the header w/ the caller Id appended
+     */
+    byte[] refreshHeader(byte[] header) {
+        Pbw p4 = new Pbw();
+        p4.raw(10, id());
+        byte[] tail = p4.out();
+        byte[] out = java.util.Arrays.copyOf(header, header.length + tail.length);
+        System.arraycopy(tail, 0, out, header.length, tail.length);
+        return out;
     }
 
     /**
