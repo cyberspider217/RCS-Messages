@@ -2246,7 +2246,23 @@ public final class Main extends Activity implements Chat.Host {
         }
         UiHelper.Press more = UiHelper.iconButton(this, "more", "More options", 0, UiHelper.TEXT, null);
         more.setOnClickListener(v -> popm(more, m));
-        View arch = UiHelper.iconButton(this, "archive", aa ? "Unarchive" : "Archive", 0, UiHelper.TEXT, () -> {
+        // Messages (fork): the Trash page restores what's picked (the same call as the chat menu's Restore)
+        if (trcv) {
+            View restore = UiHelper.iconButton(this, "restore", "Restore", 0, UiHelper.TEXT, () -> {
+                lact("restoring chats", () -> ps.forEach(r -> db.strash((Long) r[0], 0)));
+                sclr();
+            });
+            View forever = UiHelper.iconButton(this, "delete", "Delete forever", 0, UiHelper.TEXT, () -> {
+                pks.clear();
+                drop(dm, "Deleted " + (dm.size() == 1 ? dm.values().iterator().next() : dm.size() + " chats"));
+            });
+            LinearLayout tb = UiHelper.bar(this, this::sclr, "Close selection", null, String.valueOf(pks.size()), restore, forever);
+            UiHelper.swap(tb.getChildAt(0), "close");
+            ((TextView) tb.getChildAt(1)).setFontFeatureSettings("tnum");
+            return tb;
+        }
+        // Messages (fork): on the Archived page the button is an explicit Restore (unarchive)
+        View arch = UiHelper.iconButton(this, aa ? "unarchive" : "archive", aa ? (arcv ? "Restore" : "Unarchive") : "Archive", 0, UiHelper.TEXT, () -> {
             lact(aa ? "unarchiving chats" : "archiving chats", () -> ps.forEach(r -> {
                 if (aa) db.sarc((Long) r[0], 0);
                 else if (!(Boolean) r[9]) db.sarc((Long) r[0], Math.max(System.currentTimeMillis(), (Long) r[3]));
