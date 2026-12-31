@@ -294,6 +294,22 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /**
+     * Messages (fork): the chat that shows a provider thread: its local chat when one links it (kv pxr:),
+     * else the thread itself. Typing states are kept under this id, the one the chat screen and the chat list use.
+     * @param px the provider thread id
+     * @return the chat id
+     */
+    long chatOf(long px) {
+        String own = gv("pxr:" + px);
+        if (own.isEmpty()) return px;
+        try {
+            return Long.parseLong(own);
+        } catch (NumberFormatException e) {
+            return px;
+        }
+    }
+
+    /**
      * Messages (fork): the provider threads a chat shows (see {@link #mapped}).
      * @param th the thread id
      * @return the provider thread ids, or just {@code th} when it isn't local
@@ -2080,10 +2096,47 @@ final class Db extends SQLiteOpenHelper {
     boolean ust(String m4, int r4) {
         String k4 = gv("x:" + m4);
         if (k4.isEmpty()) {
+            parkReceipt(m4, r4); // Messages (fork): it may be for a message whose row is being stored right now
             return false;
         }
         urk(k4, r4);
         return true;
+    }
+
+    /** Messages (fork): how long a receipt for a not-yet-stored message waits for its row. */
+    private static final long EARLY_RECEIPT_MS = 10 * 60 * 1000L;
+
+    /**
+     * Messages (fork): keeps a delivered / read receipt whose message has no row yet. An encrypted message is
+     * stored only after the server took it, and its delivered receipt can arrive in that gap; without this the
+     * receipt was lost and the message later showed "Not delivered yet".
+     * @param m4 the wire message id the receipt names
+     * @param r4 the receipt state
+     */
+    void parkReceipt(String m4, int r4) {
+        if (m4 == null || m4.isEmpty() || r4 <= RNONE) return;
+        long now = System.currentTimeMillis();
+        for (java.util.Map.Entry<String, String> en : kvm("ir:").entrySet()) {
+            String[] v = en.getValue().split(",", 2);
+            if (v.length < 2 || now - RcsClient.pl(v[1], 0L) > EARLY_RECEIPT_MS) del(en.getKey());
+        }
+        String[] had = gv("ir:" + m4).split(",", 2);
+        int best = had.length == 2 ? Math.max(r4, (int) RcsClient.pl(had[0], 0L)) : r4;
+        sv("ir:" + m4, best + "," + now);
+    }
+
+    /**
+     * Messages (fork): takes the receipt that came for a message before its row was stored.
+     * @param m4 the wire message id
+     * @return the receipt state, or RNONE when none waits (or it is too old)
+     */
+    int takeParkedReceipt(String m4) {
+        if (m4 == null || m4.isEmpty()) return RNONE;
+        String[] v = gv("ir:" + m4).split(",", 2);
+        if (v.length < 2) return RNONE;
+        del("ir:" + m4);
+        if (System.currentTimeMillis() - RcsClient.pl(v[1], 0L) > EARLY_RECEIPT_MS) return RNONE;
+        return (int) RcsClient.pl(v[0], 0L);
     }
 
     /**

@@ -276,6 +276,15 @@ final class Mtg {
      * @throws IllegalStateException when the native engine refuses an input
      */
     static Snd seal(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text, String orig) throws IOException, GeneralSecurityException {
+        return seal(lin, tokn, peer, gpid, text, orig, "");
+    }
+
+    /**
+     * Messages (fork): seals one text w/ inner CPIM message headers (a reaction), see {@link #seal}.
+     * @param heads the header lines for the inner CPIM, each ending in CRLF, or empty for none
+     */
+    static Snd seal(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text, String orig, String heads)
+            throws IOException, GeneralSecurityException {
         String msid = RcsMls.mxid(UUID.randomUUID());
         synchronized (MlsIn.lk(lin.line)) {
             MlsChatStore.Snapshot snap = lin.stor.load(lin.line, MlsIn.CHAT);
@@ -285,7 +294,7 @@ final class Mtg {
             if (ctls.length != 3 || ctls[1].length != 4) throw new IOException("MLS group lacks its Era-ID extension");
             long era = rdu32(ctls[1]);
             byte[][] encs = MlsNative.exe(MlsNative.ENC, inpt(lin, ctls[0], gpid, RcsMls.encodeAad(msid, era),
-                    RcsMls.encodeApp(rdu32(stas[3]), text)));
+                    RcsMls.encodeApp(rdu32(stas[3]), heads, text)));
             if (encs.length != 6 || !Arrays.equals(encs[3], stas[3])) throw new IOException("MLS key generation differs from the status");
             byte[] part = part(encs[1], era, encs[5], orig);
             byte[] body = new Tgm(Tgm.jms(lin.line), "", lin.line, true).mbody(peer, msid, part, tokn);
@@ -339,7 +348,16 @@ final class Mtg {
      * @throws IllegalStateException when the native engine refuses an input
      */
     static String send(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text, String orig) throws IOException, GeneralSecurityException {
-        Snd snd = seal(lin, tokn, peer, gpid, text, orig);
+        return send(lin, tokn, peer, gpid, text, orig, "");
+    }
+
+    /**
+     * Messages (fork): seals and sends one text w/ inner CPIM message headers (a reaction), see {@link #send}.
+     * @param heads the header lines for the inner CPIM, each ending in CRLF, or empty for none
+     */
+    static String send(MlsIn.Lin lin, byte[] tokn, String peer, byte[] gpid, String text, String orig, String heads)
+            throws IOException, GeneralSecurityException {
+        Snd snd = seal(lin, tokn, peer, gpid, text, orig, heads);
         Tgm.pay(Tgm.jpost(lin.line, Tgm.MSG, "SendMessage", snd.body), "SendMessage");
         done(lin, snd.msid);
         return snd.msid;

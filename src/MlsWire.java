@@ -11,6 +11,8 @@ import java.util.Locale;
 final class MlsWire {
     static final String MT = "message/mls", NS = "http://www.gsma.com/rcs/mls", IM = "urn:ietf:params:imdn";
     String mime, id, era, auth, orig;
+    /** Messages (fork): the outer message headers outside the MLS / IMDN namespaces, as {namespace, name, value}. */
+    String[][] outer = new String[0][];
     byte[] body;
     private int parts;
 

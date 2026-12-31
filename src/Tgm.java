@@ -1056,6 +1056,37 @@ final class Tgm {
     }
 
     /**
+     * Messages (fork): the reaction headers in inner CPIM form for an encrypted (MLS) chat: the same three
+     * headers rctb puts on a plain RCS reaction, under the urn:rcs:message:reactions: namespace.
+     * @param tgt the message id the reaction points at
+     * @param rem true to take the reaction back
+     * @return the header lines, each ending in CRLF
+     */
+    static String reactionHeads(String tgt, boolean rem) {
+        return "NS: reactions <" + RNS + ">\r\n"
+                + "reactions.In-Reply-To-Message-Id: " + tgt + "\r\n"
+                + "reactions.Message-Reply-Type: " + (rem ? "message-reaction-remove" : "message-reaction-add") + "\r\n"
+                + "reactions.Origin-Surface-Type: 1\r\n";
+    }
+
+    /**
+     * Messages (fork): the reaction headers for a phone that speaks the GSMA standard reactions (iPhones): the GSMA
+     * Reference-Type / Reference-ID pair plus Origin-Surface-Type (instead of, not next to, the
+     * urn:rcs:message:reactions: pair). Its body is the bare emoji.
+     * @param tgt the message id the reaction points at (for a removal, the reaction message that added it when
+     *            known, else the message)
+     * @param rem true to take the reaction back
+     * @return the header lines, each ending in CRLF
+     */
+    static String reactionHeadsGsma(String tgt, boolean rem) {
+        return "NS: gsma <" + GNS + ">\r\n"
+                + "NS: reactions <" + RNS + ">\r\n"
+                + "gsma.Reference-Type: " + (rem ? "-Reaction" : "+Reaction") + "\r\n"
+                + "gsma.Reference-ID: " + tgt + "\r\n"
+                + "reactions.Origin-Surface-Type: 1\r\n";
+    }
+
+    /**
      * Builds the Bugle text form of a reaction.
      * @param rem true for a removal
      * @param mt  the mime type of the target, null for a text target, or empty when unknown
@@ -2869,6 +2900,12 @@ final class Tgm {
     private static final java.util.regex.Pattern SRA = java.util.regex.Pattern.compile(
             "(Loved|Liked|Disliked|Laughed at|Emphasized|Emphasised|Questioned) "
                     + "[\u201c\"](.*)[\u201d\"]", java.util.regex.Pattern.DOTALL);
+    /** Messages (fork): an iPhone's emoji reaction text, e.g. Reacted 😹 to “Test”. */
+    private static final java.util.regex.Pattern SRE = java.util.regex.Pattern.compile(
+            "Reacted (\\S+?) to [\u201c\"](.*)[\u201d\"]", java.util.regex.Pattern.DOTALL);
+    /** Messages (fork): an iPhone's removed emoji reaction text, e.g. Removed 😹 from “Test”. */
+    private static final java.util.regex.Pattern SRX = java.util.regex.Pattern.compile(
+            "Removed (\\S+?) from [\u201c\"](.*)[\u201d\"]", java.util.regex.Pattern.DOTALL);
     private static final java.util.regex.Pattern SRR = java.util.regex.Pattern.compile(
             "Removed (a heart|a like|a dislike|a laugh|an exclamation mark|an exclamation"
                     + "|a question mark) from [\u201c\"](.*)[\u201d\"]",
@@ -2906,6 +2943,23 @@ final class Tgm {
      * @param exp the expiry time in milliseconds, or 0 to end the state
      * @return true when the set of typing senders changed
      */
+    /** Messages (fork): when each sender's last message or reaction landed, keyed "thread|sender". */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> LAST_SENT =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** Messages (fork): an "is typing" this soon after their message or reaction is dropped as late. */
+    private static final long LATE_TYPING_MS = 2000L;
+
+    /**
+     * Messages (fork): someone's message or reaction landed, so they are done typing: ends their typing state now
+     * (an encrypted message or a reaction ended it only when their phone later sent "idle").
+     * @param tid  the thread id
+     * @param from the sender address
+     */
+    static void typingDone(long tid, String from) {
+        LAST_SENT.put(tid + "|" + from, System.currentTimeMillis());
+        typingPut(tid, from, 0L);
+    }
+
     static boolean typingPut(long tid, String from, long exp) {
         boolean chg;
         synchronized (TYS) {
@@ -2979,6 +3033,9 @@ final class Tgm {
             throws IOException {
         long[] t4 = typingParse(new String(xml, StandardCharsets.UTF_8));
         if (!typingOn(cx, false, tid)) return;
+        // Messages (fork): an "is typing" that comes in right after their message or reaction is a late one
+        Long sentAt = LAST_SENT.get(tid + "|" + from);
+        if (t4[0] == 1 && sentAt != null && System.currentTimeMillis() - sentAt < LATE_TYPING_MS) return;
         long rf = (t4[1] > 0 ? t4[1] : 120L) * 1000L;
         typingPut(tid, from, t4[0] == 1 ? (t4[2] > 0 ? t4[2] : System.currentTimeMillis()) + rf : 0L);
     }
@@ -3091,7 +3148,7 @@ final class Tgm {
 
     /**
      * Picks the plain RCS destination of a thread for a typing state.
-     * An encrypted or SMS chat gets none, the same rule that RcsClient.rea uses.
+     * An SMS/MMS chat gets none (Messages (fork): encrypted RCS chats get typing too).
      * @throws IOException when the thread has no plain RCS destination
      * @param cx  any context
      * @param db  the store
@@ -3169,8 +3226,9 @@ final class Tgm {
      */
     private static boolean plain(Db db, long tid) {
         int md = db.mode(tid);
-        return !(db.loc(tid) || db.seen(tid) || RcsClient.mlock(md, db.fp(tid)) || md == Db.SMSMMS
-                || md == Db.E2EE);
+        // Messages (fork): typing states go out in encrypted RCS chats too; other phones send theirs outside the
+        // encryption as well, and an encrypted chat showed no typing at all. Only SMS/MMS chats get none.
+        return md != Db.SMSMMS;
     }
 
     /**
@@ -3340,7 +3398,9 @@ final class Tgm {
             rem = rt.toLowerCase(Locale.ROOT).endsWith("remove");
         }
         if (tg == null || tg.isEmpty()) return null;
-        return new String[]{tg, reactionEmoji(bd), rem ? "1" : "0"};
+        // Messages (fork): an iPhone-worded body ("Reacted ❤️ to “hi”") gives its emoji through the text reader
+        String[] worded = smsReaction(bd);
+        return new String[]{tg, worded != null ? worded[0] : reactionEmoji(bd), rem ? "1" : "0"};
     }
 
     /**
@@ -3412,7 +3472,14 @@ final class Tgm {
         if (!m4.matches()) {
             m4 = SRR.matcher(t4);
             rem = true;
-            if (!m4.matches()) return null;
+            if (!m4.matches()) {
+                // Messages (fork): the emoji forms an iPhone sends for any emoji reaction
+                java.util.regex.Matcher e4 = SRE.matcher(t4);
+                if (e4.matches()) return new String[]{e4.group(1), e4.group(2), "0"};
+                e4 = SRX.matcher(t4);
+                if (e4.matches()) return new String[]{e4.group(1), e4.group(2), "1"};
+                return null;
+            }
         }
         return new String[]{vemo(m4.group(1)), m4.group(2), rem ? "1" : "0"};
     }

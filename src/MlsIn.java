@@ -105,10 +105,47 @@ final class MlsIn {
         default String gidOwner(String line, String gid) {
             return null;
         }
+
+        /**
+         * Messages (fork): puts an encrypted reaction on the message it names.
+         * @param target the message id the reaction points at
+         * @param msid   the reaction's own message id
+         * @param from   the sender in E.164
+         * @param emoji  the emoji
+         * @param remove true when it takes the reaction back
+         * @return true when the message was found and the reaction stored
+         */
+        default boolean reaction(String target, String msid, String from, String emoji, boolean remove) {
+            return false;
+        }
+
+        /**
+         * Messages (fork): the chat that shows a provider thread (see Db.chatOf).
+         * @param px the provider thread id
+         * @return the chat id
+         */
+        default long chatOf(long px) {
+            return px;
+        }
     }
 
     /** Sends the sink calls to the app database. */
     private static final class Dbs implements Snk {
+        /** Messages (fork): the chat that shows a provider thread. */
+        @Override
+        public long chatOf(long px) {
+            return dbh.chatOf(px);
+        }
+
+        /** Messages (fork): stores an encrypted reaction on its target row, like a plain RCS reaction. */
+        @Override
+        public boolean reaction(String target, String msid, String from, String emoji, boolean remove) {
+            String key = dbh.reactIn(target, new String[]{msid}, from, emoji, remove, System.currentTimeMillis());
+            RcsClient.p("mls in: " + msid + " from " + from + ", reaction " + (remove ? "removed" : "added")
+                    + (key.isEmpty() ? ", which names no local row" : " on " + key));
+            return !key.isEmpty();
+        }
+
         private final Context cx;
         private final Db dbh;
         private final int sb;
@@ -184,11 +221,21 @@ final class MlsIn {
                 return;
             }
             text = RcsClient.utx(text.getBytes(StandardCharsets.UTF_8), "mls " + msid);
+            Tgm.typingDone(dbh.chatOf(thid), from); // Messages (fork): their message landed, so they stopped typing
             String gi = RcsClient.gidt(dbh, thid);
             if (!gi.isEmpty()) dbh.gadd(gi, false, from, line);
             long ts = System.currentTimeMillis();
             if (sb >= 0) dbh.ssb(thid, sb);
-            dbh.lnk(msid, dbh.add(thid, 0, text, ts, Db.WMLS, 0, null, null, from));
+            String rowKey = dbh.add(thid, 0, text, ts, Db.WMLS, 0, null, null, from);
+            dbh.lnk(msid, rowKey);
+            // Messages (fork): a reaction that only came as its text ("Liked ...", Google's marked form) is put on
+            // the quoted message, the same way an SMS reaction is, and the text row is hidden
+            String[] textReaction = Tgm.smsReaction(text);
+            if (textReaction != null && !dbh.reactText(thid, rowKey, from, textReaction[0], textReaction[1],
+                    "1".equals(textReaction[2]), ts).isEmpty()) {
+                RcsClient.p("mls in: " + msid + " from " + from + ", reaction read from its words, thread " + thid);
+                return;
+            }
             Notify.message(cx, thid, from, text.isEmpty() ? Chat.NOSHOW : text, ts, msid);
         }
     }
@@ -867,6 +914,7 @@ final class MlsIn {
         String rpid = "a:" + msid;
         flush(lctx, sink);
         if (!sink.gv(kvid("mx:", lctx, rpid)).isEmpty()) return inid;
+        if (!sink.gv(kvid("mx:", lctx, "c:r:" + msid)).isEmpty()) return inid; // Messages (fork): a reaction that landed
         if (wire.orig != null) {
             RcsClient.p("mls in: message " + msid + " resends " + wire.orig);
             if (!sink.gv(kvid("mx:", lctx, "a:" + wire.orig)).isEmpty()) {
@@ -886,11 +934,40 @@ final class MlsIn {
         if (gera(lctx, outs[0], outs[11]) != erid) throw new IOException("MLS group Era-ID differs from the CPIM header");
         RcsMls.App appm = RcsMls.decodeApp(outs[2], outs[3], msid, erid);
         if (appm.generation != rdu32(outs[6])) throw new IOException("MLS application generation differs from the verified message");
+        // Messages (fork): a reaction names its target in the inner CPIM headers; it goes on that message, not into
+        // the chat as text. The header names (no values) are logged so a new peer's format shows in a shared log.
+        if (appm.headers.length > 0) RcsClient.p("mls in: " + msid + " inner headers " + headerNames(appm.headers));
+        if (wire.outer.length > 0) RcsClient.p("mls in: " + msid + " outer headers " + headerNames(wire.outer));
+        String[][] allHeaders = java.util.stream.Stream.concat(java.util.Arrays.stream(appm.headers),
+                java.util.Arrays.stream(wire.outer)).toArray(String[][]::new);
+        String[] reaction = Tgm.reaction(allHeaders, appm.text);
+        if (reaction != null) Tgm.typingDone(sink.chatOf(grid.isEmpty() ? sink.tid(addr, 0) : sink.tid(grid, 1)), addr); // Messages (fork)
+        if (reaction != null && sink.reaction(reaction[0], msid, addr, reaction[1], "1".equals(reaction[2]))) {
+            lctx.stor.receive(lctx.line, CHAT, snap.revision(), outs[0], utf8("c:r:" + msid), new byte[0], "");
+            flush(lctx, sink);
+            return inid;
+        }
         sink.sv(kvid("mt:", lctx, rpid), Long.toString(grid.isEmpty() ? sink.tid(addr, 0) : sink.tid(grid, 1)));
         lctx.stor.receive(lctx.line, CHAT, snap.revision(), outs[0], utf8(rpid), appm.text.getBytes(StandardCharsets.UTF_8), addr);
         flush(lctx, sink);
         if (wire.orig != null) sink.sv(kvid("mx:", lctx, "a:" + wire.orig), "1");
         return inid;
+    }
+
+    /**
+     * Messages (fork): words inner header names for the log: namespace end + name, with dashes as spaces so the
+     * shared log's long-token filter keeps them readable. Values are never logged.
+     * @param headers the headers
+     * @return the names, comma separated
+     */
+    private static String headerNames(String[][] headers) {
+        StringBuilder sb = new StringBuilder();
+        for (String[] h : headers) {
+            String space = h[0].replaceAll("^.*[:/](?=[^:/]+[:/]?$)", "").replace(":", "");
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(space.isEmpty() ? "" : space + " ").append(h[1].replace('-', ' '));
+        }
+        return sb.toString();
     }
 
     /**

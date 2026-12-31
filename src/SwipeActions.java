@@ -70,6 +70,15 @@ final class SwipeActions {
     }
 
     /**
+     * Tells if an action takes the chat out of the list (so the row slides away and the gap closes).
+     * @param action the action
+     * @return true for archive / unarchive and delete
+     */
+    static boolean removesChat(String action) {
+        return ARCHIVE.equals(action) || DELETE.equals(action);
+    }
+
+    /**
      * Words the label that shows behind a chat while it's swiped.
      * @param action   the action
      * @param archived true when the chat is archived

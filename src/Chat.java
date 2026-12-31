@@ -537,6 +537,8 @@ final class Chat {
     private final List<Msg> win = new ArrayList<>();
     private final Map<String, Msg> refs = new HashMap<>();
     private final Map<String, View> ivw = new HashMap<>();
+    /** Messages (fork): each shown message's sending / status / reactions, to spot what changed. */
+    private final Map<String, String> shownState = new HashMap<>();
     /** Messages (fork): true when the next scroll to the end comes from a new row and should glide. */
     private boolean glide;
     private final Map<String, int[]> asz = new HashMap<>();
@@ -972,11 +974,12 @@ final class Chat {
         ly.addView(mn, lp);
         pop = ly;
         root.addView(ly, root.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+        Motion.menuIn(mn, true, true); // Messages (fork): grows from the top right corner, like the chat list menu
     }
 
     /** Closes the more menu. */
     private void unpop() {
-        root.removeView(pop);
+        if (pop != null) Motion.menuOut(pop); // Messages (fork): fades out
         pop = null;
     }
 
@@ -1256,8 +1259,11 @@ final class Chat {
         FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
         rp.leftMargin = 44 * unit;
         fb.addView(recBar, rp);
-        sendButton = UiHelper.iconButton(ac, "mic", "Record voice message", rcs ? UiHelper.MINE : UiHelper.MSMS,
-                rcs ? UiHelper.MINL : UiHelper.MSML, this::sendTap);
+        // Messages (fork): w/ voice messages off the button starts as the dimmed send arrow, so the mic never flashes
+        boolean voiceOff = noVoice();
+        sendButton = UiHelper.iconButton(ac, voiceOff ? "send" : "mic", voiceOff ? "Send" : "Record voice message",
+                rcs ? UiHelper.MINE : UiHelper.MSMS, rcs ? UiHelper.MINL : UiHelper.MSML, this::sendTap);
+        if (voiceOff) sendButton.setAlpha(.38f);
         You.send(sendButton, rcs);
         LinearLayout rw = UiHelper.across(ac);
         rw.setGravity(Gravity.BOTTOM);
@@ -1651,6 +1657,22 @@ final class Chat {
             }
             rows.addView(rowv, cpos);
         }
+        // Messages (fork): a message that changed in place (sent, delivered / read, a reaction) gets a small motion
+        Map<String, String> nowState = new HashMap<>();
+        for (Msg mg : msgs) {
+            boolean sendingNow = mg.mine && mg.st != FAILED
+                    && (busy.contains(mg.key) || mg.st == SENDING || slow(mg));
+            String state = sendingNow + "|" + mg.st + "|" + new java.util.TreeMap<>(mg.rc);
+            nowState.put(mg.key, state);
+            String before = shownState.get(mg.key);
+            View oldRow = ivw.get(mg.key), newRow = kmap.get(mg.key);
+            if (before == null || before.equals(state) || oldRow == null || newRow == null || oldRow == newRow) continue;
+            String[] was = before.split("\\|", 3), is = state.split("\\|", 3);
+            Motion.messageChanged(newRow, "true".equals(was[0]), sendingNow, !was[1].equals(is[1]),
+                    !was[2].equals(is[2]) && !mg.rc.isEmpty());
+        }
+        shownState.clear();
+        shownState.putAll(nowState);
         ivw.clear();
         ivw.putAll(kmap);
         if (!oldk.isEmpty()) for (Map.Entry<String, View> en : kmap.entrySet()) {
@@ -1694,7 +1716,7 @@ final class Chat {
             jnw = 0;
             jpl = false;
         }
-        jmp.setVisibility(stick ? View.GONE : View.VISIBLE);
+        Motion.showButton(jmp, !stick); // Messages (fork): grows / shrinks in the Material You look
         jlab();
     }
 
@@ -2251,10 +2273,13 @@ final class Chat {
         }
         boolean bz = mg.mine && (busy.contains(mg.key) || mg.st == SENDING || mg.st == FAILED || slow(mg));
         if (You.on && bz && mg.st != FAILED) ln.setAlpha(.6f);
+        ln.setTag(Motion.BUBBLE_TAG, Boolean.TRUE); // Messages (fork): found again when the message changes
         if (last || bz) {
             LinearLayout.LayoutParams mp = gap(-2, 4);
             mp.setMarginStart(ind);
-            cl.addView(meta(mg), mp);
+            View statusLine = meta(mg);
+            statusLine.setTag(Motion.META_TAG, Boolean.TRUE); // Messages (fork)
+            cl.addView(statusLine, mp);
         }
         cl.setLayoutParams(gap(-1, You.on ? (first ? 12 : 2) : first ? 8 : 4));
         return cl;
@@ -2308,6 +2333,7 @@ final class Chat {
         if (!rc.isEmpty()) {
             TextView bd = badge(rc);
             if (You.on) You.reaction(bd, mg.mine);
+            bd.setTag(Motion.REACTION_TAG, Boolean.TRUE); // Messages (fork)
             bd.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
             int bh = bd.getMeasuredHeight();
             if (You.on) {
@@ -2798,6 +2824,7 @@ final class Chat {
             View mv = You.media(ac, at.image, at.an, at.still, at.length, MEDIA_W, MEDIA_H);
             if (mv != null) {
                 bx.addView(mv);
+                if (bx.isAttachedToWindow()) Motion.mediaLoaded(mv); // Messages (fork): loaded late, fades in
                 bx.setContentDescription((at.still != null ? "Video " : "Photo ") + at.name);
                 return;
             }

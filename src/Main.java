@@ -128,6 +128,8 @@ public final class Main extends Activity implements Chat.Host {
     private FrameLayout notes;
     private OnBackInvokedCallback bkc;
     private boolean srch;
+    /** Messages (fork): the chats that showed as selected last time the list was drawn (for the check mark pop). */
+    private final HashSet<Long> shownPicked = new HashSet<>();
     private String ft = "";
     private LinearLayout box;
     private TextView none;
@@ -880,15 +882,37 @@ public final class Main extends Activity implements Chat.Host {
         String pk = v + "|" + (v == SETTINGS ? spg : "") + "|" + (v == INBOX ? (arcv ? "a" : trcv ? "t" : "") : "")
                 + "|" + (v == CHAT ? tid : 0);
         int dep = v == INBOX ? (arcv || trcv ? 1 : 0) : v == SETTINGS ? (spg.isEmpty() ? 1 : 2) : v == ADV ? 2 : 1;
+        // Messages (fork): a settings page drawn again in place (a switch that shows / hides rows) keeps its scroll
+        // and moves its rows instead of jumping
+        ViewGroup contentNow = findViewById(android.R.id.content);
+        Motion.PagePlaces pagePlaces = pk.equals(pageKey) && (v == SETTINGS || v == ADV) && contentNow != null
+                && contentNow.getChildCount() > 0 ? Motion.rememberPage(contentNow.getChildAt(0)) : null;
         if (!pk.equals(pageKey) && pageKey != null) {
             boolean fwd = dep > pageDepth || dep == pageDepth && v != INBOX;
             You.leave(this, fr, fwd);
             You.enter(content, fwd);
         }
+        View oldPage = contentNow != null && contentNow.getChildCount() > 0 ? contentNow.getChildAt(0) : null;
+        if (pk.equals(pageKey)) keepInsets(oldPage, fr); // Messages (fork)
         pageKey = pk;
         pageDepth = dep;
         setContentView(fr);
+        if (pagePlaces != null) Motion.animatePage(fr, pagePlaces); // Messages (fork)
+        Motion.afterThemeChange(this); // Messages (fork): the new theme fades in over the old look
         backs();
+    }
+
+    /**
+     * Messages (fork): gives a page that replaces the same page the old one's bar padding at once. The real
+     * insets only arrive after the first frame, which would otherwise draw the page under the status bar and
+     * then push it down: the small jump when a setting redraws its page.
+     * @param old the page on screen now, or null
+     * @param fr  the new page frame
+     */
+    private void keepInsets(View old, FrameLayout fr) {
+        if (old == null || old == fr) return;
+        fr.setPadding(old.getPaddingLeft(), old.getPaddingTop(), old.getPaddingRight(), old.getPaddingBottom());
+        You.bottom(fr, old.getPaddingBottom());
     }
 
     /** Sets the back callback on each screen that has a screen behind it. */
@@ -1782,6 +1806,7 @@ public final class Main extends Activity implements Chat.Host {
         ap.setMargins(0, 0, 16 * u, 16 * u);
         fab = srch || arcv || trcv ? null : add;
         if (fab != null) fr.addView(fab, ap);
+        if (fab != null) Motion.shrinkOnScroll(add, pl); // Messages (fork): Start chat shrinks while scrolling down
         ycard = You.on && fab != null ? You.empty(this, nc) : null;
         if (ycard != null) fr.addView(ycard);
         acard = You.on && (arcv || trcv) ? You.empty(this, arcv
@@ -1906,6 +1931,7 @@ public final class Main extends Activity implements Chat.Host {
      * @param fz   the folder snapshot, or null when the read failed before it
      */
     private void fill(LinearLayout dest, List<Object[]> rows, String err, Db.Fs fz) {
+        Motion.ListPlaces placesBefore = Motion.rememberList(dest); // Messages (fork): rows slide to new places
         dest.removeAllViews();
         if (!perr.isEmpty()) dest.addView(warn(perr));
         if (!err.isEmpty()) dest.addView(warn("Phone message history did not load: " + err));
@@ -1948,6 +1974,7 @@ public final class Main extends Activity implements Chat.Host {
                         : yav(((String[]) r[5]).length == 1 ? ((String[]) r[5])[0] : null, () -> UiHelper.avatar(this, nm, (Integer) r[7], 44));
                 // Messages (fork): RCS chats (encrypted ones too) get a badge on the avatar's bottom right
                 if (!pk && (Integer) r[13] > 0) lead = You.rcsBadge(this, lead);
+                if (hv != null && shownPicked.contains(t) != pk) Motion.pop(lead); // Messages (fork): avatar <-> check
                 boolean typingShown = !typingNow.isEmpty();
                 CharSequence shownPreview = pv;
                 if (typingShown) {
@@ -1977,6 +2004,7 @@ public final class Main extends Activity implements Chat.Host {
                     rw = new UiHelper.Swipe(this, rw, SwipeActions.label(swipeRight, ar, uc > 0, pn, muted), rightRun,
                             SwipeActions.label(swipeLeft, ar, uc > 0, pn, muted), leftRun);
                     SwipeActions.colorLabels(rw, swipeRight, swipeLeft);
+                    ((UiHelper.Swipe) rw).removes(SwipeActions.removesChat(swipeRight), SwipeActions.removesChat(swipeLeft));
                 }
                 rvw.put(t, new Object[]{sg, rw});
             }
@@ -1994,6 +2022,9 @@ public final class Main extends Activity implements Chat.Host {
         tset();
         filt();
         sdraw(rows);
+        shownPicked.clear(); // Messages (fork)
+        shownPicked.addAll(pks);
+        Motion.animateList(dest, placesBefore);
     }
 
     /**
@@ -2047,8 +2078,9 @@ public final class Main extends Activity implements Chat.Host {
             hbx.addView(on ? sbar(rows) : nbar);
         }
         if (on == was) return;
+        Motion.fadeIn(hbx.getChildAt(0), 150); // Messages (fork): the top bar changes w/ a quick fade
         if (on) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(hbx.getWindowToken(), 0);
-        if (fab != null) fab.setVisibility(on ? View.GONE : View.VISIBLE);
+        Motion.showButton(fab, !on); // Messages (fork): grows / shrinks instead of popping
         tbx.setVisibility(on || arcv || trcv ? View.GONE : View.VISIBLE);
         backs();
     }
@@ -2592,6 +2624,10 @@ public final class Main extends Activity implements Chat.Host {
         ly.addView(mn, lp);
         pop = ly;
         fr.addView(ly, fr.indexOfChild(notes), new FrameLayout.LayoutParams(-1, -1));
+        // Messages (fork): the menu grows from the corner next to what opened it
+        boolean menuRight = (Gravity.getAbsoluteGravity(lp.gravity, fr.getLayoutDirection())
+                & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT;
+        Motion.menuIn(mn, menuRight, lp.topMargin >= dn);
         backs();
     }
 
@@ -2601,7 +2637,7 @@ public final class Main extends Activity implements Chat.Host {
      */
     private boolean unpop() {
         if (pop == null) return false;
-        ((ViewGroup) pop.getParent()).removeView(pop);
+        Motion.menuOut(pop); // Messages (fork): fades out
         pop = null;
         backs();
         return true;
@@ -2783,7 +2819,7 @@ public final class Main extends Activity implements Chat.Host {
             boolean em = !arcv && !trcv && !srch && f == null && tot == 0 && lok && pks.isEmpty();
             ycard.setVisibility(em ? View.VISIBLE : View.GONE);
             if (em) none.setVisibility(View.GONE);
-            if (fab != null && pks.isEmpty()) fab.setVisibility(em ? View.GONE : View.VISIBLE);
+            if (fab != null && pks.isEmpty()) Motion.showButton(fab, !em); // Messages (fork)
         }
     }
 
@@ -2837,6 +2873,7 @@ public final class Main extends Activity implements Chat.Host {
             tbr = null;
             tset();
             filt();
+            Motion.fadeIn(box, 150); // Messages (fork): the list changes w/ a quick fade
         }, k -> {
             if (k == 0 || ids[k] == Db.FCODE) return false;
             fedit(ids[k], INBOX);
@@ -3633,6 +3670,7 @@ public final class Main extends Activity implements Chat.Host {
                     bd.addView(UiHelper.choiceRow(this, "Message text size",
                             new String[]{"Small", "Normal", "Large"}, sp.getInt("tsz", 1), k -> {
                                 sp.edit().putInt("tsz", k).apply();
+                                Motion.beforeThemeChange(this); // Messages (fork): fades instead of jumping
                                 recreate();
                             }));
                     break;

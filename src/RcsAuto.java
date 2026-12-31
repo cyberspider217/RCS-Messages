@@ -349,11 +349,27 @@ final class RcsAuto {
                 db.sv("nd:" + key,th + "," + now + ",0," + ad);
                 plan(cx,db);
             }
+            earlyReceipt(cx,db,id,key);
         }
         catch (android.database.SQLException | SecurityException | IllegalStateException | IllegalArgumentException ex) {
             return res + ". History write failed: " + ex.getMessage();
         }
         return res;
+    }
+
+    /**
+     * Messages (fork): applies a receipt that arrived before the row of this sent message was stored.
+     * @param cx  any context
+     * @param db  the store
+     * @param id  the wire message id
+     * @param key the row key
+     */
+    private static void earlyReceipt(Context cx, Db db, String id, String key) {
+        int rc = db.takeParkedReceipt(id);
+        if (rc <= Db.RNONE) return;
+        db.urk(key, rc);
+        if (rc >= Db.RDLV) got(cx,db,id);
+        RcsClient.p("receipt: " + Db.rnm(rc) + " for " + id + " came before its row, applied to " + key);
     }
 
     /**

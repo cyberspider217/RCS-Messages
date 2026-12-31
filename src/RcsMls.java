@@ -34,9 +34,22 @@ final class RcsMls {
      * @throws IOException if an input value or Unicode string is invalid
      */
     static byte[] encodeApp(long generation, String text) throws IOException {
+        return encodeApp(generation, "", text);
+    }
+
+    /**
+     * Messages (fork): encodes an application SecretPayload whose inner CPIM carries message headers before the
+     * text part (a reaction's headers ride there, encrypted, the way RCC.16 moves CPIM headers inside).
+     * @param generation MLS generation used to encrypt this message
+     * @param heads      the header lines, each ending in CRLF (NS declarations first), or empty for none
+     * @param text       Unicode message text
+     * @return encoded SecretPayload bytes
+     * @throws IOException if an input value or Unicode string is invalid
+     */
+    static byte[] encodeApp(long generation, String heads, String text) throws IOException {
         u32(generation, "key generation");
         byte[] body = utf8(text);
-        byte[] cpim = cat(CPIM.getBytes(StandardCharsets.US_ASCII), body);
+        byte[] cpim = cat(utf8(heads), cat(CPIM.getBytes(StandardCharsets.US_ASCII), body));
         return new Wr().u16(1).u16(1).u32(generation).vec(cpim).out();
     }
 
@@ -118,7 +131,49 @@ final class RcsMls {
         r.end("SecretPayload");
         if (ver != 1) throw new IOException("SecretPayload version is not v1");
         if (typ != 1) throw new IOException("SecretPayload type is not application");
-        return new App(gen, parseCpim(body));
+        return new App(gen, parseCpim(body), messageHeads(body));
+    }
+
+    /**
+     * Messages (fork): reads the message header block at the start of an inner CPIM payload (the part
+     * {@link #parseCpim} skips) into {namespace, name, value} triples, resolving each "prefix." through its NS
+     * line. A reaction or reply in an encrypted chat names its target here.
+     * @param data decrypted SecretPayload content bytes
+     * @return the headers, empty when the block is empty or can't be read
+     */
+    static String[][] messageHeads(byte[] data) {
+        List<String> lines = new java.util.ArrayList<>();
+        int at = 0;
+        while (true) {
+            int end = at;
+            while (end < data.length && data[end] != 10) end++;
+            if (end >= data.length) return new String[0][];
+            String line = new String(data, at, end - at, StandardCharsets.UTF_8).replace("\r", "");
+            at = end + 1;
+            if (line.isEmpty()) break;
+            lines.add(line);
+        }
+        Map<String, String> ns = new HashMap<>();
+        for (String line : lines) {
+            if (!line.regionMatches(true, 0, "NS:", 0, 3)) continue;
+            String val = line.substring(3).trim();
+            int sp = val.indexOf(' ');
+            if (sp < 1) continue;
+            String uri = val.substring(sp + 1).trim();
+            if (uri.startsWith("<") && uri.endsWith(">")) ns.put(val.substring(0, sp), uri.substring(1, uri.length() - 1));
+        }
+        List<String[]> out = new java.util.ArrayList<>();
+        for (String line : lines) {
+            if (line.regionMatches(true, 0, "NS:", 0, 3)) continue;
+            int c = line.indexOf(':');
+            if (c < 1) continue;
+            String name = line.substring(0, c).trim(), val = line.substring(c + 1).trim();
+            int dot = name.indexOf('.');
+            String space = dot > 0 ? ns.get(name.substring(0, dot)) : "";
+            if (space == null) continue;
+            out.add(new String[]{space, dot > 0 ? name.substring(dot + 1) : name, val});
+        }
+        return out.toArray(new String[0][]);
     }
 
     /**
@@ -188,13 +243,27 @@ final class RcsMls {
     static final class App {
         final long generation;
         final String text;
+        /** Messages (fork): the inner message headers as {namespace, name, value}. */
+        final String[][] headers;
 
         /**
          * Holds one decoded application payload.
          * @param generation MLS message generation
          * @param text       decoded UTF-8 text
          */
-        App(long generation, String text) { this.generation = generation; this.text = text; }
+        App(long generation, String text) { this(generation, text, new String[0][]); }
+
+        /**
+         * Messages (fork): holds one decoded application payload w/ its inner message headers.
+         * @param generation MLS message generation
+         * @param text       decoded UTF-8 text
+         * @param headers    the inner message headers
+         */
+        App(long generation, String text, String[][] headers) {
+            this.generation = generation;
+            this.text = text;
+            this.headers = headers;
+        }
     }
 
     /**

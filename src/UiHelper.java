@@ -941,6 +941,9 @@ final class UiHelper {
         private int band = -1;
         private int color;
         private final Runnable step = this::advance;
+        /** Messages (fork): 0..1 while a smooth icon change runs (Material You look), else -1. */
+        private float blend = -1f;
+        private ValueAnimator blendRun;
 
         /**
          * Creates a glyph.
@@ -983,6 +986,24 @@ final class UiHelper {
         void swap(String name) {
             int[] m = Glyphs.get(name);
             if (m == (next == null ? mask : next)) return;
+            boolean shown = getCallback() instanceof View && ((View) getCallback()).isShown();
+            if (VEC && You.on && !shown) {
+                // Messages (fork): an icon that isn't on screen yet changes at once (no fade for nobody to see)
+                unscheduleSelf(step);
+                if (blendRun != null) blendRun.cancel();
+                mask = m;
+                nm = name;
+                next = null;
+                nx = null;
+                band = -1;
+                blend = -1f;
+                invalidateSelf();
+                return;
+            }
+            if (VEC && Motion.on()) {
+                blendTo(m, name);
+                return;
+            }
             unscheduleSelf(step);
             if (next != null) {
                 mask = next;
@@ -993,6 +1014,39 @@ final class UiHelper {
             band = 0;
             invalidateSelf();
             scheduleSelf(step, SystemClock.uptimeMillis() + FRAME);
+        }
+
+        /**
+         * Messages (fork): changes the icon smoothly: the old one shrinks and fades while the new one grows in.
+         * @param m    the new mask
+         * @param name the new glyph name
+         */
+        private void blendTo(int[] m, String name) {
+            if (blendRun != null) blendRun.cancel();
+            if (next != null) {
+                mask = next;
+                nm = nx;
+            }
+            next = m;
+            nx = name;
+            band = -1;
+            blend = 0f;
+            blendRun = ValueAnimator.ofFloat(0f, 1f);
+            blendRun.setDuration(200);
+            blendRun.setInterpolator(Motion.STANDARD);
+            blendRun.addUpdateListener(a -> {
+                blend = (Float) a.getAnimatedValue();
+                invalidateSelf();
+                if (blend >= 1f && next != null) {
+                    mask = next;
+                    nm = nx;
+                    next = null;
+                    nx = null;
+                    blend = -1f;
+                    invalidateSelf();
+                }
+            });
+            blendRun.start();
         }
 
         /**
@@ -1065,6 +1119,13 @@ final class UiHelper {
             float x = r.centerX() - sz / 2f, y = r.centerY() - sz / 2f;
             if (nx == null) {
                 vput(c, nm, x, y, sz / 24f, 255);
+                return;
+            }
+            if (blend >= 0f) {
+                // Messages (fork): the old icon shrinks to 60% and fades, the new one grows from 60%
+                float out = 1f - .4f * blend, in = .6f + .4f * blend, cx = r.centerX(), cy = r.centerY();
+                vput(c, nm, cx - sz * out / 2f, cy - sz * out / 2f, sz * out / 24f, Math.round(255 * (1f - blend)));
+                vput(c, nx, cx - sz * in / 2f, cy - sz * in / 2f, sz * in / 24f, Math.round(255 * blend));
                 return;
             }
             int t4 = Math.max(0, Math.min(16, band));
@@ -1847,6 +1908,27 @@ final class UiHelper {
         private float py;
         private boolean sw;
         private boolean no;
+        /** Messages (fork): true when that side's action takes the chat out of the list. */
+        private boolean startGoes, endGoes;
+
+        /**
+         * Messages (fork): says which sides take the chat out of the list, so the row slides away first.
+         * @param start true when the right swipe removes the chat
+         * @param end   true when the left swipe removes the chat
+         */
+        void removes(boolean start, boolean end) {
+            startGoes = start;
+            endGoes = end;
+        }
+
+        /** Messages (fork): a row that slid away earlier and shows again (Undo) comes back in place. */
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            Motion.swipeReset(this, row);
+            sv.setVisibility(INVISIBLE);
+            ev.setVisibility(INVISIBLE);
+        }
 
         /**
          * Builds the wrapper.
@@ -1939,13 +2021,19 @@ final class UiHelper {
                 float t = row.getTranslationX();
                 sw = false;
                 if (a == MotionEvent.ACTION_UP && t >= thr && srun != null) {
-                    rest();
-                    srun.run();
+                    if (startGoes && Motion.on()) Motion.swipeAway(this, row, true, srun); // Messages (fork)
+                    else {
+                        rest();
+                        srun.run();
+                    }
                     return true;
                 }
                 if (a == MotionEvent.ACTION_UP && t <= -thr && erun != null) {
-                    rest();
-                    erun.run();
+                    if (endGoes && Motion.on()) Motion.swipeAway(this, row, false, erun); // Messages (fork)
+                    else {
+                        rest();
+                        erun.run();
+                    }
                     return true;
                 }
                 rest();
@@ -2237,7 +2325,7 @@ final class UiHelper {
         tx.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         tx.setTextIsSelectable(true);
         nb.addView(tx, new LinearLayout.LayoutParams(0, -2, 1f));
-        Runnable shut = () -> host.removeView(nb);
+        Runnable shut = () -> Motion.snackOut(host, nb); // Messages (fork): fades out in the Material You look
         if (action != null) {
             nb.addView(link(cx, action, () -> {
                 shut.run();
@@ -2250,6 +2338,7 @@ final class UiHelper {
         nb.addView(iconButton(cx, "close", closeName, 0, DIM, shut));
         host.addView(nb, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.END));
         You.snack(host, nb, tx);
+        Motion.snackIn(nb); // Messages (fork)
     }
 
     /**

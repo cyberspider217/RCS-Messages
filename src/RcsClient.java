@@ -1414,7 +1414,16 @@ public class RcsClient {
      * @return one line naming what happened, shown in the user interface
      */
     static synchronized String rea(Context cx, Db db, long t4, String key, String tg, String tx, String bd, boolean rem) {
-        if (db.loc(t4) || db.seen(t4) || mlock(db.mode(t4),db.fp(t4))) return "No encrypted reaction channel. Nothing sent.";
+        // Messages (fork): in a chat w/ a live encrypted (MLS) group the reaction goes inside it, encrypted
+        boolean plainRefused = db.loc(t4) || db.seen(t4) || mlock(db.mode(t4),db.fp(t4));
+        try {
+            String sent = mlsReaction(cx, db, t4, key, tg, tx, bd, rem, plainRefused);
+            if (sent != null) return sent;
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException e4) {
+            err("encrypted reaction failed", e4);
+            return (rem ? "Reaction not removed: " : "Reaction not sent: ") + Tgm.fe(cx, String.valueOf(e4.getMessage()));
+        }
+        if (plainRefused) return "No encrypted reaction channel. Nothing sent.";
         try {
             if (tg.isEmpty() || xway(cx,db,t4)) return xrea(cx,db,t4,key,tx,bd,rem);
         } catch (IOException | RuntimeException e4) {
@@ -1444,6 +1453,56 @@ public class RcsClient {
             Tgm.RAP = oa;
             Tgm.RIP = oi;
         }
+    }
+
+    /**
+     * Messages (fork): sends a reaction inside the chat's encrypted (MLS) group: the reaction headers go in the
+     * inner CPIM and the usual reaction text is the body, so the other phone shows it on the message.
+     * Used for every chat whose plain RCS reaction is refused (encrypted chats), and for live encrypted chats
+     * w/ Android users and encrypted groups, where a plain RCS reaction would end the encryption.
+     * A 1:1 chat w/ a standard-only peer (iPhones) keeps the plain RCS reaction, which those phones show.
+     * @param plainRefused true when the plain RCS reaction isn't allowed in this chat
+     * @return the result line, or null when the chat has no live encrypted group to use
+     */
+    private static String mlsReaction(Context cx, Db db, long t4, String key, String tg, String tx, String bd,
+                                      boolean rem, boolean plainRefused) throws IOException, java.security.GeneralSecurityException {
+        if (tg.isEmpty()) return null;
+        android.content.SharedPreferences sp = cx.getSharedPreferences(Cid.PRF,0);
+        if (noE2ee(cx) && smode(db,t4) == Db.AUTO) return null;
+        Tel ln;
+        byte[] tk;
+        String mg;
+        try {
+            ln = asub(cx,db,t4);
+            tk = areg(sp,ln.msis);
+            mg = tk == null ? "" : mgid(cx,db,t4,ln,sp);
+            if (!mg.isEmpty() && ended(cx,ln,mg)) mg = "";
+        } catch (IOException | java.security.GeneralSecurityException | RuntimeException e4) {
+            return null; // no RCS line / no encrypted group: the usual reaction path decides
+        }
+        if (mg.isEmpty()) return null;
+        String gi = gidt(db,t4);
+        String[] pe = db.rec(t4);
+        if (gi.isEmpty() && pe.length != 1) return null;
+        // a phone w/o Google's MLS tag (an iPhone) gets the GSMA reaction headers and its own reaction wording;
+        // a plain RCS reaction to a message it got encrypted only shows there as text
+        boolean standardOnly = gi.isEmpty() && (db.cpb(pe,Long.MAX_VALUE,Long.MAX_VALUE) & 4) == 0;
+        String to = !gi.isEmpty() ? gi : RcsAuto.nums(cx,ln,pe)[0];
+        // the GSMA form reads the body as the reaction itself, so a standard-only phone gets the bare emoji
+        String body = tx.isEmpty() || standardOnly ? bd : Tgm.xrt(rem, null, bd, tx);
+        String added = db.gv("rmy:" + key); // the id of our reaction message, which a GSMA removal names
+        String heads = standardOnly ? Tgm.reactionHeadsGsma(rem && !added.isEmpty() ? added : tg, rem)
+                : Tgm.reactionHeads(tg, rem);
+        String id = Mtg.send(MlsIn.open(cx,ln.msis), tk, to, mg.getBytes(StandardCharsets.UTF_8), body, null, heads);
+        if (rem) {
+            db.clearReaction(key, "");
+            db.del("rmy:" + key);
+        } else {
+            db.setReaction(key, "", bd, System.currentTimeMillis());
+            db.sv("rmy:" + key, id);
+        }
+        p("reaction: thread " + t4 + " " + (rem ? "removal" : "reaction") + " sent encrypted as " + id);
+        return (rem ? "reaction removed, " : "reaction sent, ") + "grpc-status 0";
     }
 
     /**
@@ -3272,7 +3331,17 @@ public class RcsClient {
             p("pull: " + id + " is an MLS message of an unknown kind (" + mw.mime + "), dropped");
             return id; // Messages (fork): acknowledged, see above
         }
-        if (mw != null) return MlsIn.app(cx, db, g4, tk, id, ad, gi, mw, sb);
+        if (mw != null) {
+            // Messages (fork): keep the outer headers besides the MLS ones; a phone may name a reaction's target there
+            try {
+                mw.outer = java.util.Arrays.stream(Tgm.headers(pb))
+                        .filter(h -> !h[0].equals(MlsWire.NS) && !h[0].equals(MlsWire.IM) && !h[0].isEmpty())
+                        .toArray(String[][]::new);
+            } catch (IOException ex) {
+                mw.outer = new String[0][];
+            }
+            return MlsIn.app(cx, db, g4, tk, id, ad, gi, mw, sb);
+        }
         if (!gi.isEmpty() && own(cx, ad)) {
             p("pull: " + id + " type " + ity + " in group " + gi + " from own line " + ad + ", not stored");
             return id;
@@ -3315,7 +3384,8 @@ public class RcsClient {
                 return id;
             }
             try {
-                Tgm.typingIn(cx, gi.isEmpty() ? db.tid(ad, 0) : db.tid(gi, 1), ad, ty);
+                // Messages (fork): under the chat's own id, so an encrypted (local) chat shows it too
+                Tgm.typingIn(cx, db.chatOf(gi.isEmpty() ? db.tid(ad, 0) : db.tid(gi, 1)), ad, ty);
             } catch (IOException e4) {
                 err("typing: invalid isComposing from " + ad, e4);
             }
@@ -3339,6 +3409,7 @@ public class RcsClient {
                     System.currentTimeMillis());
             p("pull: " + id + " from " + ad + ", reaction " + ("1".equals(rx[2]) ? "removed" : "added")
                     + (rk.isEmpty() ? ", which names no local row" : " on " + rk));
+            Tgm.typingDone(db.chatOf(gi.isEmpty() ? db.tid(ad, 0) : db.tid(gi, 1)), ad); // Messages (fork): a reaction isn't typing
             if (rr) rsnd(cx, g4, tk, ad, Db.RDLV, ci, gi);
             return id;
         }
@@ -3437,11 +3508,17 @@ public class RcsClient {
         long ts = System.currentTimeMillis();
         String key = db.add(th, 0, tx, ts, wt, 0, fu, fm, ad);
         db.lnk(id, key);
-        Notify.message(cx, th, ad, !tx.isEmpty() ? tx : fu != null ? RcsFt.label(fm) : Chat.NOSHOW, ts, id);
+        // Messages (fork): a reaction that came only as its text (an iPhone's "Reacted 😹 to ...") goes on the
+        // quoted message and its text row is hidden, the same as an SMS reaction
+        String[] textReaction = fu == null && !tx.isEmpty() ? Tgm.smsReaction(tx) : null;
+        boolean reactedByText = textReaction != null && !db.reactText(th, key, ad, textReaction[0], textReaction[1],
+                "1".equals(textReaction[2]), ts).isEmpty();
+        if (reactedByText) p("pull: " + id + " from " + ad + ", reaction read from its words, thread " + th);
+        else Notify.message(cx, th, ad, !tx.isEmpty() ? tx : fu != null ? RcsFt.label(fm) : Chat.NOSHOW, ts, id);
         db.lnk(ci, key);
         String rp = Tgm.replyId(hs);
         if (!rp.isEmpty()) db.setReplyWire(key, rp);
-        Tgm.typingPut(th, ad, 0L);
+        Tgm.typingDone(db.chatOf(th), ad); // Messages (fork): also blocks a late "is typing" right after the message
         if (rr && mfb != null) {
             // Messages (fork): an encrypted file gets the MLS-signed delivered receipt like an encrypted text (no
             // read receipt, like MlsIn); a plain receipt here makes Google Messages end the encrypted chat

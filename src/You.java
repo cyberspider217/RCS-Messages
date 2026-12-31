@@ -216,6 +216,7 @@ final class You {
      */
     static void mode(Activity ac, int k) {
         if (k == mode(ac)) return;
+        Motion.beforeThemeChange(ac); // Messages (fork): a picture of the old look, faded out after the redraw
         ac.getSharedPreferences(Cid.PRF, 0).edit().putInt("thm", k).putBoolean("black", k == 2).apply();
         if (Build.VERSION.SDK_INT >= 31) {
             ac.getSystemService(android.app.UiModeManager.class).setApplicationNightMode(
@@ -1184,7 +1185,9 @@ final class You {
         pw[0].setElevation(dp(cx, 3));
         pw[0].setOutsideTouchable(true);
         mn.measure(android.view.View.MeasureSpec.UNSPECIFIED, android.view.View.MeasureSpec.UNSPECIFIED);
+        pw[0].setAnimationStyle(0); // Messages (fork): Motion.menuIn draws the opening instead
         pw[0].showAsDropDown(anchor, 0, -(anchor.getHeight() + mn.getMeasuredHeight() + dp(cx, 8)));
+        Motion.menuIn(mn, false, false);
     }
 
     // ---------------------------------------------------------------- motion (Material 3 durations and easing)
