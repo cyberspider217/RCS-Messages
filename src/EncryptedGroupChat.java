@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Messages (fork): the end-to-end encryption (MLS) side of changing who's in an encrypted RCS group.
-// UNTESTED: written from Google Messages' request layout and RCC.16, never run against real phones.
 package dev.oddbyte.jivingjibe;
 
 import android.content.Context;
@@ -16,7 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Builds the MLS part that Google Messages adds to a member change in an encrypted group, and keeps the new
+ * Builds the MLS part that goes with a member change in an encrypted group, and keeps the new
  * encryption state only once the server took the change.
  *
  * <h2>The MLS part ("control message")</h2>
@@ -30,8 +29,8 @@ import java.util.UUID;
  * KickGroupUsers in field 9.
  *
  * <h2>Not done yet</h2>
- * Leaving an encrypted group (Google Messages sends a "remove me" proposal; we leave without one) and renaming
- * it (Google Messages encrypts the name).
+ * Leaving an encrypted group with a "remove me" proposal (we leave without one) and renaming it (the name
+ * would have to be encrypted).
  */
 final class EncryptedGroupChat {
     /** Native MLS operations used here (see mls/src/lib.rs). */

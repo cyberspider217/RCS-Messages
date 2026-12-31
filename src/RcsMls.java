@@ -40,7 +40,7 @@ final class RcsMls {
         return new Wr().u16(1).u16(1).u32(generation).vec(cpim).out();
     }
 
-    /** Messages (fork): the inner CPIM head of the file-key message of an encrypted file (as Google Messages / iPhones send it). */
+    /** Messages (fork): the inner CPIM head of the file-key message of an encrypted file. */
     static final String FCPIM = "\r\nContent-Type: message/mls-rcs-file-info\r\n\r\n";
 
     /**

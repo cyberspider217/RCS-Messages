@@ -552,8 +552,8 @@ final class RcsAuto {
     // ---------------------------------------------------------------- Messages (fork): encrypted file send
 
     /**
-     * Sends a picture / file end-to-end encrypted into a 1:1 MLS chat, in the form Google Messages and iPhones
-     * use: the file (and a thumbnail for pictures) encrypted w/ RCC.16 Annex C and uploaded as message/mls-ft,
+     * Sends a picture / file end-to-end encrypted into a 1:1 MLS chat, in the RCC.16 form:
+     * the file (and a thumbnail for pictures) encrypted w/ RCC.16 Annex C and uploaded as message/mls-ft,
      * their keys in an RCC.16 FileInfo inside an MLS application message ({@code <mls-file>}), all in an FT-HTTP
      * document w/ the MLS Epoch-Authenticator and Era-ID headers. A caption goes after it as an encrypted text.
      * @param cx   any context

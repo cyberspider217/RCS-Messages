@@ -21,7 +21,7 @@ import java.util.function.Function;
  * <ul>
  *   <li>AddGroupUsers: 1 request header, 2 group id, 3 the people to add (repeated)</li>
  *   <li>KickGroupUsers: 1 request header, 2 group id, 3 the people to remove (repeated).
- *       Leaving a group is removing yourself, the same way Google Messages does it.</li>
+ *       Leaving a group is removing yourself.</li>
  *   <li>ChangeGroupProfile: 1 request header, 2 group id, 4 profile, where the profile holds the name as
  *       9 subject = {1 content type "text/plain; charset=utf-8", 2 the name as bytes}</li>
  * </ul>
@@ -226,7 +226,7 @@ final class GroupChat {
     static void rename(Context context, Db db, long thread, String name) throws IOException {
         String groupId = groupIdOf(db, thread);
         String ownNumber = ownNumberInGroup(context, db, thread);
-        // Google Messages encrypts the name of an encrypted group; sending it in plain text would show it to the
+        // An encrypted group's name has to be encrypted too; sending it in plain text would show it to the
         // server, so encrypted groups can't be renamed yet
         if (EncryptedGroupChat.isEncrypted(context, db, ownNumber, groupId)) {
             throw new IOException("encrypted groups can't be renamed yet");
@@ -526,7 +526,7 @@ final class GroupChat {
     // ---- Wording -------------------------------------------------------------------------------------------
 
     /**
-     * Words an event the way Google Messages does: "Alex left", "You added Sam", "Alex named the group “Trip”".
+     * Words an event in a short sentence: "Alex left", "You added Sam", "Alex named the group “Trip”".
      * @param event  the event
      * @param nameOf gives the contact name of a number
      * @return the sentence, or empty for an unknown kind
