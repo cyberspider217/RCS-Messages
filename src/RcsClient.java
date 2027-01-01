@@ -3330,6 +3330,7 @@ public class RcsClient {
             p("pull: " + id + " " + GroupChat.handleUpdate(cx, db, g4.msis(), gi, pb));
             return id;
         }
+        boolean mlsFi = false; // Messages (fork): set when an MLS payload carries a file-info key for a combined image+text
         MlsWire mw;
         try {
             mw = MlsWire.read(pb);
@@ -3350,7 +3351,18 @@ public class RcsClient {
             } catch (IOException ex) {
                 mw.outer = new String[0][];
             }
-            return MlsIn.app(cx, db, g4, tk, id, ad, gi, mw, sb);
+            String appResult = MlsIn.app(cx, db, g4, tk, id, ad, gi, mw, sb);
+            // Messages (fork): a combined E2EE image+text message has its file key in the MLS payload.
+            // MlsIn.app() decrypted and stored the key; now fall through to the FT-HTTP download path
+            // instead of returning, so the file gets downloaded and stored alongside the caption text.
+            if (appResult != null && appResult.startsWith(MlsIn.FILE_INFO_PREFIX)) {
+                p("pull: " + id + " combined E2EE image+text, file key stored, proceeding to FT download");
+                tx = ptx(pb);
+                mlsFi = true;
+                // fall through to file transfer processing below
+            } else {
+                return appResult;
+            }
         }
         if (!gi.isEmpty() && own(cx, ad)) {
             p("pull: " + id + " type " + ity + " in group " + gi + " from own line " + ad + ", not stored");
@@ -3441,9 +3453,12 @@ public class RcsClient {
         // file; download it and store the row with the file. A failed download leaves the message on the server
         // (no ack) for 2 more deliveries, then stores a note instead of an empty "Can't show this message" row.
         String fu = null, fm = null;
-        byte[] mfb = null; // Messages (fork): the <mls-file> MLS message of a decrypted encrypted file, for its receipt
-        String mfe = null;
-        if (tx.isEmpty() && wt == Db.WRCS) {
+        // Messages (fork): the MLS message bytes for a decrypted encrypted file's signed delivered receipt.
+        // For a standalone <mls-file> this is set from the XML; for a combined E2EE image+text it comes from
+        // the MLS wire data that MlsIn.app() already decrypted.
+        byte[] mfb = mlsFi ? mw.body : null;
+        String mfe = mlsFi ? mw.era : null;
+        if ((tx.isEmpty() || mlsFi) && wt == Db.WRCS) {
             String fd = RcsFt.doc(pb);
             if (!fd.isEmpty()) {
                 RcsFt.Info fi = RcsFt.parse(fd);
@@ -3471,6 +3486,9 @@ public class RcsClient {
                                 fu = gf.uri;
                                 fm = gf.type;
                                 wt = Db.WMLS;
+                                // Messages (fork): the caption may be in the FileInfo subject field (RCC.16)
+                                if (tx.isEmpty() && inf.subject != null && inf.subject.fileName != null)
+                                    tx = inf.subject.fileName;
                                 db.del("ftn:" + id);
                                 db.del("fk:" + id); // the file keys are only needed until the file is open
                                 p("ft: " + id + " from " + ad + ", encrypted " + fm + " received and decrypted");
@@ -3479,6 +3497,25 @@ public class RcsClient {
                                 db.del("fk:" + id);
                                 tx = "Encrypted picture or file that Messages couldn't open. Ask them to send it again.";
                             }
+                        } else if (mlsFi) {
+                            // Messages (fork): combined E2EE image+text — the <mls-file> element is absent because
+                            // the file key was delivered inside the regular MLS CPIM payload. The key was decrypted
+                            // and stored under fk:<id> by MlsIn.app() earlier in this method.
+                            String kept = db.gv("fk:" + id);
+                            if (kept.isEmpty())
+                                throw new IOException("file key not found for combined E2EE message " + id);
+                            byte[] sec = java.util.Base64.getDecoder().decode(kept);
+                            MlsMedia.FileInfo inf = RcsFt.info(sec);
+                            RcsFt.Got gf = RcsFt.open(cx, fi, inf.file, tk);
+                            fu = gf.uri;
+                            fm = gf.type;
+                            wt = Db.WMLS;
+                            // Messages (fork): the caption may be in the FileInfo subject field (RCC.16)
+                            if (tx.isEmpty() && inf.subject != null && inf.subject.fileName != null)
+                                tx = inf.subject.fileName;
+                            db.del("ftn:" + id);
+                            db.del("fk:" + id);
+                            p("ft: " + id + " from " + ad + ", combined E2EE " + fm + " received and decrypted");
                         } else {
                         RcsFt.Got gf = RcsFt.fetch(cx, fi, tk);
                         fu = gf.uri;

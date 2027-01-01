@@ -32,6 +32,9 @@ import org.json.JSONObject;
 final class MlsIn {
     static final String CHAT = "tachyon";
     static final String GONE = "MLS package reference is not stored for this line";
+    /** Messages (fork): prefix returned by app() when it decrypted file-info instead of text;
+     *  callers strip this to get the inbox id and proceed to the FT-HTTP download path. */
+    static final String FILE_INFO_PREFIX = "\0fk:";
     static final int RMAX = 5;
     static final long RBAS = 2000L;
     private static final ConcurrentHashMap<String, Object> LK = new ConcurrentHashMap<>();
@@ -934,6 +937,18 @@ final class MlsIn {
         if (gera(lctx, outs[0], outs[11]) != erid) throw new IOException("MLS group Era-ID differs from the CPIM header");
         RcsMls.App appm = RcsMls.decodeApp(outs[2], outs[3], msid, erid);
         if (appm.generation != rdu32(outs[6])) throw new IOException("MLS application generation differs from the verified message");
+
+        // Messages (fork): a combined E2EE image+text message carries file-info in the MLS payload instead of text.
+        // Decrypt and store the file key (like fileInfo() does) so the FT-HTTP download path can use it, then advance
+        // the MLS epoch state. Don't store a message row — the caller (inb) will handle the file transfer and text.
+        if (appm.isFileInfo()) {
+            RcsClient.p("mls in: " + msid + " is a file-info payload (" + appm.innerContentType + "), storing key for FT download");
+            lctx.stor.receive(lctx.line, CHAT, snap.revision(), outs[0], utf8("c:f:" + msid), new byte[0], "");
+            flush(lctx, sink);
+            sink.sv("fk:" + inid, java.util.Base64.getEncoder().encodeToString(outs[2]));
+            return FILE_INFO_PREFIX + inid;
+        }
+
         // Messages (fork): a reaction names its target in the inner CPIM headers; it goes on that message, not into
         // the chat as text. The header names (no values) are logged so a new peer's format shows in a shared log.
         if (appm.headers.length > 0) RcsClient.p("mls in: " + msid + " inner headers " + headerNames(appm.headers));

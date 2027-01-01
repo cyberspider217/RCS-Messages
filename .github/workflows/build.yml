@@ -1,0 +1,99 @@
+name: Build & Release APKs
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y cmake make zip
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager --install "build-tools;37.0.0" "platforms;android-36" "ndk;29.0.14206865" "platform-tools"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/mls
+          key: rust-${{ hashFiles('mls/Cargo.lock') }}
+          restore-keys: rust-
+
+      - name: Decode signing keystore
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > /tmp/release.jks
+
+      - name: Build APKs
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          KS: /tmp/release.jks
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+        run: ./build.sh
+
+      - name: Read version
+        id: version
+        run: |
+          read VC VN < VERSION
+          echo "code=$VC" >> "$GITHUB_OUTPUT"
+          echo "name=$VN" >> "$GITHUB_OUTPUT"
+
+      - name: Generate checksums
+        run: |
+          cd out
+          sha256sum *.apk > checksums-sha256.txt
+          cat checksums-sha256.txt
+
+      - name: Create release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Messages ${{ steps.version.outputs.name }}
+          body: |
+            ## Messages ${{ steps.version.outputs.name }}
+
+            Install the APK that matches your device architecture. Most modern phones need `messages-arm64-v8a.apk`.
+
+            Verify the signing key hash against the value in `checksums-sha256.txt`.
+          files: |
+            out/messages-*.apk
+            out/checksums-sha256.txt
+          draft: false
+          prerelease: false
+
+      - name: Upload APKs as artifact (non-tag builds)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: apks-${{ github.sha }}
+          path: out/
