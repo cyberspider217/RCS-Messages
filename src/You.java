@@ -978,7 +978,8 @@ final class You {
                 ? ((android.view.ViewGroup) w).getChildAt(0) : w;
         Drawable d = b.getBackground();
         if (!(d instanceof UiHelper.Box)) return;
-        tailOn(b, mine, 24);
+        // Messages (fork): Default-style bubbles have smaller corners than Minimal ones
+        tailOn(b, mine, BubbleStyle.timeInside(b.getContext()) ? BubbleStyle.RADIUS : 24);
     }
 
     /**
@@ -2297,7 +2298,20 @@ final class You {
      * @return the view (16dp tall)
      */
     static android.view.View receipt(Context cx, int state) {
-        int size = dp(cx, 15), step = dp(cx, 9), count = state == 1 ? 1 : 2;
+        return receipt(cx, state, UiHelper.DIM, UiHelper.DEEP, 15);
+    }
+
+    /**
+     * Messages (fork): the same receipt marks in any color and size, e.g. inside a bubble (Default bubble style).
+     * @param cx     any context
+     * @param state  1 sent, 2 delivered, 3 read
+     * @param color  the marks' color
+     * @param behind the color behind them (the ring between two circles, the check on a filled circle)
+     * @param sizeDp the height of one circle, in dp
+     * @return the view
+     */
+    static android.view.View receipt(Context cx, int state, int color, int behind, float sizeDp) {
+        int size = dp(cx, sizeDp), step = Math.round(size * .6f), count = state == 1 ? 1 : 2;
         boolean filled = state == 3;
         android.view.View v = new android.view.View(cx) {
             private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2305,14 +2319,14 @@ final class You {
 
             @Override
             protected void onDraw(Canvas c) {
-                float r = size / 2f - dp(cx, 1), stroke = dp(cx, 1.4f);
+                float r = size / 2f - dp(cx, 1), stroke = dp(cx, 1.4f) * Math.min(1f, size / (float) dp(cx, 15));
                 for (int k = 0; k < count; k++) {
                     float cx0 = size / 2f + k * step, cy0 = getHeight() / 2f;
                     // a ring of chat background around the front circle keeps the two apart where they overlap
                     pt.setStyle(Paint.Style.FILL);
-                    pt.setColor(UiHelper.DEEP);
+                    pt.setColor(behind);
                     if (k > 0) c.drawCircle(cx0, cy0, r + stroke, pt);
-                    pt.setColor(UiHelper.DIM);
+                    pt.setColor(color);
                     if (filled) c.drawCircle(cx0, cy0, r, pt);
                     else {
                         pt.setStyle(Paint.Style.STROKE);
@@ -2327,7 +2341,7 @@ final class You {
                     pt.setStrokeWidth(stroke);
                     pt.setStrokeCap(Paint.Cap.ROUND);
                     pt.setStrokeJoin(Paint.Join.ROUND);
-                    pt.setColor(filled ? UiHelper.DEEP : UiHelper.DIM);
+                    pt.setColor(filled ? behind : color);
                     c.drawPath(check, pt);
                 }
             }

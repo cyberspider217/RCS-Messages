@@ -605,8 +605,10 @@ final class Chat {
         rows.setClipChildren(false);
         rows.setPadding(12 * unit, 0, 12 * unit, 8 * unit);
         if (You.on) rows.setPadding(You.dp(ac, 16), 0, You.dp(ac, 16), You.dp(ac, 16));
+        if (BubbleStyle.timeInside(ac)) rows.setPadding(You.dp(ac, 12), 0, You.dp(ac, 12), You.dp(ac, 16)); // Messages (fork)
         list = new Lsv(ac, rows);
-        if (You.on) list.times = new TimeSwipe(ac, () -> hold == null); // Messages (fork): swipe left for times
+        // Messages (fork): swipe left for times (not needed when every bubble shows its time)
+        if (You.on && !BubbleStyle.timeInside(ac)) list.times = new TimeSwipe(ac, () -> hold == null);
         list.setFillViewport(true);
         list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> {
             if (!fix) {
@@ -2307,7 +2309,10 @@ final class Chat {
             ln.addView(av, ap);
         }
         ln.addView(wrap(mg));
-        You.cluster(ln, mg.mine, first, last);
+        boolean inside = BubbleStyle.timeInside(ac);
+        // Messages (fork): both bubble styles join a run's bubbles w/ small corners on the sender side
+        if (inside) BubbleStyle.cluster(ln, mg.mine, first, last);
+        else You.cluster(ln, mg.mine, first, last);
         if (You.on && You.tails(ac)) { // Messages (fork): optional bubble tails
             if (last) You.tail(ln, mg.mine);
             else You.tailRoom(ln, mg.mine); // keeps the run's edges lined up w/ the tailed bubble
@@ -2331,7 +2336,8 @@ final class Chat {
             statusLine.setTag(Motion.META_TAG, Boolean.TRUE); // Messages (fork)
             if (((ViewGroup) statusLine).getChildCount() > 0) cl.addView(statusLine, mp); // Messages (fork): none when empty
         }
-        cl.setLayoutParams(gap(-1, You.on ? (first ? 12 : 2) : first ? 8 : 4));
+        cl.setLayoutParams(gap(-1, inside ? (first ? BubbleStyle.NEW_SENDER_GAP : BubbleStyle.SAME_SENDER_GAP)
+                : You.on ? (first ? 12 : 2) : first ? 8 : 4));
         return cl;
     }
 
@@ -2455,6 +2461,19 @@ final class Chat {
             bd.setTag(Motion.REACTION_TAG, Boolean.TRUE); // Messages (fork)
             bd.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
             int bh = bd.getMeasuredHeight();
+            if (You.on && BubbleStyle.timeInside(ac)) {
+                // Messages (fork): Default bubble style: a small round chip hangs under the bubble's sender-side corner
+                BubbleStyle.reaction(bd);
+                bd.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+                bh = bd.getMeasuredHeight();
+                bp.bottomMargin = bh - You.dp(ac, 4);
+                FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2,
+                        Gravity.BOTTOM | (mg.mine ? Gravity.END : Gravity.START));
+                cp.setMarginStart(You.dp(ac, 12));
+                cp.setMarginEnd(You.dp(ac, 12));
+                wp.addView(bd, cp);
+                return wp;
+            }
             if (You.on) {
                 // Messages (fork): the chip overlaps the bubble's lower edge on the side toward the middle of the
                 // screen, like Google Messages (their bubble: lower right; mine: lower left); the bubble keeps its size
@@ -2655,7 +2674,14 @@ final class Chat {
                 mg.mine ? 1 : 2);
         if (ns && !mg.mine) tv.setTextColor(UiHelper.DIM);
         if (You.on && !ns) links(tv, tc);
-        if (mg.rp == null && mg.uri == null) return tv;
+        boolean inside = BubbleStyle.timeInside(ac); // Messages (fork): the time, lock and checks inside the bubble
+        if (mg.rp == null && mg.uri == null) return inside ? BubbleStyle.textBubble(ac, tv, insideTime(mg, tc, fl)) : tv;
+        if (inside && mg.rp == null) {
+            // Messages (fork): a picture / video / file sits in a bubble frame, its caption and time under it
+            Drawable frame = tv.getBackground();
+            tv.setBackground(null);
+            return BubbleStyle.mediaBubble(ac, frame, attView(mg, false), mg.body.isEmpty() ? null : tv, insideTime(mg, tc, fl));
+        }
         if (You.on && mg.rp == null) {
             // Messages (fork): like Google Messages, a picture / video stands on its own (rounded, no bubble
             // around it) and its caption is a bubble of its own under it. A file / voice message gets the bubble
@@ -2684,7 +2710,30 @@ final class Chat {
             tv.setPadding(2 * unit, 6 * unit, 2 * unit, 0);
             cl.addView(tv);
         }
+        if (inside) { // Messages (fork): a reply keeps the time line inside too
+            BubbleStyle.roundAll(cl);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            tp.gravity = Gravity.END;
+            tp.topMargin = You.dp(ac, 4);
+            tp.setMarginEnd(You.dp(ac, 4));
+            cl.addView(insideTime(mg, tc, fl), tp);
+        }
         return cl;
+    }
+
+    /** Messages (fork): the time line inside a bubble (Default bubble style): lock, time, check marks. */
+    private View insideTime(Msg mg, int ink, int fill) {
+        return BubbleStyle.timeLine(ac, time(mg.ts), mg.xp == Db.WMLS || mg.xp == Db.WETF, insideChecks(mg), ink, fill);
+    }
+
+    /**
+     * Messages (fork): the check marks inside one of my bubbles: 1 sent, 2 delivered, 3 read, 0 none (theirs,
+     * sending, failed, or a text while the SMS/MMS receipts setting is off).
+     */
+    private int insideChecks(Msg mg) {
+        if (!mg.mine || busy.contains(mg.key) || mg.st == SENDING || mg.st == FAILED) return 0;
+        if ((mg.xp == Db.WSMS || mg.xp == Db.WMMS) && !ac.getSharedPreferences(Cid.PRF, 0).getBoolean("sms_receipts", false)) return 0;
+        return mg.st == READ ? 3 : mg.st == DELIVERED ? 2 : mg.st == SENT ? 1 : 0;
     }
 
     /**
@@ -2879,9 +2928,11 @@ final class Chat {
             tt.setText(sl);
             rw.setGravity(Gravity.CENTER_VERTICAL);
             rw.addView(tt);
-            View marks = You.receipt(ac, receipt); // the word, then the check marks on its right
-            ((LinearLayout.LayoutParams) marks.getLayoutParams()).setMarginStart(You.dp(ac, 4));
-            rw.addView(marks);
+            if (!BubbleStyle.timeInside(ac)) { // Messages (fork): Default-style bubbles carry their own check marks
+                View marks = You.receipt(ac, receipt); // the word, then the check marks on its right
+                ((LinearLayout.LayoutParams) marks.getLayoutParams()).setMarginStart(You.dp(ac, 4));
+                rw.addView(marks);
+            }
             rw.setContentDescription(sl);
         } else if (mg.key.equals(lastMine) && st >= SENT && st <= READ) {
             boolean rd = st == READ;
@@ -2966,6 +3017,7 @@ final class Chat {
         if (You.on && !stk) {
             View mv = You.media(ac, at.image, at.an, at.still, at.length, MEDIA_W, MEDIA_H);
             if (mv != null) {
+                if (BubbleStyle.timeInside(ac)) BubbleStyle.frameMedia(ac, mv); // Messages (fork): inside a bubble frame
                 bx.addView(mv);
                 if (bx.isAttachedToWindow()) Motion.mediaLoaded(mv); // Messages (fork): loaded late, fades in
                 bx.setContentDescription((at.still != null ? "Video " : "Photo ") + at.name);

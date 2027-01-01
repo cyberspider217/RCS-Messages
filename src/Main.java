@@ -3758,13 +3758,17 @@ public final class Main extends Activity implements Chat.Host {
                                 Motion.beforeThemeChange(this); // Messages (fork): fades instead of jumping
                                 recreate();
                             }));
-                    // Messages (fork): sent bubble colors for every chat (a chat can override them in Details)
-                    bd.addView(UiHelper.header(this, "Message colors"));
+                    // Messages (fork): bubble style, picked from two side-by-side previews (Default | Minimal)
+                    bd.addView(UiHelper.header(this, "Message bubbles"));
+                    bd.addView(BubbleStyle.picker(this));
                     bd.addView(UiHelper.switchRow(this, "Bubble tails", You.tails(this), v -> {
                         sp.edit().putBoolean("bubble_tails", v).apply();
                         BubbleColors.version++; // open chats redraw their bubbles
                         BubbleColors.updatePreviewTails(this); // the color preview shows the tails too, in place
+                        BubbleStyle.updatePicker(this); // and so do both style previews
                     }));
+                    // Messages (fork): sent bubble colors for every chat (a chat can override them in Details)
+                    bd.addView(UiHelper.header(this, "Message colors"));
                     BubbleColors.addRows(this, bd, 0, () -> sopen("look"));
                     // Messages (fork): launcher icon: the color one or a black-and-white one (no gray)
                     bd.addView(UiHelper.header(this, "Icon"));
