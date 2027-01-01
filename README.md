@@ -29,6 +29,7 @@ RCS Messages is a fork of [JivingJibe](https://oddbyte.dev/git/oddbyte/jivingjib
 ## 🧩 Compatibility
 
 This app works best on Cape Cellular running on official GrapheneOS devices. There are known quirks with other carriers not working, such as Tracfone.
+- RCS Messages currently does not work with IMSI Rotation. Please turn it off until it is fixed.
 
 ## 🖼️ Screenshots
 
