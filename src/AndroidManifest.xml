@@ -57,7 +57,6 @@
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.APP_MESSAGING" />
             </intent-filter>
             <intent-filter>
@@ -83,6 +82,34 @@
                 <data android:mimeType="application/x-tgsticker" />
             </intent-filter>
         </activity>
+
+        <!-- Messages (fork): the launcher entries, one per app icon (Settings > Appearance > App icon) -->
+        <activity-alias
+            android:name="dev.oddbyte.jivingjibe.IconColor"
+            android:targetActivity="dev.oddbyte.jivingjibe.Main"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_messages"
+            android:roundIcon="@mipmap/ic_messages"
+            android:label="Messages">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="dev.oddbyte.jivingjibe.IconBlackWhite"
+            android:targetActivity="dev.oddbyte.jivingjibe.Main"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_messages_bw"
+            android:roundIcon="@mipmap/ic_messages_bw"
+            android:label="Messages">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <receiver
             android:name="dev.oddbyte.jivingjibe.Main$SmsRx"

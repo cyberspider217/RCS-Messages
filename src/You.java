@@ -960,6 +960,210 @@ final class You {
         d.invalidateSelf();
     }
 
+    /** True when Settings > Appearance > Bubble tails is on (off by default). */
+    static boolean tails(Context cx) {
+        return cx.getSharedPreferences(Cid.PRF, 0).getBoolean("bubble_tails", false);
+    }
+
+    /**
+     * Adds a curled tail at the bottom corner on the sender's side of the last bubble in a run (right for mine,
+     * left for theirs). Text bubbles only; pictures w/o a bubble keep their plain corners.
+     * @param ln   the row that holds the bubble frame as its last child
+     * @param mine true for a sent message
+     */
+    static void tail(android.view.ViewGroup ln, boolean mine) {
+        if (!on || ln.getChildCount() == 0) return;
+        android.view.View w = ln.getChildAt(ln.getChildCount() - 1);
+        android.view.View b = w instanceof android.view.ViewGroup && ((android.view.ViewGroup) w).getChildCount() > 0
+                ? ((android.view.ViewGroup) w).getChildAt(0) : w;
+        Drawable d = b.getBackground();
+        if (!(d instanceof UiHelper.Box)) return;
+        tailOn(b, mine, 24);
+    }
+
+    /**
+     * Gives one bubble view a tail: its background (a Box or a GradientDrawable) is wrapped, and the view gets the
+     * tail's room as extra padding on the sender side.
+     * @param b      the bubble view
+     * @param mine   true for the right side
+     * @param radius the bubble's corner radius in dp
+     */
+    static void tailOn(android.view.View b, boolean mine, float radius) {
+        Drawable d = b.getBackground();
+        if (d == null || d instanceof Tail) return;
+        float density = b.getResources().getDisplayMetrics().density;
+        int room = Math.round(Tail.WIDTH * density); // the tail is drawn inside the view, in extra side padding
+        b.setBackground(new Tail(d, mine, density, radius));
+        b.setPadding(b.getPaddingLeft() + (mine ? 0 : room), b.getPaddingTop(), b.getPaddingRight() + (mine ? room : 0),
+                b.getPaddingBottom());
+    }
+
+    /** Takes a tail from {@link #tailOn} off a bubble view again (its background and padding go back). */
+    static void tailOff(android.view.View b) {
+        Drawable d = b.getBackground();
+        if (!(d instanceof Tail)) return;
+        Tail t = (Tail) d;
+        int room = Math.round(Tail.WIDTH * b.getResources().getDisplayMetrics().density);
+        b.setBackground(t.bubble);
+        b.setPadding(b.getPaddingLeft() - (t.mine ? 0 : room), b.getPaddingTop(), b.getPaddingRight() - (t.mine ? room : 0),
+                b.getPaddingBottom());
+    }
+
+    /**
+     * A compose field hint w/ a small lock in front, e.g. "RCS message" in an end-to-end encrypted chat.
+     * @param field the compose field (for its hint color and text size)
+     * @param text  the hint text
+     * @return the hint
+     */
+    static CharSequence lockHint(android.widget.TextView field, String text) {
+        float size = field.getTextSize();
+        int color = field.getCurrentHintTextColor();
+        Drawable lock = new Drawable() {
+            private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            public void draw(Canvas c) {
+                Path p = Icons.get("lock");
+                if (p == null) return;
+                android.graphics.Rect b = getBounds();
+                c.save();
+                c.translate(b.left, b.top);
+                c.scale(b.width() / 24f, b.height() / 24f);
+                pt.setColor(color);
+                c.drawPath(p, pt);
+                c.restore();
+            }
+
+            @Override
+            public void setAlpha(int a) {
+            }
+
+            @Override
+            public void setColorFilter(android.graphics.ColorFilter f) {
+            }
+
+            @Override
+            public int getOpacity() {
+                return android.graphics.PixelFormat.TRANSLUCENT;
+            }
+        };
+        int side = Math.round(size * 1.05f);
+        lock.setBounds(0, 0, side, side);
+        android.text.SpannableString s = new android.text.SpannableString("\u00a0 " + text);
+        s.setSpan(new android.text.style.ImageSpan(lock, android.text.style.DynamicDrawableSpan.ALIGN_CENTER), 0, 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
+    }
+
+    /** Leaves the tail's room beside a bubble w/o a tail, so every bubble in a run lines up on the sender side. */
+    static void tailRoom(android.view.ViewGroup ln, boolean mine) {
+        if (!on || ln.getChildCount() == 0) return;
+        android.view.View w = ln.getChildAt(ln.getChildCount() - 1);
+        if (!(w.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams)) return;
+        android.view.ViewGroup.MarginLayoutParams lp = (android.view.ViewGroup.MarginLayoutParams) w.getLayoutParams();
+        int room = Math.round(Tail.WIDTH * w.getResources().getDisplayMetrics().density);
+        if (mine) lp.setMarginEnd(lp.getMarginEnd() + room);
+        else lp.setMarginStart(lp.getMarginStart() + room);
+        w.setLayoutParams(lp);
+    }
+
+    /** A bubble background plus its tail; the bubble leaves {@link #WIDTH} dp free on the sender side for it. */
+    private static final class Tail extends Drawable {
+        static final float WIDTH = 7;
+        private final Drawable bubble;
+        private final boolean mine;
+        private final float dp, radius;
+        private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path(), body = new Path();
+
+        Tail(Drawable bubble, boolean mine, float dp, float radius) {
+            this.bubble = bubble;
+            this.mine = mine;
+            this.dp = dp;
+            this.radius = radius;
+            bubble.setCallback(new Drawable.Callback() { // a recolored bubble (editor preview) redraws its tail too
+                @Override
+                public void invalidateDrawable(Drawable who) {
+                    invalidateSelf();
+                }
+
+                @Override
+                public void scheduleDrawable(Drawable who, Runnable what, long when) {
+                }
+
+                @Override
+                public void unscheduleDrawable(Drawable who, Runnable what) {
+                }
+            });
+        }
+
+        /** The bubble's fill, read at draw time (the editor preview changes it). */
+        private int fill() {
+            if (bubble instanceof UiHelper.Box) return ((UiHelper.Box) bubble).fill();
+            if (bubble instanceof android.graphics.drawable.GradientDrawable) {
+                android.content.res.ColorStateList c = ((android.graphics.drawable.GradientDrawable) bubble).getColor();
+                if (c != null) return c.getDefaultColor();
+            }
+            return 0;
+        }
+
+        @Override
+        protected void onBoundsChange(android.graphics.Rect r) {
+            int room = Math.round(WIDTH * dp);
+            bubble.setBounds(mine ? r.left : r.left + room, r.top, mine ? r.right - room : r.right, r.bottom);
+            float w = r.width() - room, h = r.height(), u = dp, t = WIDTH * dp;
+            // drawn for the right side (mine) in the bubble's own space, then mirrored for theirs
+            path.reset();
+            path.moveTo(w - 3 * u, h - 17 * u);                              // on the bubble's side
+            path.cubicTo(w - .5f * u, h - 7 * u, w + 1.5f * u, h - 1.5f * u, w + t, h); // out and down to the tip
+            path.cubicTo(w + 2 * u, h + .2f * u, w - 3 * u, h - .8f * u, w - 9 * u, h - 4 * u); // curls back under
+            path.close();
+            if (!mine) {
+                android.graphics.Matrix flip = new android.graphics.Matrix();
+                flip.setScale(-1, 1, w / 2f, 0);
+                path.transform(flip);
+                path.offset(room, 0);
+            }
+            // see-through bubbles: leave out the part under the bubble so it isn't drawn twice (darker)
+            body.reset();
+            body.addRoundRect(mine ? 0 : room, 0, mine ? w : w + room, h, radius * u, radius * u, Path.Direction.CW);
+            path.op(body, Path.Op.DIFFERENCE);
+            path.offset(r.left, r.top);
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            bubble.draw(c);
+            pt.setColor(fill());
+            c.drawPath(path, pt);
+        }
+
+        @Override
+        public void setAlpha(int a) {
+            bubble.setAlpha(a);
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter f) {
+            bubble.setColorFilter(f);
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+
+        @Override
+        public boolean isStateful() {
+            return bubble.isStateful();
+        }
+
+        @Override
+        protected boolean onStateChange(int[] state) {
+            return bubble.setState(state);
+        }
+    }
+
     /** Status line under a bubble: labelSmall, onSurfaceVariant, inset like the bubble text. */
     static void meta(android.widget.LinearLayout rw) {
         if (!on) return;
@@ -2083,6 +2287,54 @@ final class You {
         rw.setContentDescription(tk == 1 ? "Text messages, SMS or MMS" : tk == 3 ? "End-to-end encrypted RCS chat" : "RCS chat");
         rw.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, -2));
         return rw;
+    }
+
+    /**
+     * Receipt marks beside a sent bubble: one outlined check circle = sent, two outlined = delivered, two filled =
+     * read.
+     * @param cx    any context
+     * @param state 1 sent, 2 delivered, 3 read
+     * @return the view (16dp tall)
+     */
+    static android.view.View receipt(Context cx, int state) {
+        int size = dp(cx, 15), step = dp(cx, 9), count = state == 1 ? 1 : 2;
+        boolean filled = state == 3;
+        android.view.View v = new android.view.View(cx) {
+            private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Path check = new Path();
+
+            @Override
+            protected void onDraw(Canvas c) {
+                float r = size / 2f - dp(cx, 1), stroke = dp(cx, 1.4f);
+                for (int k = 0; k < count; k++) {
+                    float cx0 = size / 2f + k * step, cy0 = getHeight() / 2f;
+                    // a ring of chat background around the front circle keeps the two apart where they overlap
+                    pt.setStyle(Paint.Style.FILL);
+                    pt.setColor(UiHelper.DEEP);
+                    if (k > 0) c.drawCircle(cx0, cy0, r + stroke, pt);
+                    pt.setColor(UiHelper.DIM);
+                    if (filled) c.drawCircle(cx0, cy0, r, pt);
+                    else {
+                        pt.setStyle(Paint.Style.STROKE);
+                        pt.setStrokeWidth(stroke);
+                        c.drawCircle(cx0, cy0, r - stroke / 2, pt);
+                    }
+                    check.reset();
+                    check.moveTo(cx0 - r * .45f, cy0 + r * .02f);
+                    check.lineTo(cx0 - r * .1f, cy0 + r * .38f);
+                    check.lineTo(cx0 + r * .48f, cy0 - r * .32f);
+                    pt.setStyle(Paint.Style.STROKE);
+                    pt.setStrokeWidth(stroke);
+                    pt.setStrokeCap(Paint.Cap.ROUND);
+                    pt.setStrokeJoin(Paint.Join.ROUND);
+                    pt.setColor(filled ? UiHelper.DEEP : UiHelper.DIM);
+                    c.drawPath(check, pt);
+                }
+            }
+        };
+        v.setContentDescription(state == 3 ? "Read" : state == 2 ? "Delivered" : "Sent");
+        v.setLayoutParams(new android.widget.LinearLayout.LayoutParams(size + (count - 1) * step, size));
+        return v;
     }
 
     /** A small lock icon (14dp) w/ a 4dp gap after it, e.g. before an encrypted message's time. */

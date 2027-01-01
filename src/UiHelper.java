@@ -539,6 +539,11 @@ final class UiHelper {
             return this;
         }
 
+        /** Messages (fork): the face fill, e.g. for a bubble tail drawn in the same color. */
+        int fill() {
+            return fill;
+        }
+
         /**
          * Builds the eight radius values a round rect path takes.
          * @return the radii in device pixels

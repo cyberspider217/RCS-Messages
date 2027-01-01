@@ -3,4 +3,5 @@
 <!-- Copyright (C) 2026 Kururin -->
 <resources>
     <color name="ic_msg_bg">#FFFFFF</color>
+    <color name="ic_msg_bg_bw">#FFFFFF</color>
 </resources>

@@ -116,6 +116,20 @@ final class Chat {
         Cursor messages(long tid, long[] lo, long[] hi, int n, boolean nw);
 
         /**
+         * Messages (fork): reads which chat actions apply (Mute / Unmute, Archive / Unarchive, Block / Unblock,
+         * Move to trash) on a worker, then hands them over on the main thread.
+         * @param tid  the thread id
+         * @param show gets the item labels and their actions, in menu order
+         */
+        void chatActions(long tid, java.util.function.Consumer<java.util.LinkedHashMap<String, Runnable>> show);
+
+        /**
+         * Messages (fork): opens the Verify encryption page of a 1:1 chat.
+         * @param tid the thread id
+         */
+        void verify(long tid);
+
+        /**
          * Finds the messages of a thread whose text holds a query. Blocking, worker thread.
          * @param tid the thread id
          * @param q   the text to find
@@ -522,6 +536,8 @@ final class Chat {
     private File recFile, shotFile;
     private Uri shot;
     private Consumer<String> pickEmoji;
+    /** Messages (fork): true while the compose hint shows the lock. */
+    private boolean hintLock;
     private String attach, reply = "", newKey, lastMine = "", playUri, ttl = "", hnt, subject = "";
     private boolean on, rcs, group, stick = true, stale, reading, wtop, wend = true, pbsy, fix, subOn, bdy;
     private int panel, sending, pack, ano, lvo, vspn = -1;
@@ -590,6 +606,7 @@ final class Chat {
         rows.setPadding(12 * unit, 0, 12 * unit, 8 * unit);
         if (You.on) rows.setPadding(You.dp(ac, 16), 0, You.dp(ac, 16), You.dp(ac, 16));
         list = new Lsv(ac, rows);
+        if (You.on) list.times = new TimeSwipe(ac, () -> hold == null); // Messages (fork): swipe left for times
         list.setFillViewport(true);
         list.setOnScrollChangeListener((vw, sx, sy, ox, oy) -> {
             if (!fix) {
@@ -940,6 +957,17 @@ final class Chat {
 
     /** Opens the more menu at the top right. */
     private void more() {
+        // Messages (fork): Mute, Archive, Block and Move to trash come from the app (it reads their state first)
+        if (You.on) host.chatActions(tid, this::more);
+        else more(null);
+    }
+
+    /**
+     * Opens the more menu w/ extra items.
+     * @param extra more items and their actions, or null
+     */
+    private void more(java.util.LinkedHashMap<String, Runnable> extra) {
+        if (!on) return;
         FrameLayout ly = new FrameLayout(ac);
         ly.setClickable(true);
         ly.setOnClickListener(vw -> unpop());
@@ -950,17 +978,29 @@ final class Chat {
         if (group) it = java.util.Arrays.stream(it).filter(item -> !item.equals("Safety code")).toArray(String[]::new);
         if (You.on) it = java.util.Arrays.stream(it).filter(x -> !x.equals("Colour") && !x.equals("Background"))
                 .toArray(String[]::new);
+        if (You.on) { // Messages (fork): Chat theme (bubble colors) right after Details
+            java.util.List<String> items = new java.util.ArrayList<>(java.util.Arrays.asList(it));
+            items.add(1, "Chat theme");
+            int verify = items.indexOf("Safety code");
+            if (verify >= 0) items.set(verify, "Verify encryption");
+            if (extra != null) items.addAll(extra.keySet());
+            it = items.toArray(new String[0]);
+        }
         String[] its = it;
         View mn = UiHelper.menu(ac, it, ix -> {
             unpop();
             String lb = its[ix];
-            if (lb.equals("Colour")) {
+            if (extra != null && extra.containsKey(lb)) {
+                root.post(extra.get(lb));
+            } else if (lb.equals("Verify encryption")) {
+                host.verify(tid);
+            } else if (lb.equals("Colour")) {
                 root.post(this::colourPick);
             } else if (lb.equals("Background")) {
                 root.post(this::wallPick);
             } else if (lb.equals("Safety code")) {
                 root.post(this::safety);
-            } else if (lb.equals("Details")) {
+            } else if (lb.equals("Details") || lb.equals("Chat theme")) {
                 host.details(tid);
             } else {
                 subject = host.subjDraft(tid);
@@ -1227,7 +1267,7 @@ final class Chat {
     private View composer() {
         bars = UiHelper.column(ac);
         bars.setPadding(12 * unit, 0, 12 * unit, 0);
-        field = UiHelper.field(new Rich(ac), hint());
+        field = UiHelper.field(new Rich(ac), hint().toString());
         if (Build.VERSION.SDK_INT >= 31) field.setOnReceiveContentListener(IMGS, this::rcv);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -1348,6 +1388,7 @@ final class Chat {
         if (!on) return;
         rcs = !host.texting(tid);
         if (rec == null) field.setHint(hint());
+        hintLock = You.on && rcs && confirmedEncrypted(); // Messages (fork)
         sendButton.setBackground(new UiHelper.Box(ac, rcs ? UiHelper.MINE : UiHelper.MSMS,
                 rcs ? UiHelper.MINL : UiHelper.MSML, UiHelper.GROUND, true));
         You.send(sendButton, rcs);
@@ -1574,6 +1615,9 @@ final class Chat {
             msgs.add(mg);
             if (mg.mine && wend) lastMine = mg.key;
         }
+        boolean lockNow = You.on && rcs && confirmedEncrypted(); // Messages (fork): the compose lock follows the chat
+        if (lockNow != hintLock && rec == null && field != null) field.setHint(hint());
+        hintLock = lockNow;
         long now = System.currentTimeMillis(), wt = Long.MAX_VALUE;
         for (Msg mg : msgs) if (rcsd(mg) && now - mg.ts < SLOW && late.contains(mg.key)) wt = Math.min(wt, mg.ts + SLOW - now);
         root.removeCallbacks(lag);
@@ -1844,7 +1888,7 @@ final class Chat {
         boolean tail = !run(cmsg, rpos + 1 < msgs.size() ? msgs.get(rpos + 1) : null);
         boolean bsyk = busy.contains(cmsg.key), slwk = slow(cmsg);
         boolean mrow = tail || cmsg.mine && (bsyk || cmsg.st == SENDING || cmsg.st == FAILED || slwk);
-        return Arrays.asList("m", cmsg.key, head, tail, cmsg.key.equals(hk), cmsg.key.equals(lastMine), rcs, bsyk, slwk,
+        return Arrays.asList("m", BubbleColors.version, lastOfChat(cmsg), cmsg.key, head, tail, cmsg.key.equals(hk), cmsg.key.equals(lastMine), rcs, bsyk, slwk,
                 cmsg.mine, cmsg.unread, cmsg.body, cmsg.uri, cmsg.wire, cmsg.sender, cmsg.rp, cmsg.ts, cmsg.xp, cmsg.st,
                 new ArrayList<>(cmsg.rc.entrySet()), group && !cmsg.mine && (head || tail) ? who(cmsg) : null,
                 qmsg == null ? null : who(qmsg), qmsg == null ? null : preview(qmsg), mrow ? time(cmsg.ts) : null,
@@ -2264,6 +2308,10 @@ final class Chat {
         }
         ln.addView(wrap(mg));
         You.cluster(ln, mg.mine, first, last);
+        if (You.on && You.tails(ac)) { // Messages (fork): optional bubble tails
+            if (last) You.tail(ln, mg.mine);
+            else You.tailRoom(ln, mg.mine); // keeps the run's edges lined up w/ the tailed bubble
+        }
         cl.addView(ln, new LinearLayout.LayoutParams(-2, -2));
         String code = mg.mine ? null : host.otp(mg.body);
         if (code != null) {
@@ -2274,12 +2322,14 @@ final class Chat {
         boolean bz = mg.mine && (busy.contains(mg.key) || mg.st == SENDING || mg.st == FAILED || slow(mg));
         if (You.on && bz && mg.st != FAILED) ln.setAlpha(.6f);
         ln.setTag(Motion.BUBBLE_TAG, Boolean.TRUE); // Messages (fork): found again when the message changes
+        // Messages (fork): the time (and lock) shown when the chat is swiped left
+        ln.setTag(TimeSwipe.STAMP_TAG, new TimeSwipe.Stamp(time(mg.ts), mg.xp == Db.WMLS || mg.xp == Db.WETF));
         if (last || bz) {
             LinearLayout.LayoutParams mp = gap(-2, 4);
             mp.setMarginStart(ind);
             View statusLine = meta(mg);
             statusLine.setTag(Motion.META_TAG, Boolean.TRUE); // Messages (fork)
-            cl.addView(statusLine, mp);
+            if (((ViewGroup) statusLine).getChildCount() > 0) cl.addView(statusLine, mp); // Messages (fork): none when empty
         }
         cl.setLayoutParams(gap(-1, You.on ? (first ? 12 : 2) : first ? 8 : 4));
         return cl;
@@ -2299,12 +2349,81 @@ final class Chat {
         wp.addView(rg, new FrameLayout.LayoutParams(rg.getLayoutParams().width, rg.getLayoutParams().height,
                 Gravity.START | Gravity.CENTER_VERTICAL));
         touch(wp, rg, mg);
-        wp.setOnClickListener(vw -> tap(mg));
+        wp.setOnClickListener(vw -> {
+            if (!openLink(wp)) tap(mg); // Messages (fork): a tap on a link opens it
+        });
         wp.setOnLongClickListener(vw -> {
             lift(mg, wp);
             return true;
         });
         return wp;
+    }
+
+    /**
+     * Messages (fork): the check marks + word under a sent bubble. Only the newest message of the chat gets them,
+     * and only when it's yours (a reply after it hides them).
+     * @param mg the message
+     * @return 0 none (received, sending, failed, waiting too long), 1 sent, 2 delivered, 3 read
+     */
+    private int receiptState(Msg mg) {
+        if (!You.on || !mg.mine || busy.contains(mg.key) || slow(mg) || !lastOfChat(mg)) return 0;
+        // Messages (fork): texts show Sent / Delivered only when that setting is on (off by default)
+        if ((mg.xp == Db.WSMS || mg.xp == Db.WMMS) && !ac.getSharedPreferences(Cid.PRF, 0).getBoolean("sms_receipts", false)) return 0;
+        return mg.st == READ ? 3 : mg.st == DELIVERED ? 2 : mg.st == SENT ? 1 : 0;
+    }
+
+    /** Messages (fork): true when a message is the newest one in the chat (the list reaches the end). */
+    private boolean lastOfChat(Msg mg) {
+        return wend && !msgs.isEmpty() && msgs.get(msgs.size() - 1) == mg;
+    }
+
+    /** Messages (fork): view tag on a bubble text that holds links. */
+    private static final int LINK_TAG = 0x7f0f0052;
+
+    /**
+     * Messages (fork): marks web addresses, email addresses and phone numbers in a bubble as links (underlined, in
+     * the bubble's text color). The bubble keeps its own touch handling (swipe, hold); {@link #openLink} opens a
+     * link on tap.
+     */
+    private void links(TextView tv, int color) {
+        CharSequence text = tv.getText();
+        if (text == null || text.length() == 0) return;
+        android.text.SpannableString marked = new android.text.SpannableString(text);
+        if (!android.text.util.Linkify.addLinks(marked, android.text.util.Linkify.WEB_URLS
+                | android.text.util.Linkify.EMAIL_ADDRESSES | android.text.util.Linkify.PHONE_NUMBERS)) return;
+        tv.setText(marked);
+        tv.setLinkTextColor(color);
+        tv.setTag(LINK_TAG, Boolean.TRUE);
+    }
+
+    /**
+     * Messages (fork): opens the link under the finger of the last tap on a bubble, if there's one.
+     * @param wp the bubble frame
+     * @return true when a link opened (or was tried)
+     */
+    private boolean openLink(View wp) {
+        View found = Motion.findTagged(wp, LINK_TAG);
+        if (!(found instanceof TextView)) return false;
+        TextView tv = (TextView) found;
+        android.text.Layout layout = tv.getLayout();
+        if (layout == null || !(tv.getText() instanceof android.text.Spanned)) return false;
+        int[] at = new int[2];
+        tv.getLocationOnScreen(at);
+        float x = dwn[0] - at[0] - tv.getTotalPaddingLeft() + tv.getScrollX();
+        float y = dwn[1] - at[1] - tv.getTotalPaddingTop() + tv.getScrollY();
+        if (y < 0 || y > layout.getHeight()) return false;
+        int line = layout.getLineForVertical(Math.round(y));
+        if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return false;
+        int offset = layout.getOffsetForHorizontal(line, x);
+        android.text.style.URLSpan[] spans = ((android.text.Spanned) tv.getText())
+                .getSpans(offset, offset, android.text.style.URLSpan.class);
+        if (spans.length == 0) return false;
+        try {
+            ac.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(spans[0].getURL())));
+        } catch (android.content.ActivityNotFoundException ex) {
+            host.notice("No app can open this link");
+        }
+        return true;
     }
 
     /**
@@ -2516,6 +2635,15 @@ final class Chat {
         int tc = mg.mine ? UiHelper.onf(fl) : UiHelper.THMT;
         int td = mg.mine ? tdx() : 0;
         if (You.on && td == 0) tc = !mg.mine ? UiHelper.TEXT : sms ? You.SMS_INK : You.RCS_INK;
+        if (You.on && mg.mine && td == 0) { // Messages (fork): bubble / text colors picked in Settings or for this chat
+            int kind = BubbleColors.kindOf(mg.xp);
+            Integer own = BubbleColors.color(ac, kind, tid);
+            if (own != null) {
+                fl = own;
+                lt = own;
+            }
+            if (own != null || BubbleColors.textColor(ac, kind, tid) != null) tc = BubbleColors.shownText(ac, kind, tid);
+        }
         if (td > 0) {
             int[][] tb = tints();
             fl = tb[td][0];
@@ -2526,6 +2654,7 @@ final class Chat {
         TextView tv = UiHelper.bubble(ac, ns ? NOSHOW : mg.body, fl, lt, 200 * unit, tc,
                 mg.mine ? 1 : 2);
         if (ns && !mg.mine) tv.setTextColor(UiHelper.DIM);
+        if (You.on && !ns) links(tv, tc);
         if (mg.rp == null && mg.uri == null) return tv;
         if (You.on && mg.rp == null) {
             // Messages (fork): like Google Messages, a picture / video stands on its own (rounded, no bubble
@@ -2709,37 +2838,51 @@ final class Chat {
         String tm = time(mg.ts);
         TextView tt = UiHelper.text(ac, tm, UiHelper.DIM, false);
         tt.setFontFeatureSettings("tnum");
-        if (You.on && (mg.xp == Db.WMLS || mg.xp == Db.WETF)) rw.addView(You.lockMark(ac));
-        rw.addView(tt);
+        // Messages (fork): in the Material look, times and locks show when the chat is swiped left (TimeSwipe),
+        // so this line keeps only the status words
+        if (!You.on) rw.addView(tt);
         if (host.starred(mg.key)) {
             View sv = UiHelper.glyphView(ac, "star", UiHelper.WARNING, 1);
-            ((LinearLayout.LayoutParams) sv.getLayoutParams()).setMarginStart(8 * unit);
+            if (rw.getChildCount() > 0) ((LinearLayout.LayoutParams) sv.getLayoutParams()).setMarginStart(8 * unit);
             rw.addView(sv);
         }
         if (!mg.mine) {
             You.meta(rw);
             return rw;
         }
-        if (mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WSMS || mg.xp == Db.WMMS)) {
-            rw.addView(UiHelper.text(ac, mg.xp == Db.WSMS ? "Resent as SMS" : "Resent as MMS", UiHelper.DIM, false), inset(8));
+        if (!You.on && mg.wire != null && !mg.wire.isEmpty() && (mg.xp == Db.WSMS || mg.xp == Db.WMMS)) {
+            rw.addView(UiHelper.text(ac, mg.xp == Db.WSMS ? "Resent as SMS" : "Resent as MMS", UiHelper.DIM, false), inset(rw.getChildCount() == 0 ? 0 : 8));
         }
         int st = busy.contains(mg.key) ? SENDING : mg.st;
-        if (st == SENDING || st == FAILED) {
+        if (You.on && st == SENDING) {
+            // Messages (fork): no words while sending (the bubble is dimmed); check marks show sent / delivered / read
+        } else if (st == SENDING || st == FAILED) {
             boolean fl = st == FAILED;
             rw.addView(UiHelper.text(ac, fl ? "Not sent. Tap to retry." : "Sending", fl ? UiHelper.ERROR : UiHelper.DIM, false),
-                    inset(8));
+                    inset(rw.getChildCount() == 0 ? 0 : 8));
             if (fl) {
                 rw.setMinimumHeight(24 * unit);
                 rw.setOnClickListener(vw -> retry(mg));
             }
         } else if (slow(mg)) {
-            rw.addView(UiHelper.text(ac, "Not delivered yet, tap for options", UiHelper.DIM, false), inset(8));
+            rw.addView(UiHelper.text(ac, "Not delivered yet, tap for options", UiHelper.DIM, false), inset(rw.getChildCount() == 0 ? 0 : 8));
             rw.setMinimumHeight(24 * unit);
             rw.setOnClickListener(vw -> fall(mg));
-        } else if (You.on && mg.key.equals(lastMine) && st >= SENT && st <= READ) {
-            String sl = st == READ ? "Read" : st == DELIVERED ? "Delivered" : "Sent";
-            tt.setText(tm + " \u2022 " + sl);
-            rw.setContentDescription(tm + ", " + sl);
+        } else if (You.on) {
+            // Messages (fork): Sent / Delivered / Read, then check marks, under the newest message when it's yours
+            int receipt = receiptState(mg);
+            if (receipt == 0) {
+                You.meta(rw);
+                return rw;
+            }
+            String sl = receipt == 3 ? "Read" : receipt == 2 ? "Delivered" : "Sent";
+            tt.setText(sl);
+            rw.setGravity(Gravity.CENTER_VERTICAL);
+            rw.addView(tt);
+            View marks = You.receipt(ac, receipt); // the word, then the check marks on its right
+            ((LinearLayout.LayoutParams) marks.getLayoutParams()).setMarginStart(You.dp(ac, 4));
+            rw.addView(marks);
+            rw.setContentDescription(sl);
         } else if (mg.key.equals(lastMine) && st >= SENT && st <= READ) {
             boolean rd = st == READ;
             View mk = UiHelper.marks(ac, rd ? "read" : "sent", st == SENT ? 1 : 2, 4, rd ? UiHelper.LINK : UiHelper.DIM,
@@ -3208,7 +3351,8 @@ final class Chat {
         cl.addView(stack(mg), new LinearLayout.LayoutParams(-2, -2));
         cl.setGravity(mg.mine ? Gravity.END : Gravity.START);
         cl.setClipChildren(false);
-        cl.addView(meta(mg), gap(-2, 4));
+        View statusLine = meta(mg);
+        if (((ViewGroup) statusLine).getChildCount() > 0) cl.addView(statusLine, gap(-2, 4)); // Messages (fork)
         cl.setClickable(true);
         return cl;
     }
@@ -4011,8 +4155,25 @@ final class Chat {
      * Gives the field hint for the line of the thread.
      * @return the hint
      */
-    private String hint() {
-        return host.line(tid) < 0 ? "No line can send" : rcs ? "RCS message" : "Text message";
+    private CharSequence hint() {
+        String text = host.line(tid) < 0 ? "No line can send" : rcs ? "RCS message" : "Text message";
+        return You.on && rcs && confirmedEncrypted() && field != null ? You.lockHint(field, text) : text;
+    }
+
+    /**
+     * Messages (fork): true only when encryption is confirmed in use: the next message goes encrypted AND the newest
+     * RCS message in this chat (sent or received) really went end-to-end encrypted. A chat that only could be
+     * encrypted, or whose last RCS message went plain, gets no lock.
+     */
+    private boolean confirmedEncrypted() {
+        boolean route = hnt != null && (hnt.startsWith("MLS encrypted RCS") || hnt.startsWith("Waiting for encrypted file"));
+        if (!route || !wend) return false;
+        for (int k = msgs.size() - 1; k >= 0; k--) {
+            int wire = You.wire(msgs.get(k).xp);
+            if (wire == 3) return true; // the newest RCS message was encrypted
+            if (wire == 2) return false; // ... or it went plain
+        }
+        return false; // no RCS message yet
     }
 
     /**
@@ -4051,7 +4212,7 @@ final class Chat {
             String er = null;
             try {
                 Uri ur = host.photo(number);
-                if (ur != null) bm = decode(ac, ur, 96);
+                if (ur != null) bm = decode(ac, ur, Math.max(96, sd)); // Messages (fork): decoded at the shown size, not 96 px
             } catch (IOException | RuntimeException ex) {
                 er = ex.toString();
             }
@@ -4903,6 +5064,8 @@ final class Chat {
     /** The thread list: a scroll view that knows when a finger is down. */
     private static final class Lsv extends ScrollView {
         private boolean dn;
+        /** Messages (fork): swipe left to see the message times, or null. */
+        TimeSwipe times;
 
         /**
          * Builds the list with no overscroll effect and no scroll bar.
@@ -4926,7 +5089,26 @@ final class Chat {
             int actn = ev.getActionMasked();
             if (actn == MotionEvent.ACTION_DOWN) dn = true;
             else if (actn == MotionEvent.ACTION_UP || actn == MotionEvent.ACTION_CANCEL) dn = false;
+            if (times != null) { // Messages (fork): a left swipe moves the chat and shows the times
+                boolean was = times.active();
+                if (times.onTouch(this, getChildAt(0), ev)) {
+                    if (!was) { // the list and the touched bubble let go of this touch
+                        MotionEvent cancel = MotionEvent.obtain(ev);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                    return true;
+                }
+            }
             return super.dispatchTouchEvent(ev);
+        }
+
+        /** Messages (fork): draws the swiped-in message times over the content. */
+        @Override
+        protected void dispatchDraw(Canvas cv) {
+            super.dispatchDraw(cv);
+            if (times != null && getChildCount() > 0) times.draw(cv, this, (ViewGroup) getChildAt(0));
         }
     }
 
