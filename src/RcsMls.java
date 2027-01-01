@@ -131,7 +131,12 @@ final class RcsMls {
         r.end("SecretPayload");
         if (ver != 1) throw new IOException("SecretPayload version is not v1");
         if (typ != 1) throw new IOException("SecretPayload type is not application");
-        return new App(gen, parseCpim(body), messageHeads(body));
+        CpimResult cpim = parseCpimFull(body);
+        if (cpim.rawBody != null) {
+            // Messages (fork): the inner CPIM carries file-info (e.g. combined E2EE image+text from Google Messages)
+            return new App(gen, "", messageHeads(body), cpim.rawBody, cpim.contentType);
+        }
+        return new App(gen, cpim.text, messageHeads(body));
     }
 
     /**
@@ -239,19 +244,23 @@ final class RcsMls {
         return Base64.getEncoder().encodeToString(epochAuth);
     }
 
-    /** Holds an application generation and decoded text. */
+    /** Holds an application generation and decoded text, and optionally a file-info payload. */
     static final class App {
         final long generation;
         final String text;
         /** Messages (fork): the inner message headers as {namespace, name, value}. */
         final String[][] headers;
+        /** Messages (fork): the raw inner CPIM body bytes when the content type is not text/plain (e.g. file-info). */
+        final byte[] fileInfoBytes;
+        /** Messages (fork): the inner CPIM content type when it is not text/plain, null otherwise. */
+        final String innerContentType;
 
         /**
          * Holds one decoded application payload.
          * @param generation MLS message generation
          * @param text       decoded UTF-8 text
          */
-        App(long generation, String text) { this(generation, text, new String[0][]); }
+        App(long generation, String text) { this(generation, text, new String[0][], null, null); }
 
         /**
          * Messages (fork): holds one decoded application payload w/ its inner message headers.
@@ -259,11 +268,26 @@ final class RcsMls {
          * @param text       decoded UTF-8 text
          * @param headers    the inner message headers
          */
-        App(long generation, String text, String[][] headers) {
+        App(long generation, String text, String[][] headers) { this(generation, text, headers, null, null); }
+
+        /**
+         * Messages (fork): holds one decoded application payload that may carry file-info instead of text.
+         * @param generation      MLS message generation
+         * @param text            decoded UTF-8 text (empty for file-info payloads)
+         * @param headers         the inner message headers
+         * @param fileInfoBytes   the raw file-info protobuf bytes, or null for text messages
+         * @param innerContentType the inner CPIM content type when not text/plain, or null
+         */
+        App(long generation, String text, String[][] headers, byte[] fileInfoBytes, String innerContentType) {
             this.generation = generation;
             this.text = text;
             this.headers = headers;
+            this.fileInfoBytes = fileInfoBytes;
+            this.innerContentType = innerContentType;
         }
+
+        /** Returns true if this payload carries file-info (encrypted file key material) rather than text. */
+        boolean isFileInfo() { return fileInfoBytes != null; }
     }
 
     /**
@@ -296,6 +320,16 @@ final class RcsMls {
         return new Aad(mid, era, kind);
     }
 
+    /** Messages (fork): holds the parsed inner CPIM result, which may be text or file-info bytes. */
+    private static final class CpimResult {
+        final String text;       // decoded text, or empty for file-info
+        final byte[] rawBody;    // raw body bytes for non-text/plain content types
+        final String contentType; // inner content type (null when text/plain)
+
+        CpimResult(String text) { this.text = text; this.rawBody = null; this.contentType = null; }
+        CpimResult(byte[] rawBody, String contentType) { this.text = ""; this.rawBody = rawBody; this.contentType = contentType; }
+    }
+
     /**
      * Reads an inner CPIM payload the way bs8/fpsa reads it and returns its text/plain body.
      * The parser drops the message header block, because no field in it takes a check.
@@ -305,20 +339,28 @@ final class RcsMls {
      *     the charset is not UTF-8, Content-Length is not a length inside the body, or the body is not UTF-8
      */
     private static String parseCpim(byte[] data) throws IOException {
+        CpimResult r = parseCpimFull(data);
+        if (r.rawBody != null) throw new IOException("inner MIME type is " + r.contentType);
+        return r.text;
+    }
+
+    /**
+     * Messages (fork): reads an inner CPIM payload, accepting both text/plain and non-text content types
+     * (such as message/mls-rcs-file-info for combined E2EE image+text messages from Google Messages).
+     * @param data decrypted SecretPayload content bytes
+     * @return a CpimResult with either decoded text or the raw body bytes and content type
+     * @throws IOException when a header block has no end, Content-Type is absent, or (for text/plain)
+     *     the charset is not UTF-8, Content-Length is invalid, or the body is not UTF-8
+     */
+    private static CpimResult parseCpimFull(byte[] data) throws IOException {
         int[] pos = {0};
         heads(data, pos);
         Map<String, String> ch = heads(data, pos);
         String ct = ch.get("content-type");
         if (ct == null) throw new IOException("inner CPIM has no Content-Type header");
         String[] ps = ct.split(";");
-        if (!ps[0].trim().equalsIgnoreCase("text/plain")) throw new IOException("inner MIME type is " + ps[0].trim());
-        for (int x = 1; x < ps.length; x++) {
-            String[] kv = ps[x].split("=", 2);
-            if (!kv[0].trim().equalsIgnoreCase("charset")) continue;
-            String v = kv.length < 2 ? "" : kv[1].trim();
-            if (v.length() > 1 && v.startsWith("\"") && v.endsWith("\"")) v = v.substring(1, v.length() - 1);
-            if (!v.equalsIgnoreCase("utf-8")) throw new IOException("inner charset is " + v);
-        }
+        String mimeType = ps[0].trim();
+
         byte[] body = java.util.Arrays.copyOfRange(data, pos[0], data.length);
         String cl = ch.get("content-length");
         if (cl != null) {
@@ -328,7 +370,21 @@ final class RcsMls {
             if (n < 0 || n > body.length) throw new IOException("inner Content-Length is outside the body");
             if (n > 0) body = java.util.Arrays.copyOf(body, n);
         }
-        return text(body);
+
+        // Messages (fork): file-info payloads (e.g. from combined E2EE image+text) use a non-text/plain
+        // content type; return the raw bytes so the caller can process the file key material
+        if (!mimeType.equalsIgnoreCase("text/plain")) {
+            return new CpimResult(body, mimeType);
+        }
+
+        for (int x = 1; x < ps.length; x++) {
+            String[] kv = ps[x].split("=", 2);
+            if (!kv[0].trim().equalsIgnoreCase("charset")) continue;
+            String v = kv.length < 2 ? "" : kv[1].trim();
+            if (v.length() > 1 && v.startsWith("\"") && v.endsWith("\"")) v = v.substring(1, v.length() - 1);
+            if (!v.equalsIgnoreCase("utf-8")) throw new IOException("inner charset is " + v);
+        }
+        return new CpimResult(text(body));
     }
 
     /**
