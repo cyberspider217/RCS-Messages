@@ -208,6 +208,8 @@ public final class Main extends Activity implements Chat.Host {
         @Override
         public void onChange(boolean self) {
             phs.evictAll();
+            Context ap = getApplicationContext();
+            work.execute(() -> InboxCache.forgetAvatars(ap)); // Messages (fork): the remembered photos too
         }
     };
     /** True while {@code sbw} watches the SIM list. */
@@ -1832,6 +1834,7 @@ public final class Main extends Activity implements Chat.Host {
         work.execute(() -> {
             ArrayList<Object[]> rows = new ArrayList<>();
             ArrayList<String> bad = new ArrayList<>();
+            HashMap<Long, Uri> photoLater = new HashMap<>(); // Messages (fork): photos decoded after the list shows
             String er;
             Db.Fs fs = null;
             db.purge(System.currentTimeMillis() - 2592000000L);
@@ -1858,7 +1861,12 @@ public final class Main extends Activity implements Chat.Host {
                     Uri pu = !gp && pe.length == 1 ? photo(pe[0]) : null;
                     if (pu != null) {
                         ph = phs.get(pu.toString());
-                        if (ph == null) {
+                        if (ph == null && You.on) {
+                            // Messages (fork): a photo kept from last time, else a letter avatar until fillInLater
+                            ph = InboxCache.cachedAvatar(this, pu.toString(), side);
+                            if (ph != null) phs.put(pu.toString(), ph);
+                            else photoLater.put(t, pu);
+                        } else if (ph == null) {
                             try {
                                 ph = Chat.decode(this, pu, side);
                                 phs.put(pu.toString(), ph);
@@ -1884,7 +1892,7 @@ public final class Main extends Activity implements Chat.Host {
                     boolean nd = rs.getInt(7) != 1 && (rs.isNull(5) || rs.getInt(5) != 1) && ts < nag;
                     rows.add(new Object[]{t, nm, pv, ts, uc, pe, ph, fc, fs.kind(t, gp, pe, kn),
                             f4 != null && f4[1] > 0 && ts <= f4[1], f4 == null ? 0L : f4[0],
-                            f4 != null && f4[3] > 0 && ts <= f4[3], nd, You.on ? routeOf(t, ts) : 0});
+                            f4 != null && f4[3] > 0 && ts <= f4[3], nd, You.on ? quickRoute(t) : 0});
                 }
             } catch (RuntimeException ex) {
                 er = ex.toString();
@@ -1920,6 +1928,67 @@ public final class Main extends Activity implements Chat.Host {
                 fill(box, rows, err, fz);
                 if (!bad.isEmpty()) notice("Contact photo not loaded. " + String.join("; ", bad));
             });
+            if (You.on) fillInLater(rows, photoLater, side, err, fz); // Messages (fork): badges + photos, after the list shows
+        });
+    }
+
+    /**
+     * Messages (fork): a chat's route badge for the first draw of the list: the one worked out this run, else the one
+     * remembered from the last run (working it out takes a route check per chat, which made the list slow to show).
+     * @param t the thread id
+     * @return the route
+     */
+    private int quickRoute(long t) {
+        long[] known = routes.get(t);
+        return known != null ? (int) known[1] : InboxCache.rememberedRoute(this, t);
+    }
+
+    /**
+     * Messages (fork): second pass over a shown chat list, on the worker: works out each chat's route badge and decodes
+     * the contact photos that weren't kept, then redraws the rows that changed and remembers both for the next start.
+     * @param rows       the rows just shown
+     * @param photoLater the photos to decode, by thread id
+     * @param side       the photo size in px
+     * @param err        the read error of the list, or empty
+     * @param fz         the folder snapshot
+     */
+    private void fillInLater(ArrayList<Object[]> rows, HashMap<Long, Uri> photoLater, int side, String err, Db.Fs fz) {
+        ArrayList<Object[]> better = new ArrayList<>(rows.size());
+        HashMap<Long, Integer> routesNow = new HashMap<>();
+        ArrayList<String> bad = new ArrayList<>();
+        boolean changed = false;
+        for (Object[] row : rows) {
+            Object[] r = row.clone();
+            long t = (Long) r[0];
+            int route = routeOf(t, (Long) r[3]);
+            routesNow.put(t, route);
+            if (route != (Integer) r[13]) {
+                r[13] = route;
+                changed = true;
+            }
+            Uri pu = photoLater.get(t);
+            if (pu != null) {
+                try {
+                    Bitmap bm = Chat.decode(this, pu, side);
+                    phs.put(pu.toString(), bm);
+                    InboxCache.keepAvatar(this, pu.toString(), side, bm);
+                    r[6] = bm;
+                    changed = true;
+                } catch (IOException ex) {
+                    bad.add(r[1] + ": " + ex.getMessage());
+                }
+            }
+            better.add(r);
+        }
+        InboxCache.rememberRoutes(this, routesNow);
+        if (!changed && bad.isEmpty()) return;
+        boolean redraw = changed;
+        hd.post(() -> {
+            if (isDestroyed() || lst != rows) return; // a newer read already replaced this list
+            if (redraw) lst = better;
+            if (vw != INBOX || box == null) return;
+            if (redraw) fill(box, better, err, fz);
+            if (!bad.isEmpty()) notice("Contact photo not loaded. " + String.join("; ", bad));
         });
     }
 
@@ -3622,7 +3691,7 @@ public final class Main extends Activity implements Chat.Host {
         bd.addView(You.lead(srow("Chats", You.on ? "Encryption, receipts, typing, folders" : "Receipts, typing, folders", () -> sopen("chat")), "chat"));
         bd.addView(You.lead(srow("Notifications", "Chat bubbles", () -> sopen("note")), "bell"));
         if (You.on) bd.addView(You.gap(this));
-        bd.addView(You.lead(srow("Appearance", You.on ? "Theme, message text size" : "Theme, bubbles, font", () -> sopen("look")), "palette"));
+        bd.addView(You.lead(srow("Appearance", You.on ? "Theme, text size, bubble colors" : "Theme, bubbles, font", () -> sopen("look")), "palette"));
         bd.addView(You.lead(srow("Stickers and reactions", "Packs and quick reactions", () -> sopen("stik")), "mood"));
         if (You.on) bd.addView(You.gap(this));
         bd.addView(You.lead(srow("Privacy and safety", "Device identifiers", () -> sopen("priv")), "shield"));
@@ -3689,6 +3758,24 @@ public final class Main extends Activity implements Chat.Host {
                                 Motion.beforeThemeChange(this); // Messages (fork): fades instead of jumping
                                 recreate();
                             }));
+                    // Messages (fork): bubble style, picked from two side-by-side previews (Default | Minimal)
+                    bd.addView(UiHelper.header(this, "Message bubbles"));
+                    bd.addView(BubbleStyle.picker(this));
+                    bd.addView(UiHelper.switchRow(this, "Bubble tails", You.tails(this), v -> {
+                        sp.edit().putBoolean("bubble_tails", v).apply();
+                        BubbleColors.version++; // open chats redraw their bubbles
+                        BubbleColors.updatePreviewTails(this); // the color preview shows the tails too, in place
+                        BubbleStyle.updatePicker(this); // and so do both style previews
+                    }));
+                    // Messages (fork): sent bubble colors for every chat (a chat can override them in Details)
+                    bd.addView(UiHelper.header(this, "Message colors"));
+                    BubbleColors.addRows(this, bd, 0, () -> sopen("look"));
+                    // Messages (fork): launcher icon: the color one or a black-and-white one (no gray)
+                    bd.addView(UiHelper.header(this, "Icon"));
+                    bd.addView(UiHelper.choiceRow(this, "App icon", new String[]{"Color", "Black and white"},
+                            VerifyKeys.icon(this), k -> {
+                                VerifyKeys.icon(this, k); // Android closes the app; it opens w/ the new icon next time
+                            }));
                     break;
                 }
                 bd.addView(UiHelper.choiceRow(this, "Message bubbles",
@@ -3725,6 +3812,12 @@ public final class Main extends Activity implements Chat.Host {
                         v -> sp.edit().putBoolean("novoice", !v).apply()));
                 side(bd, UiHelper.text(this, "When off, the mic button and Record audio are hidden, so a voice "
                         + "message can't be sent by accident.", UiHelper.DIM, false), 0);
+                // Messages (fork): Sent / Delivered under your newest text message (SMS/MMS), off by default
+                if (You.on) bd.addView(UiHelper.switchRow(this, "Sent and delivered for SMS/MMS",
+                        sp.getBoolean("sms_receipts", false), v -> {
+                            sp.edit().putBoolean("sms_receipts", v).apply();
+                            BubbleColors.version++;
+                        }));
                 bd.addView(UiHelper.row(this, "Folders", null, chev(), this::flist));
                 // Messages (fork): what swiping a chat in the chat list does
                 bd.addView(UiHelper.header(this, "Swipe actions"));
@@ -4631,6 +4724,14 @@ public final class Main extends Activity implements Chat.Host {
                 dv.tys = Tgm.typingOn(this, true, t);
                 dv.tyr = Tgm.typingOn(this, false, t);
                 dv.mu = db.cmu(t);
+                dv.archived = !db.gv("ar:" + t).isEmpty(); // Messages (fork)
+                if (one) {
+                    try {
+                        dv.blocked = BlockedNumberContract.isBlocked(this, dv.pe[0]);
+                    } catch (SecurityException ex) {
+                        RcsClient.p("details: block state of thread " + t + " not read: " + ex);
+                    }
+                }
                 dv.md = db.mode(t);
                 dv.fp = db.fp(t);
                 dv.rcsGroup = dv.gp && !RcsClient.gidt(db, t).isEmpty(); // Messages (fork)
@@ -4662,7 +4763,7 @@ public final class Main extends Activity implements Chat.Host {
         String ad, nm, perr;
         String[] pe, pns;
         int[] pcs;
-        boolean gp, tys, tyr, rcsGroup, notInGroup;
+        boolean gp, tys, tyr, rcsGroup, notInGroup, archived, blocked;
         int fc, md, fp;
         long mu;
         Bitmap ph;
@@ -4723,6 +4824,28 @@ public final class Main extends Activity implements Chat.Host {
         }
         foot(sec, t);
         bd.addView(sec);
+        if (You.on) { // Messages (fork): this chat's own sent bubble colors
+            bd.addView(UiHelper.header(this, "Chat theme"));
+            BubbleColors.addRows(this, bd, t, () -> details(t));
+            // Messages (fork): Verify encryption, Archive, Block, Move to trash, like Google Messages' details
+            bd.addView(UiHelper.header(this, "Chat"));
+            boolean one = !gp && pe.length == 1;
+            if (one) bd.addView(UiHelper.row(this, "Verify encryption", "Compare a code to check encryption", null, () -> verify(t)));
+            bd.addView(UiHelper.row(this, dv.archived ? "Unarchive" : "Archive", null, null, () -> {
+                lact(dv.archived ? "unarchiving chat" : "archiving chat", () -> db.sarc(t, dv.archived ? 0 : System.currentTimeMillis()));
+                details(t);
+            }));
+            if (one) bd.addView(UiHelper.row(this, dv.blocked ? "Unblock" : "Block", null, null, () -> {
+                blk(pe[0], nm, !dv.blocked, true);
+                hd.postDelayed(() -> {
+                    if (vw == DETAILS && tid == t) details(t);
+                }, 300);
+            }));
+            bd.addView(UiHelper.row(this, "Move to trash", null, null, () -> {
+                inbox();
+                trash(t, nm);
+            }));
+        }
         bd.addView(UiHelper.header(this, pe.length == 1 ? "1 other person" : pe.length + " other people"));
         // Messages (fork): an RCS group you're in can be managed here (Add people, remove, Leave group)
         boolean canManageGroup = dv.rcsGroup && !dv.notInGroup && You.on;
@@ -4926,11 +5049,25 @@ public final class Main extends Activity implements Chat.Host {
             } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
                 er = "error reading the send path: " + ex;
             }
+            // Messages (fork): "End-to-end encrypted" only when confirmed: the route is encrypted AND the newest RCS
+            // message in the chat really went encrypted (same rule as the compose field's lock)
+            if (er == null && h.startsWith("MLS encrypted RCS") && !newestRcsEncrypted(t)) h = NOT_CONFIRMED;
+            // Messages (fork): "Keys verified" only while the code marked as verified still matches today's code
+            boolean verifiedNow = false;
+            String marked = VerifyKeys.verified(this, t);
+            if (er == null && marked != null && h.startsWith("MLS encrypted RCS")) {
+                try {
+                    verifiedNow = marked.equals(safety(t).split("\n", 2)[0].trim());
+                } catch (IOException | RuntimeException ex) {
+                    RcsClient.p("details: thread " + t + " safety code not read: " + ex);
+                }
+            }
+            boolean v2 = verifiedNow;
             String h2 = h, e2 = er;
             hd.post(() -> {
                 if (g != fgn || vw != DETAILS || isDestroyed()) return;
                 if (e2 == null) {
-                    fpth(sec, h2);
+                    fpth(sec, h2, v2);
                 } else {
                     sec.removeAllViews();
                     sec.addView(warn(e2), new LinearLayout.LayoutParams(0, -2, 1f));
@@ -4940,17 +5077,44 @@ public final class Main extends Activity implements Chat.Host {
     }
 
     /**
+     * Messages (fork): tells if the newest RCS message of a chat (sent or received) went end-to-end encrypted.
+     * Worker thread.
+     * @param t the thread id
+     * @return false when it went plain or the chat has no RCS message in its newest 200
+     */
+    /** Messages (fork): footer state for an encrypted route whose newest RCS message went plain / doesn't exist. */
+    private static final String NOT_CONFIRMED = "\u0000not confirmed";
+
+    private boolean newestRcsEncrypted(long t) {
+        try (Cursor c = db.msgs(t, null, null, 200, true)) {
+            if (c == null || !c.moveToLast()) return false;
+            do {
+                int wire = You.wire(c.getInt(4));
+                if (wire == 3) return true;
+                if (wire == 2) return false;
+            } while (c.moveToPrevious());
+        } catch (IllegalStateException | android.database.SQLException ex) {
+            RcsClient.p("details: thread " + t + " messages not read: " + ex);
+        }
+        return false;
+    }
+
+    /**
      * Draws the Details footer from a send path hint.
      * @param sec the footer row, emptied first
      * @param h   the hint from {@link RcsClient#hint}
+     * @param verified true when the user verified this chat's keys and they still match
      */
-    private void fpth(LinearLayout sec, String h) {
+    private void fpth(LinearLayout sec, String h, boolean verified) {
         sec.removeAllViews();
         if (h.startsWith("MLS encrypted RCS")) {
             sec.addView(UiHelper.glyphView(this, "lock", UiHelper.SUCCESS, 1));
-            TextView st = UiHelper.text(this, "End-to-end encrypted", UiHelper.SUCCESS, false);
+            TextView st = UiHelper.text(this, verified ? "End-to-end encrypted \u2013 Keys verified" : "End-to-end encrypted",
+                    UiHelper.SUCCESS, false);
             st.setPadding(8 * UiHelper.unit(this), 0, 0, 0);
             sec.addView(st);
+        } else if (h.equals(NOT_CONFIRMED)) { // Messages (fork)
+            sec.addView(UiHelper.text(this, "Not end-to-end encrypted yet", UiHelper.DIM, false));
         } else {
             sec.addView(UiHelper.text(this, "Not end-to-end encrypted. " + h, UiHelper.DIM, false));
         }
@@ -5384,6 +5548,55 @@ public final class Main extends Activity implements Chat.Host {
     @Override
     public String safety(long tid) throws IOException {
         return RcsClient.scode(this, db, tid);
+    }
+
+    /** Messages (fork): opens the Verify encryption page of a chat. */
+    @Override
+    public void verify(long t) {
+        VerifyKeys.open(this, t, title(t), () -> safety(t), () -> {
+            if (vw == DETAILS && tid == t && !isDestroyed()) details(t);
+        });
+    }
+
+    /**
+     * Messages (fork): the chat screen menu's chat actions, w/ the same effects as the chat list's long-press
+     * menu (Move to trash = trash w/ Undo, like Delete chat there).
+     */
+    @Override
+    public void chatActions(long t, java.util.function.Consumer<LinkedHashMap<String, Runnable>> show) {
+        work.execute(() -> {
+            LinkedHashMap<String, Runnable> m = new LinkedHashMap<>();
+            try {
+                String[] pe = db.drec(t);
+                boolean one = !db.grp(t) && pe.length == 1;
+                String nm = title(t);
+                long mv = db.cmu(t);
+                boolean mu = mv == -1 || Db.muo(mv, System.currentTimeMillis());
+                boolean ar = !db.gv("ar:" + t).isEmpty();
+                boolean bk = false;
+                if (one) {
+                    try {
+                        bk = BlockedNumberContract.isBlocked(this, pe[0]);
+                    } catch (SecurityException ex) {
+                        RcsClient.p("chat menu: block state of thread " + t + " not read: " + ex);
+                    }
+                }
+                boolean bk2 = bk;
+                m.put(mu ? "Unmute" : "Mute", () -> lact(mu ? "unmuting chat" : "muting chat", () -> db.scmu(t, mu ? 0 : -1)));
+                m.put(ar ? "Unarchive" : "Archive", () -> {
+                    lact(ar ? "unarchiving chat" : "archiving chat", () -> db.sarc(t, ar ? 0 : System.currentTimeMillis()));
+                    if (!ar) back(); // like Google Messages: an archived chat closes
+                });
+                if (one) m.put(bk ? "Unblock" : "Block", () -> blk(pe[0], nm, !bk2, true));
+                m.put("Move to trash", () -> {
+                    back();
+                    if (vw == INBOX) trash(t, nm);
+                });
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException | android.database.SQLException ex) {
+                RcsClient.p("chat menu: thread " + t + " actions not read: " + ex);
+            }
+            hd.post(() -> show.accept(m));
+        });
     }
 
     /**

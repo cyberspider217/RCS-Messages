@@ -475,7 +475,11 @@ public final class RcsKeep {
                         sp.edit().remove(ek).commit();
                     }
                     mset(cx, sp, g4, t4, nw);
+                    // Messages: the Register button also forces the RCS sign-in below, so it skips the number check
+                    // wait and the setup retry wait there too, as the app says it does (the callers clear it after)
+                    if (frc) Cns.FRC.add(ms);
                     rcs(cx, sp, g4, t4, nw, frc);
+                    Cns.FRC.remove(ms);
                     Tgm.RAP = Tgm.BAP;
                     lv = Tgm.ctok(cx) != null;
                 }

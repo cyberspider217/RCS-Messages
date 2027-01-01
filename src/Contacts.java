@@ -81,6 +81,9 @@ final class Contacts {
      */
     static Uri photo(Context cx, String number) {
         String[] r4 = find(cx, number);
+        // Messages (fork): the full-size contact photo when there is one; the 96 px thumbnail looked pixelated
+        // once it was blown up to avatar size on high-density screens
+        if (r4.length > 2 && r4[2] != null) return Uri.parse(r4[2]);
         return r4.length < 2 || r4[1] == null ? null : Uri.parse(r4[1]);
     }
 
@@ -89,7 +92,7 @@ final class Contacts {
      *
      * @param cx     any context
      * @param number the raw sender address
-     * @return a two entry array of name and photo uri string / an empty array for a miss
+     * @return name, thumbnail uri and full-size photo uri (either may be null) / an empty array for a miss
      * @throws SecurityException     when READ_CONTACTS isn't granted
      * @throws IllegalStateException when the contacts provider returns no cursor
      */
@@ -102,13 +105,14 @@ final class Contacts {
                 Uri.encode(number));
         Cursor c4 = cx.getContentResolver().query(u4, new String[]{
                 ContactsContract.PhoneLookup.DISPLAY_NAME,
-                ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI}, null, null, null);
+                ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
+                ContactsContract.PhoneLookup.PHOTO_URI}, null, null, null); // Messages (fork): + full-size photo
         if (c4 == null) {
             throw new IllegalStateException("the contacts provider returned no cursor");
         }
         String[] r4;
         try {
-            r4 = c4.moveToFirst() ? new String[]{c4.getString(0), c4.getString(1)} : MISS;
+            r4 = c4.moveToFirst() ? new String[]{c4.getString(0), c4.getString(1), c4.getString(2)} : MISS;
         } finally {
             c4.close();
         }
