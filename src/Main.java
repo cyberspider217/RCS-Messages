@@ -208,6 +208,8 @@ public final class Main extends Activity implements Chat.Host {
         @Override
         public void onChange(boolean self) {
             phs.evictAll();
+            Context ap = getApplicationContext();
+            work.execute(() -> InboxCache.forgetAvatars(ap)); // Messages (fork): the remembered photos too
         }
     };
     /** True while {@code sbw} watches the SIM list. */
@@ -1832,6 +1834,7 @@ public final class Main extends Activity implements Chat.Host {
         work.execute(() -> {
             ArrayList<Object[]> rows = new ArrayList<>();
             ArrayList<String> bad = new ArrayList<>();
+            HashMap<Long, Uri> photoLater = new HashMap<>(); // Messages (fork): photos decoded after the list shows
             String er;
             Db.Fs fs = null;
             db.purge(System.currentTimeMillis() - 2592000000L);
@@ -1858,7 +1861,12 @@ public final class Main extends Activity implements Chat.Host {
                     Uri pu = !gp && pe.length == 1 ? photo(pe[0]) : null;
                     if (pu != null) {
                         ph = phs.get(pu.toString());
-                        if (ph == null) {
+                        if (ph == null && You.on) {
+                            // Messages (fork): a photo kept from last time, else a letter avatar until fillInLater
+                            ph = InboxCache.cachedAvatar(this, pu.toString(), side);
+                            if (ph != null) phs.put(pu.toString(), ph);
+                            else photoLater.put(t, pu);
+                        } else if (ph == null) {
                             try {
                                 ph = Chat.decode(this, pu, side);
                                 phs.put(pu.toString(), ph);
@@ -1884,7 +1892,7 @@ public final class Main extends Activity implements Chat.Host {
                     boolean nd = rs.getInt(7) != 1 && (rs.isNull(5) || rs.getInt(5) != 1) && ts < nag;
                     rows.add(new Object[]{t, nm, pv, ts, uc, pe, ph, fc, fs.kind(t, gp, pe, kn),
                             f4 != null && f4[1] > 0 && ts <= f4[1], f4 == null ? 0L : f4[0],
-                            f4 != null && f4[3] > 0 && ts <= f4[3], nd, You.on ? routeOf(t, ts) : 0});
+                            f4 != null && f4[3] > 0 && ts <= f4[3], nd, You.on ? quickRoute(t) : 0});
                 }
             } catch (RuntimeException ex) {
                 er = ex.toString();
@@ -1920,6 +1928,67 @@ public final class Main extends Activity implements Chat.Host {
                 fill(box, rows, err, fz);
                 if (!bad.isEmpty()) notice("Contact photo not loaded. " + String.join("; ", bad));
             });
+            if (You.on) fillInLater(rows, photoLater, side, err, fz); // Messages (fork): badges + photos, after the list shows
+        });
+    }
+
+    /**
+     * Messages (fork): a chat's route badge for the first draw of the list: the one worked out this run, else the one
+     * remembered from the last run (working it out takes a route check per chat, which made the list slow to show).
+     * @param t the thread id
+     * @return the route
+     */
+    private int quickRoute(long t) {
+        long[] known = routes.get(t);
+        return known != null ? (int) known[1] : InboxCache.rememberedRoute(this, t);
+    }
+
+    /**
+     * Messages (fork): second pass over a shown chat list, on the worker: works out each chat's route badge and decodes
+     * the contact photos that weren't kept, then redraws the rows that changed and remembers both for the next start.
+     * @param rows       the rows just shown
+     * @param photoLater the photos to decode, by thread id
+     * @param side       the photo size in px
+     * @param err        the read error of the list, or empty
+     * @param fz         the folder snapshot
+     */
+    private void fillInLater(ArrayList<Object[]> rows, HashMap<Long, Uri> photoLater, int side, String err, Db.Fs fz) {
+        ArrayList<Object[]> better = new ArrayList<>(rows.size());
+        HashMap<Long, Integer> routesNow = new HashMap<>();
+        ArrayList<String> bad = new ArrayList<>();
+        boolean changed = false;
+        for (Object[] row : rows) {
+            Object[] r = row.clone();
+            long t = (Long) r[0];
+            int route = routeOf(t, (Long) r[3]);
+            routesNow.put(t, route);
+            if (route != (Integer) r[13]) {
+                r[13] = route;
+                changed = true;
+            }
+            Uri pu = photoLater.get(t);
+            if (pu != null) {
+                try {
+                    Bitmap bm = Chat.decode(this, pu, side);
+                    phs.put(pu.toString(), bm);
+                    InboxCache.keepAvatar(this, pu.toString(), side, bm);
+                    r[6] = bm;
+                    changed = true;
+                } catch (IOException ex) {
+                    bad.add(r[1] + ": " + ex.getMessage());
+                }
+            }
+            better.add(r);
+        }
+        InboxCache.rememberRoutes(this, routesNow);
+        if (!changed && bad.isEmpty()) return;
+        boolean redraw = changed;
+        hd.post(() -> {
+            if (isDestroyed() || lst != rows) return; // a newer read already replaced this list
+            if (redraw) lst = better;
+            if (vw != INBOX || box == null) return;
+            if (redraw) fill(box, better, err, fz);
+            if (!bad.isEmpty()) notice("Contact photo not loaded. " + String.join("; ", bad));
         });
     }
 
