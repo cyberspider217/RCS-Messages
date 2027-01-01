@@ -5313,6 +5313,13 @@ public final class Main extends Activity implements Chat.Host {
             // or this phone has no RCS registration (an encrypted chat that waits for its setup never goes as SMS)
             if (!ok && RcsClient.peerRcs(db, t) && !h.startsWith("SMS") && !h.startsWith("MMS")
                     && !h.startsWith("Waiting for RCS registration") && !h.startsWith("Check the sending line")) ok = true;
+            // Messages (fork): when caps are still unknown ("Automatic: RCS when available" / LOOK state),
+            // trust the remembered route from the last inbox draw so the chat doesn't flash SMS briefly
+            // before the async capability check finishes and redraws as RCS / encrypted
+            if (!ok && h.startsWith("Automatic:")) {
+                int cached = InboxCache.rememberedRoute(this, t);
+                if (cached == ROUTE_RCS || cached == ROUTE_ENCRYPTED) ok = true;
+            }
             return db.mode(t) == Db.SMSMMS || !ok;
         }
         return db.mode(t) == Db.SMSMMS || h.startsWith("SMS") || h.startsWith("MMS");
