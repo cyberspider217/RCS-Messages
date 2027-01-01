@@ -3501,21 +3501,27 @@ public class RcsClient {
                             // Messages (fork): combined E2EE image+text — the <mls-file> element is absent because
                             // the file key was delivered inside the regular MLS CPIM payload. The key was decrypted
                             // and stored under fk:<id> by MlsIn.app() earlier in this method.
-                            String kept = db.gv("fk:" + id);
-                            if (kept.isEmpty())
-                                throw new IOException("file key not found for combined E2EE message " + id);
-                            byte[] sec = java.util.Base64.getDecoder().decode(kept);
-                            MlsMedia.FileInfo inf = RcsFt.info(sec);
-                            RcsFt.Got gf = RcsFt.open(cx, fi, inf.file, tk);
-                            fu = gf.uri;
-                            fm = gf.type;
-                            wt = Db.WMLS;
-                            // Messages (fork): the caption may be in the FileInfo subject field (RCC.16)
-                            if (tx.isEmpty() && inf.subject != null && inf.subject.fileName != null)
-                                tx = inf.subject.fileName;
-                            db.del("ftn:" + id);
-                            db.del("fk:" + id);
-                            p("ft: " + id + " from " + ad + ", combined E2EE " + fm + " received and decrypted");
+                            try {
+                                String kept = db.gv("fk:" + id);
+                                if (kept.isEmpty())
+                                    throw new IOException("file key not found for combined E2EE message " + id);
+                                byte[] sec = java.util.Base64.getDecoder().decode(kept);
+                                MlsMedia.FileInfo inf = RcsFt.info(sec);
+                                RcsFt.Got gf = RcsFt.open(cx, fi, inf.file, tk);
+                                fu = gf.uri;
+                                fm = gf.type;
+                                wt = Db.WMLS;
+                                // Messages (fork): the caption may be in the FileInfo subject field (RCC.16)
+                                if (tx.isEmpty() && inf.subject != null && inf.subject.fileName != null)
+                                    tx = inf.subject.fileName;
+                                db.del("ftn:" + id);
+                                db.del("fk:" + id);
+                                p("ft: " + id + " from " + ad + ", combined E2EE " + fm + " received and decrypted");
+                            } catch (java.security.GeneralSecurityException | IllegalArgumentException | IllegalStateException e7) {
+                                err("ft: couldn't open combined E2EE file " + id, e7);
+                                db.del("fk:" + id);
+                                tx = "Encrypted picture or file that Messages couldn't open. Ask them to send it again.";
+                            }
                         } else {
                         RcsFt.Got gf = RcsFt.fetch(cx, fi, tk);
                         fu = gf.uri;
